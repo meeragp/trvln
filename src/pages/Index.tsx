@@ -8,6 +8,7 @@ import { TripSummaryCard } from "@/components/TripSummaryCard";
 import { ItinerarySwitcher } from "@/components/ItinerarySwitcher";
 import { AuthModal } from "@/components/AuthModal";
 import { UserMenu } from "@/components/UserMenu";
+import { HomeLink } from "@/components/HomeLink";
 import { SavedTripsList } from "@/components/SavedTripsList";
 import { supabase, functionHeaders } from "@/lib/supabase";
 import { startCheckout, savePendingCheckout, consumePendingCheckout, clearPendingCheckout, waitForPurchase, type CreditPack } from "@/lib/checkout";
@@ -1527,27 +1528,18 @@ const Index = () => {
           <ChevronLeft className="w-4 h-4" />
           Back
         </button>
-        <div className="flex items-center gap-2">
-          <img src="/favicon.svg" alt="Travellin'" className="w-5 h-5" />
+        <HomeLink onNavigate={() => setView('input')} aria-label="Travellin' home" className="flex items-center gap-2">
+          <img src="/favicon.svg" alt="" className="w-5 h-5" />
           <span className="font-display text-lg leading-none">Travellin'</span>
-        </div>
+        </HomeLink>
         <div className="flex items-center gap-2">
-          {/* A real link so the browser offers "Open in new tab" (right-click,
-              Cmd/Ctrl-click, middle-click). A new tab starts clean since the
-              session snapshot lives in per-tab sessionStorage. A plain click
-              resets this tab in place instead of reloading. */}
-          <a
-            href="/"
-            onClick={(e) => {
-              if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-              e.preventDefault();
-              handleNewSearch();
-            }}
+          <HomeLink
+            onNavigate={handleNewSearch}
             className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
           >
             <Plus className="w-4 h-4" />
             <span className="hidden sm:inline">New Search</span>
-          </a>
+          </HomeLink>
           <UserMenu />
         </div>
       </div>
@@ -1691,10 +1683,14 @@ const Index = () => {
     <div className="min-h-screen bg-background">
       <header className="container max-w-6xl">
         <div className="flex items-center justify-between gap-4 border-b border-foreground py-4">
-          <div className="flex items-center gap-2.5">
+          <HomeLink
+            onNavigate={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            aria-label="Travellin' home"
+            className="flex items-center gap-2.5"
+          >
             <img src="/favicon.svg" alt="" className="h-7 w-7" />
             <span className="font-display text-2xl leading-none">Travellin'</span>
-          </div>
+          </HomeLink>
           <div className="flex items-center gap-5">
             <button
               onClick={handleViewSavedTrips}
