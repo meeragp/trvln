@@ -8,13 +8,16 @@
 -- sharer unlocks the trip, the client rewrites the saved row with the full
 -- content (Index.tsx) and the link shows it too. Nothing here consults the
 -- viewer's entitlements, and nothing here can return more than the sharer has.
+--
+-- Safe to re-run: it was first applied by hand in the SQL editor, so the
+-- deploy workflow's `supabase db push` runs it again to record it.
 
-alter table public.saved_trips add column share_token text unique;
+alter table public.saved_trips add column if not exists share_token text unique;
 
 -- ── share_saved_trip ─────────────────────────────────────────────────────────
 -- Returns the trip's share token, minting one on first share. Owner only.
 -- 122 random bits (a v4 uuid, dashes stripped): unguessable, 32 hex chars.
-create function public.share_saved_trip(p_trip uuid)
+create or replace function public.share_saved_trip(p_trip uuid)
 returns text
 language plpgsql
 security definer
@@ -45,7 +48,7 @@ $$;
 -- ── unshare_saved_trip ───────────────────────────────────────────────────────
 -- Revokes the link. Sharing again later mints a fresh token, so an old link
 -- stays dead.
-create function public.unshare_saved_trip(p_trip uuid)
+create or replace function public.unshare_saved_trip(p_trip uuid)
 returns void
 language plpgsql
 security definer
@@ -63,7 +66,7 @@ $$;
 -- fields the itinerary view uses (destination, dates, party, stay budget).
 -- Notes, departure city and inspiration media stay private. Variants lose
 -- their batch/job ids, which a viewer has no use for.
-create function public.get_shared_trip(p_token text)
+create or replace function public.get_shared_trip(p_token text)
 returns jsonb
 language sql
 stable
