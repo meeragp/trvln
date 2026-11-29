@@ -1507,13 +1507,22 @@ const Index = () => {
           <span className="font-display text-lg leading-none">Travellin'</span>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            onClick={handleNewSearch}
+          {/* A real link so the browser offers "Open in new tab" (right-click,
+              Cmd/Ctrl-click, middle-click). A new tab starts clean since the
+              session snapshot lives in per-tab sessionStorage. A plain click
+              resets this tab in place instead of reloading. */}
+          <a
+            href="/"
+            onClick={(e) => {
+              if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+              e.preventDefault();
+              handleNewSearch();
+            }}
             className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
           >
             <Plus className="w-4 h-4" />
             <span className="hidden sm:inline">New Search</span>
-          </button>
+          </a>
           <UserMenu />
         </div>
       </div>
