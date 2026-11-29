@@ -68,6 +68,8 @@ interface TripInputFormProps {
   isReadingNotes?: boolean;
   /** True while anything the next steps are filled from is still on its way */
   isFillingForm?: boolean;
+  /** True while the destination's best time to go, which fills When, loads */
+  isWaitingForBestTime?: boolean;
   /** The traveler is done with the inspiration for now (left the box or
    *  pressed Continue): read it straight away rather than after a pause */
   onInspirationSettled?: () => void;
@@ -247,10 +249,12 @@ function Option({ isSelected, onClick, inferred, inferredFrom, children }: {
 
 /** A labelled row of the form: label on the left, controls on the right,
  *  stacking on a narrow screen. */
-function Row({ label, hint, htmlFor, children }: {
+function Row({ label, hint, htmlFor, busy, children }: {
   label: string;
   hint?: string;
   htmlFor?: string;
+  /** Its answer is about to be filled in: shown quieter until it is */
+  busy?: boolean;
   children: React.ReactNode;
 }) {
   const LabelTag = htmlFor ? 'label' : 'h3';
@@ -262,14 +266,14 @@ function Row({ label, hint, htmlFor, children }: {
         </LabelTag>
         {hint && <p className="mt-0.5 text-[13px] text-muted-foreground">{hint}</p>}
       </div>
-      <div className="min-w-0 flex-1">{children}</div>
+      <div aria-busy={busy || undefined} className={cn("min-w-0 flex-1 transition-opacity duration-300", busy && "opacity-40")}>{children}</div>
     </div>
   );
 }
 
 export function TripInputForm({
   preferences, onPreferencesChange, onGenerate, isGenerating, onFramesReady,
-  isIdentifyingLocations, isReadingNotes, isFillingForm, onInspirationSettled, inferred, inferredFrom, inspirationSummary,
+  isIdentifyingLocations, isReadingNotes, isFillingForm, isWaitingForBestTime, onInspirationSettled, inferred, inferredFrom, inspirationSummary,
   destinationHints, onStepChange,
 }: TripInputFormProps) {
   const [currentStep, setStep] = useState(0);
@@ -654,7 +658,7 @@ export function TripInputForm({
           that then switch under the traveler. They stay usable throughout. */}
       <div aria-busy={isFillingForm || undefined} className={cn("transition-opacity duration-300", isFillingForm && "opacity-40")}>
 
-      <Row label="When">
+      <Row label="When" busy={isWaitingForBestTime && !isFillingForm}>
         {hintWindows.length > 0 && (
           <div className="mb-2 flex flex-col gap-2">
             {hintWindows.map(w => {

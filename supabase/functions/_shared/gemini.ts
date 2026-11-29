@@ -63,3 +63,32 @@ export async function callGeminiWithFallback(
   }
   return { ok: false, failures };
 }
+
+const CHAT_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+
+/** One chat call to Gemini's OpenAI-compatible endpoint.
+ *
+ *  `fast` is for short extraction the traveler is waiting on: a Flash model
+ *  then answers without thinking first, which takes seconds off a reply that
+ *  needs no reasoning (and is billed less). Pro can't turn thinking off, so
+ *  it is left alone; and should the API ever refuse the setting, the call is
+ *  simply made again without it, so a fast call is never a failed one. */
+export async function fetchGeminiChat(
+  apiKey: string,
+  model: string,
+  body: Record<string, unknown>,
+  options: { fast?: boolean } = {},
+): Promise<Response> {
+  const send = (extra: Record<string, unknown>) =>
+    fetch(CHAT_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model, ...body, ...extra }),
+    });
+  if (options.fast && /flash/i.test(model)) {
+    const response = await send({ reasoning_effort: "none" });
+    if (response.status !== 400) return response;
+    console.warn(`${model} refused reasoning_effort "none" (${(await response.text()).slice(0, 200)}); asking again with its default`);
+  }
+  return send({});
+}

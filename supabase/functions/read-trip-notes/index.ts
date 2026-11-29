@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
-import { callGeminiWithFallback } from "../_shared/gemini.ts";
+import { callGeminiWithFallback, fetchGeminiChat } from "../_shared/gemini.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { sanitizeVibe, VIBE_OPTIONS } from "../_shared/vibe.ts";
 import { LOGISTICS_PROMPT_SHAPE, resolveToday, sanitizeLogistics } from "../_shared/logistics.ts";
@@ -94,18 +94,13 @@ Rules:
     ].filter(Boolean);
 
     const result = await callGeminiWithFallback(MODELS, (model) =>
-      fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${GOOGLE_API_KEY}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model,
-          messages: [
-            { role: "system", content: systemPrompt },
-            { role: "user", content: parts.join("\n\n") },
-          ],
-          response_format: { type: "json_object" },
-        }),
-      }));
+      fetchGeminiChat(GOOGLE_API_KEY, model, {
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: parts.join("\n\n") },
+        ],
+        response_format: { type: "json_object" },
+      }, { fast: true }));
 
     for (const f of result.failures) {
       console.error(`Google AI error from ${f.model}: HTTP ${f.status} (${f.kind}): ${f.message}`);

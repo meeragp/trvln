@@ -1,5 +1,5 @@
 import { deepStrictEqual as assertEquals } from "node:assert/strict";
-import { callGeminiWithFallback, classifyGeminiError } from "./gemini.ts";
+import { callGeminiWithFallback, classifyGeminiError, fetchGeminiChat } from "./gemini.ts";
 
 const PRO = "models/gemini-2.5-pro";
 const FLASH = "models/gemini-2.5-flash";
@@ -68,4 +68,33 @@ Deno.test("reports every failure when all models fail", async () => {
     Promise.resolve(json(429, m === PRO ? freeTier429 : perMinute429)));
   assertEquals(r.ok, false);
   assertEquals(r.failures.map((f) => [f.model, f.kind]), [[PRO, "quota"], [FLASH, "rate_limit"]]);
+});
+
+// Stands in for fetch, recording each request body it was sent
+function stubFetch(statuses: number[]) {
+  const sent: Record<string, unknown>[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = ((_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(init.body as string));
+    return Promise.resolve(new Response("{}", { status: statuses[sent.length - 1] ?? 200 }));
+  }) as typeof fetch;
+  return { sent, restore: () => { globalThis.fetch = original; } };
+}
+
+Deno.test("a fast call turns thinking off on Flash only", async () => {
+  const stub = stubFetch([200, 200]);
+  try {
+    await fetchGeminiChat("key", FLASH, { messages: [] }, { fast: true });
+    await fetchGeminiChat("key", PRO, { messages: [] }, { fast: true });
+    assertEquals(stub.sent.map((b) => b.reasoning_effort), ["none", undefined]);
+  } finally { stub.restore(); }
+});
+
+Deno.test("a fast call the API refuses is made again with the default", async () => {
+  const stub = stubFetch([400, 200]);
+  try {
+    const response = await fetchGeminiChat("key", FLASH, { messages: [] }, { fast: true });
+    assertEquals(response.status, 200);
+    assertEquals(stub.sent.map((b) => b.reasoning_effort), ["none", undefined]);
+  } finally { stub.restore(); }
 });
