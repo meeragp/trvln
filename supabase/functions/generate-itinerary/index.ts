@@ -1443,7 +1443,7 @@ serve(async (req) => {
     } = preferences;
 
     const trip = describeTrip(preferences);
-    const { budgetInfo, flightBudget, durationContext, dateContext, guidedLabel, travelersLabel } = trip;
+    const { budgetInfo, flightBudget, durationContext, dateContext, guidedLabel, travelersLabel, groupNotes } = trip;
 
     // Theme variant context
     let themeContext = "";
@@ -1493,7 +1493,7 @@ This itinerary MUST embody the "${themeVariant.name}" theme throughout.
     if (noFlight) {
       flightContext = "- **NO FLIGHT NEEDED**: Skip all flight-related content. This is a local/road trip or the traveler is arranging their own transportation.";
     } else {
-      flightContext = `- Budget (Flights): ${flightBudget} round trip
+      flightContext = `- Budget (Flights): ${flightBudget} round trip, per person
 - Flight preference: ${flightDirectness === "nonstop" ? "Nonstop preferred" : flightDirectness === "short-layover" ? "Short layovers OK" : "All options including long layovers"}
 ${departureCity ? `- Departing from: ${departureCity}` : ""}`;
     }
@@ -1518,7 +1518,7 @@ ${flightContext}
 - Guided vs self-serve: ${guidedLabel}
 - Food & drink: ${foodDrink?.length > 0 ? foodDrink.join(", ") : "No preference"}
 - Interests (ranked): ${interests?.length > 0 ? interests.join(" > ") : "No preference"}
-
+${groupNotes ? `\n**GROUP SIZE**:\n${groupNotes}\n` : ""}
 **OPEN TEXT / ADDITIONAL NOTES**:
 ${additionalNotes || "None provided"}
 `;
@@ -1737,7 +1737,7 @@ ${placesDiningContext}
 ### 🏨 ACCOMMODATION
 ${accommodationResearch?.content || 'No accommodation research available.'}
 
-**User's Accommodation Budget:** ${budgetInfo.accommodation}
+**User's Accommodation Budget:** ${budgetInfo.accommodation}${groupNotes ? `\n**Who it must sleep:** ${travelersLabel}. Choose options that sleep the whole group, and price them for the whole group.` : ''}
 **If prices exceed this range, note why and provide a budget alternative — but never a budget alternative in an area the research above calls unsafe.**
 
 **Citations:**
@@ -2299,7 +2299,7 @@ Put all of this in the \`emit_trip_plan\` tool call. Do not write the itinerary 
             const critiquePrompt = `You are reading a travel plan before it gets written up, the way a senior planner reads a junior's draft. You are not rewriting it — you are saying what is wrong with it.
 
 The traveler asked for: ${durationContext}, ${budgetInfo.label} budget, ${dateContext}.
-Interests: ${interests?.join(" > ") || "none stated"}. Atmosphere: ${atmosphere?.join(", ") || "none stated"}. Adventure level: ${adventureLevel || "none stated"}. Traveling as: ${travelersLabel}.
+Interests: ${interests?.join(" > ") || "none stated"}. Atmosphere: ${atmosphere?.join(", ") || "none stated"}. Adventure level: ${adventureLevel || "none stated"}. Traveling as: ${travelersLabel}.${groupNotes ? " Check that stays, tables and transport fit the whole group." : ""}
 In their words: ${tripNotes || "nothing further"}
 ${sourcePlan?.tripCharacter ? `What this trip actually is: ${sourcePlan.tripCharacter}` : ""}${sourcePlan?.avoid?.length ? `\n\nThings that would make this feel canned to this traveler:\n${sourcePlan.avoid.map(a => `- ${a}`).join("\n")}` : ""}
 

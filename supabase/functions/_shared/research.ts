@@ -12,6 +12,7 @@
 
 import type { CostTracker } from "./costs.ts";
 import type { TripContext, TripPreferences } from "./tripPreferences.ts";
+import { partyFor } from "./party.ts";
 
 export type TimePhase = <T>(name: string, fn: () => Promise<T>) => Promise<T>;
 
@@ -607,6 +608,23 @@ export function buildQuerySpecs(args: {
       ? ` Apply the following as tests a place must pass, not as phrases to match: ${sourcePlan.interpretations.join(" ")}`
       : "";
 
+    // A group of six needs a different answer than a couple to "where to
+    // stay", "where to eat" and "how to get around", so those questions say
+    // how many are going. Solo and couple need no clause.
+    const party = partyFor(args.preferences.travelers, args.preferences.groupSize);
+    const groupN = party && party.size > 2 ? party.size : 0;
+    const groupWho = !party || !groupN ? '' : party.kind === 'family' ? `a family of ${groupN} with kids` : `a group of ${groupN} friends`;
+    const groupClause = (key: string) => {
+      if (!groupN || !party) return '';
+      switch (key) {
+        case 'activities': return ` This is for ${groupWho}: note where group or private pricing beats per-head tickets, and any group size limits.`;
+        case 'restaurants': return ` This is for ${groupWho}: say which places can seat ${groupN} together and which need a group booking.`;
+        case 'accommodation': return ` This is for ${groupWho}, needing about ${party.bedrooms} bedrooms: favour places that sleep all ${groupN} together — apartments, houses, villas${party.kind === 'family' ? ', family rooms and suites' : ', or several rooms in one hotel'} — and give the nightly rate for the whole group as well as per person.`;
+        case 'nearbyAndTransport': return ` There are ${groupN} travelling, so say what moving ${groupN} people costs and whether they fit one taxi or car or need a van or two.`;
+        default: return '';
+      }
+    };
+
     // Keyed so a conditional query can be added without shifting the indices
     // the context block reads from.
     const searchSpecs: { key: string; query: string }[] = [
@@ -617,19 +635,19 @@ export function buildQuerySpecs(args: {
       // from, and what is overrated is as useful as what is good.
       {
         key: 'activities',
-        query: `What is genuinely worth doing in ${destinationStr} for ${interestsStr} travelers, and what is each one actually like to do? For every recommendation: the specific name, what makes it worth the time, the time of day it is best and why, how long it realistically takes including getting there, and what it costs. Then cover two more things: what is overrated here and what people who know the place do instead, and which areas reward an unstructured hour on foot and what you would actually come across in them.${themeStr ? ` Weight this toward ${themeStr}.` : ''} ${budgetInfo.label} budget.${notesClause} Judge how well-trodden something is relative to ${destinationStr} itself — what people who know this place consider the tourist trail — not by how famous it is to an outsider.${interpretationClause}${sourceClause('activities')}`,
+        query: `What is genuinely worth doing in ${destinationStr} for ${interestsStr} travelers, and what is each one actually like to do? For every recommendation: the specific name, what makes it worth the time, the time of day it is best and why, how long it realistically takes including getting there, and what it costs. Then cover two more things: what is overrated here and what people who know the place do instead, and which areas reward an unstructured hour on foot and what you would actually come across in them.${themeStr ? ` Weight this toward ${themeStr}.` : ''} ${budgetInfo.label} budget.${notesClause} Judge how well-trodden something is relative to ${destinationStr} itself — what people who know this place consider the tourist trail — not by how famous it is to an outsider.${interpretationClause}${groupClause('activities')}${sourceClause('activities')}`,
       },
 
       // Restaurants and food scene — emphasise currently operating
       {
         key: 'restaurants',
-        query: `Where should someone actually eat in ${destinationStr} for ${foodStr}, confirmed still open and trading as of ${currentYear}? Exclude anything closed, temporarily closed, or of uncertain operating status. For each: the name, the neighborhood, what to order there, what a meal costs, what the room and the crowd are like and which kind of evening it suits, and whether it needs booking and how far ahead. Cover the whole range a traveler on this trip would really use across a week — the everyday place that is good every time and the one worth dressing up for — not a ranked list of the same destination restaurants. Cover ALL THREE MEALS, not only dinner: name the breakfast and coffee places — cafés, bakeries, brunch spots — and the casual lunch stops, as well as the dinner rooms. An itinerary needs somewhere real to eat every morning and midday, and dinner-only coverage cannot fill those slots. ${budgetInfo.label} budget.${tripNotes ? ` The traveler describes the trip as: "${tripNotes}" — if this trip spends nights somewhere without restaurants nearby (a mountain hut, a lodge, a remote village, a boat), say so and name where meals are actually eaten there instead.` : ''}${interpretationClause}${sourceClause('restaurants')}`,
+        query: `Where should someone actually eat in ${destinationStr} for ${foodStr}, confirmed still open and trading as of ${currentYear}? Exclude anything closed, temporarily closed, or of uncertain operating status. For each: the name, the neighborhood, what to order there, what a meal costs, what the room and the crowd are like and which kind of evening it suits, and whether it needs booking and how far ahead. Cover the whole range a traveler on this trip would really use across a week — the everyday place that is good every time and the one worth dressing up for — not a ranked list of the same destination restaurants. Cover ALL THREE MEALS, not only dinner: name the breakfast and coffee places — cafés, bakeries, brunch spots — and the casual lunch stops, as well as the dinner rooms. An itinerary needs somewhere real to eat every morning and midday, and dinner-only coverage cannot fill those slots. ${budgetInfo.label} budget.${tripNotes ? ` The traveler describes the trip as: "${tripNotes}" — if this trip spends nights somewhere without restaurants nearby (a mountain hut, a lodge, a remote village, a boat), say so and name where meals are actually eaten there instead.` : ''}${interpretationClause}${groupClause('restaurants')}${sourceClause('restaurants')}`,
       },
 
       // Where to sleep, in whatever form this trip actually needs
       {
         key: 'accommodation',
-        query: `Where should someone stay in ${destinationStr} at ${budgetInfo.label} level, ${budgetInfo.accommodation}? ${startDate && endDate ? `For dates: check-in ${startDate}, check-out ${endDate}.` : targetMonth ? `For travel in ${targetMonth}.` : ''} For each hotel or guesthouse: the specific name, the nightly rate, exactly where it sits and what that means for getting around, what it is actually like to stay there, what the immediate area is like in the evening, and what a night includes. Then cover vacation rentals — whole apartments and houses of the kind listed on Airbnb and VRBO: which neighborhoods have them and suit a visitor, what a whole place there typically costs per night at this budget, how that compares with the hotels, and whether a rental is the better choice for this trip (a kitchen, more space for a group or family, a longer stay in one place) or a poor one (local short-let restrictions, one-night stops, places where rentals are scarce). Describe rentals by neighborhood and kind of place, not by individual listing — listings change too often to recommend by name. Finally, safety: is each neighborhood you named safe for a visitor, including walking back to it after dark, and which areas of ${destinationStr} have a reputation for crime, street harassment or feeling unsafe at night and should not be chosen as a base — even where they look central or cheap on a map? Say where that reputation comes from (government travel advice, local reporting, recent traveler accounts).${tripNotes ?` The traveler describes the trip as: "${tripNotes}" — include the kinds of lodging this trip actually requires (for example mountain huts or refuges, guesthouses, campsites, lodges, hostels, ryokan), not only conventional hotels, and note how each is booked and what a night includes such as half board.` : ''}${interpretationClause}${sourceClause('accommodation')}`,
+        query: `Where should someone stay in ${destinationStr} at ${budgetInfo.label} level, ${budgetInfo.accommodation}? ${startDate && endDate ? `For dates: check-in ${startDate}, check-out ${endDate}.` : targetMonth ? `For travel in ${targetMonth}.` : ''} For each hotel or guesthouse: the specific name, the nightly rate, exactly where it sits and what that means for getting around, what it is actually like to stay there, what the immediate area is like in the evening, and what a night includes. Then cover vacation rentals — whole apartments and houses of the kind listed on Airbnb and VRBO: which neighborhoods have them and suit a visitor, what a whole place there typically costs per night at this budget, how that compares with the hotels, and whether a rental is the better choice for this trip (a kitchen, more space for a group or family, a longer stay in one place) or a poor one (local short-let restrictions, one-night stops, places where rentals are scarce). Describe rentals by neighborhood and kind of place, not by individual listing — listings change too often to recommend by name. Finally, safety: is each neighborhood you named safe for a visitor, including walking back to it after dark, and which areas of ${destinationStr} have a reputation for crime, street harassment or feeling unsafe at night and should not be chosen as a base — even where they look central or cheap on a map? Say where that reputation comes from (government travel advice, local reporting, recent traveler accounts).${tripNotes ?` The traveler describes the trip as: "${tripNotes}" — include the kinds of lodging this trip actually requires (for example mountain huts or refuges, guesthouses, campsites, lodges, hostels, ryokan), not only conventional hotels, and note how each is booked and what a night includes such as half board.` : ''}${interpretationClause}${groupClause('accommodation')}${sourceClause('accommodation')}`,
       },
 
       // Where the trip goes and how it moves. Deliberately not branched on
@@ -638,7 +656,7 @@ export function buildQuerySpecs(args: {
       // area the whole trip happens inside. One question covers both shapes.
       {
         key: 'nearbyAndTransport',
-        query: `For a ${tripDaysNum}-day trip in ${destinationStr}: which places should the itinerary actually include, how do you travel between them (trains, buses, cable cars, ferries, driving — with prices and journey times), and how many days does each deserve? If this is a single city, cover what is worth leaving it for as day trips or overnight stops. If it is a region or a route, cover how to move between its towns and valleys, and whether it works better as a base with day trips or as a point-to-point traverse. For each move, say what it actually costs in usable hours once you count getting to the station and waiting for the connection, and whether it is worth doing at all for a stay that short.${notesClause}${sourceClause('nearbyAndTransport')}`,
+        query: `For a ${tripDaysNum}-day trip in ${destinationStr}: which places should the itinerary actually include, how do you travel between them (trains, buses, cable cars, ferries, driving — with prices and journey times), and how many days does each deserve? If this is a single city, cover what is worth leaving it for as day trips or overnight stops. If it is a region or a route, cover how to move between its towns and valleys, and whether it works better as a base with day trips or as a point-to-point traverse. For each move, say what it actually costs in usable hours once you count getting to the station and waiting for the connection, and whether it is worth doing at all for a stay that short.${notesClause}${groupClause('nearbyAndTransport')}${sourceClause('nearbyAndTransport')}`,
       },
 
       // Seasonal & practical information
