@@ -26,6 +26,10 @@ export interface InferredLogistics {
   duration: string | number | null;
   stayTier: string | null;
   flightTier: string | null;
+  /** A stated amount in US dollars per person per night */
+  stayPerNight: number | null;
+  /** A stated round-trip fare in US dollars per person */
+  flightFare: number | null;
   /** Only ever true: not saying "no flight" is not the same as wanting one */
   noFlight: true | null;
   /** An IATA airport or metro code, e.g. "JFK" or "NYC" */
@@ -46,6 +50,8 @@ export const LOGISTICS_PROMPT_SHAPE = `{
     "duration": ${LOGISTICS_OPTIONS.duration.map((d) => `"${d}"`).join(" | ")} | <a whole number of days> | null,
     "stayTier": ${LOGISTICS_OPTIONS.tier.map((d) => `"${d}"`).join(" | ")} | null,
     "flightTier": ${LOGISTICS_OPTIONS.tier.map((d) => `"${d}"`).join(" | ")} | null,
+    "stayPerNight": <US dollars per person per night, only when they give an amount> | null,
+    "flightFare": <US dollars per person for the round trip, only when they give an amount> | null,
     "noFlight": true | null,
     "departureAirport": "<3-letter IATA airport or metro code they are leaving from, e.g. \\"JFK\\" or \\"NYC\\"> or null",
     "flightDirectness": ${LOGISTICS_OPTIONS.flightDirectness.map((d) => `"${d}"`).join(" | ")} | null,
@@ -78,6 +84,12 @@ function readDates(start: unknown, end: unknown, today: string): { start: string
   return { start: start as string, end: end as string };
 }
 
+// An amount within reach of the slider's track, as a whole number of dollars
+function readAmount(value: unknown, min: number, max: number): number | null {
+  const n = typeof value === "string" ? Number(value.replace(/[$,\s]/g, "")) : value;
+  return typeof n === "number" && Number.isFinite(n) && n >= min && n <= max ? Math.round(n) : null;
+}
+
 function readGroupSize(value: unknown): number | null {
   const n = typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value.trim()) : value;
   return typeof n === "number" && Number.isInteger(n) && n >= GROUP_MIN && n <= GROUP_MAX ? n : null;
@@ -104,6 +116,8 @@ export function sanitizeLogistics(raw: unknown, today: string): InferredLogistic
     duration: readDuration(r.duration),
     stayTier: oneOf(r.stayTier, LOGISTICS_OPTIONS.tier),
     flightTier: oneOf(r.flightTier, LOGISTICS_OPTIONS.tier),
+    stayPerNight: readAmount(r.stayPerNight, 5, 5000),
+    flightFare: readAmount(r.flightFare, 30, 20000),
     noFlight: r.noFlight === true ? true : null,
     departureAirport: /^[A-Z]{3}$/.test(airport) ? airport : null,
     flightDirectness: oneOf(r.flightDirectness, LOGISTICS_OPTIONS.flightDirectness),
@@ -125,6 +139,8 @@ export function mediaLogistics(logistics: InferredLogistics | null): InferredLog
     duration: logistics.duration,
     stayTier: null,
     flightTier: null,
+    stayPerNight: null,
+    flightFare: null,
     noFlight: null,
     departureAirport: null,
     flightDirectness: null,

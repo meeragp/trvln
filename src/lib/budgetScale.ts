@@ -29,5 +29,23 @@ export const stayPerNight = (value: number): number => roundPrice(interpolate(va
 /** Approximate round-trip flight cost per person for a slider position. */
 export const flightCost = (value: number): number => roundPrice(interpolate(value, FLIGHT_ANCHORS));
 
+// The slider position whose price is closest to a dollar amount: the inverse
+// of interpolate, so a price read from the traveler's notes lands on the track
+const positionFor = (amount: number, anchors: readonly number[]): number => {
+  if (!(amount > 0)) return 0;
+  if (amount <= anchors[0]) return 0;
+  if (amount >= anchors[anchors.length - 1]) return 100;
+  const segment = anchors.findIndex((a, i) => amount >= a && amount <= anchors[i + 1]);
+  const lo = anchors[segment];
+  const hi = anchors[segment + 1];
+  return Math.round(segment * 25 + 25 * Math.log(amount / lo) / Math.log(hi / lo));
+};
+
+/** Slider position for a nightly stay cost per person. */
+export const stayPosition = (amount: number): number => positionFor(amount, STAY_ANCHORS);
+
+/** Slider position for a round-trip flight cost per person. */
+export const flightPosition = (amount: number): number => positionFor(amount, FLIGHT_ANCHORS);
+
 export const formatPrice = (amount: number, atMax: boolean): string =>
   `$${amount.toLocaleString('en-US')}${atMax ? '+' : ''}`;
