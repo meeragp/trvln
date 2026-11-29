@@ -2,6 +2,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { type Coords, geocodeDays, restoreCoords, takeCoords } from "../_shared/geocode.ts";
+import { checkStaySafety, describeChanges } from "../_shared/staySafety.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -176,9 +177,13 @@ ${tripPreferences.additionalNotes || 'None provided'}
     // onto whatever survives the edit; new stops are looked up afterwards.
     let modelItinerary = currentItinerary;
     let savedCoords: Map<string, Coords> | null = null;
+    // The stays as they were before the edit: the safety check below runs only
+    // when the edit changed them.
+    let originalStaysJson: string | null = null;
     if (isStructured) {
       try {
         const parsed = JSON.parse(currentItinerary);
+        originalStaysJson = JSON.stringify(parsed?.accommodation ?? null);
         if (Array.isArray(parsed?.days)) {
           savedCoords = takeCoords(parsed.days);
           modelItinerary = JSON.stringify(parsed);
@@ -464,6 +469,46 @@ Apply the edit request above to the itinerary. First plan your changes in <edit_
         }
       } catch (e) {
         console.warn('Edited itinerary did not parse server-side; returning without re-attached pins:', e instanceof Error ? e.message : e);
+      }
+    }
+
+    // An edit that touched the stays — "find somewhere cheaper" is the usual
+    // one — gets the same safety check generation does (_shared/staySafety.ts).
+    // There is no research here, so it judges on what is widely known. Fails
+    // open, like the pins above.
+    if (originalStaysJson !== null) {
+      try {
+        const edited = JSON.parse(updatedItinerary);
+        if (JSON.stringify(edited?.accommodation ?? null) !== originalStaysJson) {
+          const safetyCosts = new CostTracker();
+          const fmt = (d?: string) => {
+            const date = d ? new Date(d) : null;
+            return date && !Number.isNaN(date.getTime()) ? date.toISOString().split('T')[0] : undefined;
+          };
+          const checkin = fmt(tripPreferences.startDate);
+          const checkout = fmt(tripPreferences.endDate);
+          const { accommodation, changes } = await checkStaySafety({
+            accommodation: edited.accommodation,
+            destination: String(edited?.summary?.destination ?? tripPreferences.cities?.join(', ') ?? 'the destination'),
+            research: '',
+            travelersLabel: 'Not specified',
+            budget: `${budgetInfo.label} (${budgetInfo.accommodation})`,
+            dates: checkin && checkout ? { checkin, checkout } : undefined,
+            apiKey: ANTHROPIC_API_KEY,
+            costs: safetyCosts,
+            timePhase: (_name, fn) => fn(),
+          });
+          if (safetyCosts.entries.length) void persistCost(safetyCosts, { function_name: 'edit-itinerary' });
+          if (changes.length > 0) {
+            edited.accommodation = accommodation;
+            const summary = edited.summary && typeof edited.summary === 'object' ? edited.summary : {};
+            const existing = Array.isArray(summary.assumptions) ? summary.assumptions : [];
+            edited.summary = { ...summary, assumptions: [...existing, ...describeChanges(changes)] };
+            updatedItinerary = JSON.stringify(edited);
+          }
+        }
+      } catch (e) {
+        console.warn('Stay safety check on edit skipped:', e instanceof Error ? e.message : e);
       }
     }
 

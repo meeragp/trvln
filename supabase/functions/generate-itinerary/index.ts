@@ -19,6 +19,7 @@ import {
   waitForTripResearch,
 } from "../_shared/research.ts";
 import { geocodeDays, knownPlaceCoords } from "../_shared/geocode.ts";
+import { checkStaySafety, describeChanges } from "../_shared/staySafety.ts";
 import { handleCreateCheckoutSession, handleConfirmCheckout, handleStripeWebhook } from "../_shared/stripeHttp.ts";
 // deploy-v3
 
@@ -1981,6 +1982,11 @@ Put all of this in the \`emit_trip_plan\` tool call. Do not write the itinerary 
       // Streaming splits usage across events: message_start carries the input
       // side, the final message_delta the cumulative output. Accumulated here
       // and recorded once the stream ends.
+      // This path is not covered by the stay safety check: it streams the
+      // itinerary to the client as it is written, so there is no point at
+      // which a flagged stay could still be replaced. The prompt's own safety
+      // rule still applies, and the path only runs when the plan pass fails or
+      // ITINERARY_SPLIT_GENERATION=off.
       let singleCallUsage: Record<string, number> = {};
       const runSingleCall = async () => {
         const response = await fetch("https://api.anthropic.com/v1/messages", {
@@ -2041,6 +2047,34 @@ Put all of this in the \`emit_trip_plan\` tool call. Do not write the itinerary 
             } catch { /* skip malformed lines */ }
           }
         }
+      };
+
+      // The stays, read once more for safety before anything is written out
+      // (see _shared/staySafety.ts). Flagged picks are replaced on the plan
+      // itself, so the day writers and the persisted copy both see the safe
+      // version, and the traveler is told which area was steered away from.
+      // Returns the names that were removed, so a meal at a hotel that is no
+      // longer in the plan can be taken out too.
+      const checkStays = async (current: Skeleton): Promise<Set<string>> => {
+        const { accommodation, changes } = await checkStaySafety({
+          accommodation: current.accommodation,
+          destination: resolvedCities.join(", ") || "the destination",
+          research: accommodationResearch?.content ?? "",
+          travelersLabel,
+          budget: `${budgetInfo.label} (${budgetInfo.accommodation})`,
+          dates: startDate && endDate
+            ? { checkin: formatDateForBooking(startDate), checkout: formatDateForBooking(endDate) }
+            : undefined,
+          apiKey: ANTHROPIC_API_KEY,
+          costs,
+          timePhase,
+        });
+        if (changes.length === 0) return new Set();
+        current.accommodation = accommodation;
+        const summary = (current.summary ?? {}) as Record<string, unknown>;
+        const existing = Array.isArray(summary.assumptions) ? summary.assumptions : [];
+        current.summary = { ...summary, assumptions: [...existing, ...describeChanges(changes)] };
+        return new Set(changes.map(c => c.removed.trim().toLowerCase()));
       };
 
       // Pass 1. Returns null when the plan can't be produced or parsed, which
@@ -2134,6 +2168,16 @@ Put all of this in the \`emit_trip_plan\` tool call. Do not write the itinerary 
         // call instead of the two the fallback used to spend.
         const skeletonDays = Array.isArray(skeleton.days) ? skeleton.days : [];
         if ((skeleton.dayPlan?.length ?? 0) === 0 && skeletonDays.length > 0) {
+          const removedStays = await checkStays(skeleton);
+          if (removedStays.size > 0) {
+            for (const day of skeletonDays as { periods?: { dining?: { name?: unknown }[] }[] }[]) {
+              for (const period of day?.periods ?? []) {
+                if (Array.isArray(period?.dining)) {
+                  period.dining = period.dining.filter(d => !removedStays.has(String(d?.name ?? "").trim().toLowerCase()));
+                }
+              }
+            }
+          }
           const fullTail: Record<string, unknown> = {};
           for (const key of ["summary", "budget", "flights", "accommodation", "bookingChecklist", "alternatives"]) {
             if (skeleton[key] !== undefined) fullTail[key] = skeleton[key];
@@ -2336,7 +2380,9 @@ or
           }
         };
 
-        const planFindings = await reviewPlan(skeleton);
+        // Independent of each other — the review reads the day plan, the
+        // safety check the stays — so they share the wait.
+        const [planFindings, removedStays] = await Promise.all([reviewPlan(skeleton), checkStays(skeleton)]);
 
         const dayPlan = skeleton.dayPlan ?? [];
         dayCount = dayPlan.length;
@@ -2354,6 +2400,20 @@ or
           transitNote: typeof entry.transitNote === "string" ? entry.transitNote : undefined,
           dining: entry.dining && typeof entry.dining === "object" ? entry.dining : {},
         }));
+
+        // A meal at a stay the safety check removed would send the traveler
+        // back to the area it was removed from.
+        if (removedStays.size > 0) {
+          for (const day of roster) {
+            for (const period of Object.keys(day.dining)) {
+              const names = (day.dining as Record<string, unknown>)[period];
+              if (Array.isArray(names)) {
+                (day.dining as Record<string, unknown>)[period] =
+                  names.filter(n => !removedStays.has(String(n ?? "").trim().toLowerCase()));
+              }
+            }
+          }
+        }
 
         // Uniqueness is enforced here, not left to the model — see
         // dedupeRosterDining. The stay's own dining room is exempt.
