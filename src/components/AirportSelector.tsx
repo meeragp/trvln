@@ -285,6 +285,12 @@ const airports: Airport[] = [
   { code: "TIA", name: "Tirana International", city: "Tirana", country: "Albania" },
 ];
 
+/** Whether the picker can show this code. A code read from the traveler's
+ *  notes is only used when it can, so the field never shows blank. */
+export function isKnownAirport(code: string): boolean {
+  return allAirportsOptions.some(a => a.code === code) || airports.some(a => a.code === code);
+}
+
 interface AirportSelectorProps {
   value: string;
   onChange: (value: string) => void;

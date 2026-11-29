@@ -30,6 +30,9 @@ verify_jwt = false
 [functions.destination-hints]
 verify_jwt = false
 
+[functions.read-trip-notes]
+verify_jwt = false
+
 [functions.send-ready-text]
 verify_jwt = false
 

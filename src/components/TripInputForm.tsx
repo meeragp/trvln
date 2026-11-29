@@ -8,10 +8,13 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Calendar as CalendarComponent } from "@/components/ui/calendar";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { MediaDropZone, MediaItem, MediaDropZoneHandle } from "./MediaDropZone";
+import { MediaDropZone, MediaItem, MediaDropZoneHandle, type MediaSource } from "./MediaDropZone";
 import { AirportSelector } from "./AirportSelector";
 import { cn } from "@/lib/utils";
-import { countInferred, type DestinationHints, type InferredVibe } from "@/lib/inspirationInsights";
+import {
+  countInferred, isInferred, VIBE_FIELDS,
+  type DestinationHints, type InferableField, type InferredFields,
+} from "@/lib/inspirationInsights";
 import { format, differenceInDays } from "date-fns";
 import type { DateRange } from "react-day-picker";
 
@@ -49,14 +52,22 @@ export interface TripPreferences {
 
 interface TripInputFormProps {
   preferences: TripPreferences;
-  onPreferencesChange: (preferences: TripPreferences) => void;
+  /** `auto` marks a change the form made on its own (the remembered airport)
+   *  rather than one the traveler made. */
+  onPreferencesChange: (preferences: TripPreferences, options?: { auto?: boolean }) => void;
   onGenerate: (pendingCity?: string) => void;
   isGenerating: boolean;
-  onFramesReady?: (frameUrls: string[]) => void;
+  onFramesReady?: (frameUrls: string[], source: MediaSource) => void;
   isIdentifyingLocations?: boolean;
-  /** What the analysis read from the traveler's media, used to mark the
-   *  Vibe options it pre-filled. */
-  inferredVibe?: InferredVibe | null;
+  /** True while what the traveler typed is being read */
+  isReadingNotes?: boolean;
+  /** The values the app filled in from the traveler's inspiration, used to
+   *  mark them in the Logistics and Vibe steps. */
+  inferred?: InferredFields | null;
+  /** Where those came from, as a phrase: "your photos and videos" */
+  inferredFrom?: string;
+  /** A few words on the trip the inspiration reads as */
+  inspirationSummary?: string;
   /** When-to-go and what-your-budget-gets hints for the chosen places. */
   destinationHints?: DestinationHints | null;
   /** Tells the page which step is showing, so it can drop the big hero once
@@ -134,6 +145,21 @@ const wishPrompts = [
   "Surprise me: one week, $1,500 all in",
 ];
 
+const durationOptions = [
+  { value: 'weekend', label: 'Weekend' },
+  { value: 'long-weekend', label: 'Long weekend' },
+  { value: '1-week', label: '1 week' },
+  { value: '2-weeks', label: '2 weeks' },
+  { value: 'strict', label: 'Exact days' },
+  { value: 'flexible', label: 'Flexible' },
+] as const;
+
+const layoverOptions = [
+  { value: 'nonstop', label: 'Nonstop only' },
+  { value: 'short-layover', label: 'Short layovers OK' },
+  { value: 'long-layover', label: 'Any layovers' },
+] as const;
+
 const stepLabels = ["Inspiration", "Logistics", "Vibe"];
 
 // The departure airport rarely changes between trips, so the form remembers it
@@ -154,20 +180,31 @@ const optionClass = (isSelected: boolean) => cn(
     : "border-input bg-transparent text-foreground hover:border-foreground"
 );
 
-/** One choice in a group. `inferred` marks a selection the app made from the
- *  traveler's media, so they can tell its guesses from their own picks. */
-function Option({ isSelected, onClick, inferred, children }: {
+/** The marigold square on a value the app filled in from the traveler's
+ *  inspiration, so they can tell its guesses from their own picks. */
+function InferredMark({ from, className }: { from?: string; className?: string }) {
+  return (
+    <span
+      role="img"
+      aria-label={`Filled in from ${from || 'your inspiration'}`}
+      title={`Filled in from ${from || 'your inspiration'}`}
+      className={cn("inline-block h-2 w-2 shrink-0 bg-marigold", className)}
+    />
+  );
+}
+
+/** One choice in a group. `inferred` marks a selection the app made. */
+function Option({ isSelected, onClick, inferred, inferredFrom, children }: {
   isSelected: boolean;
   onClick: () => void;
   inferred?: boolean;
+  inferredFrom?: string;
   children: React.ReactNode;
 }) {
   return (
     <button type="button" aria-pressed={isSelected} onClick={onClick} className={optionClass(isSelected)}>
       {children}
-      {isSelected && inferred && (
-        <span role="img" aria-label="From your photos and videos" className="h-2 w-2 shrink-0 bg-marigold" />
-      )}
+      {isSelected && inferred && <InferredMark from={inferredFrom} />}
     </button>
   );
 }
@@ -196,7 +233,8 @@ function Row({ label, hint, htmlFor, children }: {
 
 export function TripInputForm({
   preferences, onPreferencesChange, onGenerate, isGenerating, onFramesReady,
-  isIdentifyingLocations, inferredVibe, destinationHints, onStepChange,
+  isIdentifyingLocations, isReadingNotes, inferred, inferredFrom, inspirationSummary,
+  destinationHints, onStepChange,
 }: TripInputFormProps) {
   const [currentStep, setStep] = useState(0);
   const setCurrentStep = (step: number) => {
@@ -206,9 +244,9 @@ export function TripInputForm({
   };
   const [isDragging, setIsDragging] = useState(false);
   const [newCity, setNewCity] = useState("");
-  // True while the departure airport on screen is the remembered one, not one
-  // the traveler picked for this trip
-  const [departureRemembered, setDepartureRemembered] = useState(false);
+  // The airport remembered from the last trip, while it is still the one on
+  // screen rather than one picked (or read from their notes) for this trip
+  const [rememberedDeparture, setRememberedDeparture] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const notesRef = useRef<HTMLTextAreaElement>(null);
   const mediaRef = useRef<MediaDropZoneHandle>(null);
@@ -222,15 +260,15 @@ export function TripInputForm({
     if (preferences.departureCity) return;
     const last = readLastDeparture();
     if (last) {
-      onPreferencesChange({ ...preferences, departureCity: last });
-      setDepartureRemembered(true);
+      onPreferencesChange({ ...preferences, departureCity: last }, { auto: true });
+      setRememberedDeparture(last);
     }
     // Mount only: this must not re-fill the field after the traveler clears it
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const setDeparture = (value: string) => {
-    setDepartureRemembered(false);
+    setRememberedDeparture('');
     try {
       if (value) localStorage.setItem(LAST_DEPARTURE_KEY, value);
     } catch { /* storage unavailable: the field still works, it just isn't remembered */ }
@@ -280,7 +318,10 @@ export function TripInputForm({
   const flightBand = bandFor(preferences.budgetFlight, flightBudgetLabels);
   const hasMedia = preferences.media.length > 0;
   const placeCount = preferences.cities.length;
-  const inferredCount = countInferred(preferences, inferredVibe ?? null);
+  // Whether a field (or one choice in a list) shows a value the app filled in
+  const mark = (field: InferableField, option?: string) => isInferred(preferences, inferred, field, option);
+  const marked = (field: InferableField, option?: string) => ({ inferred: mark(field, option), inferredFrom });
+  const inferredVibeCount = countInferred(preferences, inferred, VIBE_FIELDS);
 
   // The suggested travel windows are stored as the target month, so they need
   // no fields of their own and reach the planner like a month typed by hand
@@ -290,6 +331,47 @@ export function TripInputForm({
   ].filter((w): w is { label: string; why: string; tag: string } => !!w);
   const onHintWindow = preferences.dateFlexibility === 'month'
     && hintWindows.some(w => w.label === preferences.targetMonth);
+
+  // Which Logistics answers are the app's, one per row the traveler sees
+  const whenInferred = mark('dateFlexibility') && (
+    preferences.dateFlexibility === 'strict' ? mark('startDate') && mark('endDate')
+    : preferences.dateFlexibility === 'month' ? mark('targetMonth') : true
+  );
+  // The destination's best time to go, filled in because the inspiration
+  // named no time. Its own "Suggested" tag says where it came from.
+  const whenIsSuggestion = whenInferred && preferences.dateFlexibility === 'month'
+    && !!destinationHints?.bestTime && preferences.targetMonth === destinationHints.bestTime.label;
+  const durationInferred = preferences.dateFlexibility !== 'strict' && mark('durationFlexibility')
+    && (preferences.durationFlexibility !== 'strict' || mark('durationDays'));
+  const departureInferred = !preferences.noFlight && !!preferences.departureCity && mark('departureCity');
+  const logisticsMarks = [
+    whenInferred && !whenIsSuggestion, durationInferred, mark('budgetAccommodation'), departureInferred,
+    preferences.noFlight && mark('noFlight'),
+    !preferences.noFlight && mark('budgetFlight'),
+    !preferences.noFlight && mark('flightDirectness'),
+  ].filter(Boolean).length;
+
+  // A short list of what the inspiration already answered, shown on the first
+  // step so the traveler can see it was understood before moving on
+  const carriedOver = [
+    whenInferred && (preferences.dateFlexibility === 'strict' && preferences.startDate && preferences.endDate
+      ? `${format(preferences.startDate, "MMM d")} – ${format(preferences.endDate, "MMM d")}`
+      : preferences.dateFlexibility === 'month'
+        ? whenIsSuggestion ? `${preferences.targetMonth} (best time to go)` : preferences.targetMonth
+        : null),
+    durationInferred && (preferences.durationFlexibility === 'strict'
+      ? `${preferences.durationDays} days`
+      : durationOptions.find(o => o.value === preferences.durationFlexibility)?.label),
+    mark('travelers') && travelerOptions.find(o => o.id === preferences.travelers)?.label,
+    mark('budgetAccommodation') && `${stayBand.label} stays`,
+    !preferences.noFlight && mark('budgetFlight') && `${flightBand.label} flights`,
+    preferences.noFlight && mark('noFlight') && 'No flight',
+    departureInferred && `From ${preferences.departureCity}`,
+    !preferences.noFlight && mark('flightDirectness') && layoverOptions.find(o => o.value === preferences.flightDirectness)?.label,
+    mark('guidedPreference') && guidedOptions.find(o => o.id === preferences.guidedPreference)?.label,
+  ].filter((x): x is string => !!x);
+  const vibePicks = countInferred(preferences, inferred, ['atmosphere', 'adventureLevel', 'foodDrink', 'interests']);
+  if (vibePicks > 0) carriedOver.push(`${vibePicks} vibe pick${vibePicks === 1 ? '' : 's'}`);
 
   const renderStepper = () => (
     <ol className="flex flex-wrap gap-x-6 gap-y-1 border-b border-foreground pb-3 text-sm">
@@ -385,7 +467,7 @@ export function TripInputForm({
         </div>
 
         {/* What we found in their media: the thumbnails are their own frames */}
-        {(hasMedia || placeCount > 0 || isIdentifyingLocations) && (
+        {(hasMedia || placeCount > 0 || isIdentifyingLocations || isReadingNotes || carriedOver.length > 0) && (
           <div className="mt-2 flex flex-col gap-5">
             {hasMedia && (
               <ul className="flex gap-3 overflow-x-auto pb-1">
@@ -396,15 +478,26 @@ export function TripInputForm({
             <div>
               <h3 className="font-display text-3xl leading-tight" aria-live="polite">
                 {isIdentifyingLocations
-                  ? "Looking for places in your video…"
+                  ? "Looking for places in your photos and videos…"
                   : placeCount === 0
-                    ? "No places yet"
+                    ? hasMedia ? "No places yet" : "We'll suggest places that fit"
                     : hasMedia
                       ? `We spotted ${placeCount} place${placeCount === 1 ? '' : 's'}`
                       : `${placeCount} place${placeCount === 1 ? '' : 's'} on your list`}
               </h3>
-              {inferredVibe?.summary && (
-                <p className="mt-1 text-[15px] text-muted-foreground">Reads as {inferredVibe.summary}.</p>
+              {inspirationSummary ? (
+                <p className="mt-1 text-[15px] text-muted-foreground">Reads as {inspirationSummary}.</p>
+              ) : isReadingNotes && (
+                <p className="mt-1 text-[15px] text-muted-foreground">Reading what you wrote…</p>
+              )}
+              {carriedOver.length > 0 && (
+                <p className="mt-2 flex items-baseline gap-2.5 text-[15px]">
+                  <InferredMark from={inferredFrom} className="translate-y-[-1px] outline outline-1 outline-foreground" />
+                  <span>
+                    <span className="text-muted-foreground">Carried over to the next steps: </span>
+                    {carriedOver.join(' · ')}
+                  </span>
+                </p>
               )}
 
               {placeCount > 0 && (
@@ -493,16 +586,24 @@ export function TripInputForm({
   const renderStep1 = () => (
     <div className="pt-8">
       <h2 className="font-display text-4xl leading-none md:text-5xl">The practical bits</h2>
-      <p className="mb-6 mt-3 text-base text-muted-foreground">
-        {destinationHints && placeCount > 0 ? `Filled in for ${preferences.cities[0]} where we could. ` : ''}
-        Rough is fine, you can change anything later.
-      </p>
+      <p className="mb-6 mt-3 text-base text-muted-foreground">Rough is fine, you can change anything later.</p>
+
+      {logisticsMarks > 0 && (
+        <p className="mb-4 flex items-center gap-2.5 text-[15px]">
+          <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 bg-marigold outline outline-1 outline-foreground" />
+          {logisticsMarks === 1 ? 'One of these came' : `${logisticsMarks} of these came`} from {inferredFrom || 'your inspiration'}. Tap to change any.
+        </p>
+      )}
 
       <Row label="Flying from">
         {!preferences.noFlight && (
           <div className="mb-2">
             <AirportSelector value={preferences.departureCity} onChange={setDeparture} />
-            {departureRemembered && preferences.departureCity && (
+            {departureInferred ? (
+              <p className="mt-1.5 flex items-center gap-2 text-[13px] text-muted-foreground">
+                <InferredMark from={inferredFrom} /> From {inferredFrom || 'your inspiration'}. Change it if you're leaving from somewhere else.
+              </p>
+            ) : rememberedDeparture && preferences.departureCity === rememberedDeparture && (
               <p className="mt-1.5 text-[13px] text-muted-foreground">From your last trip. Change it if you're leaving from somewhere else.</p>
             )}
           </div>
@@ -514,6 +615,7 @@ export function TripInputForm({
             onCheckedChange={(checked) => updatePreferences({ noFlight: !!checked })}
           />
           <Label htmlFor="no-flight" className="cursor-pointer text-[15px] font-normal">No flight needed</Label>
+          {preferences.noFlight && mark('noFlight') && <InferredMark from={inferredFrom} />}
         </div>
         {preferences.noFlight && (
           <p className="text-sm text-muted-foreground">We'll leave flights out: a road trip, a train, somewhere local.</p>
@@ -535,18 +637,27 @@ export function TripInputForm({
                 >
                   <span className="text-[17px] font-semibold">{w.label}</span>
                   <span className={cn("min-w-[12rem] flex-1 text-sm font-normal", isSelected ? "text-background/80" : "text-muted-foreground")}>{w.why}</span>
-                  <span className={cn("text-[13px] font-medium", isSelected ? "text-background" : "text-muted-foreground")}>{w.tag}</span>
+                  <span className={cn("inline-flex items-center gap-2 text-[13px] font-medium", isSelected ? "text-background" : "text-muted-foreground")}>
+                    {w.tag}
+                  </span>
                 </button>
               );
             })}
           </div>
         )}
         <div className="flex flex-wrap gap-2">
-          <Option isSelected={preferences.dateFlexibility === 'strict'} onClick={() => updatePreferences({ dateFlexibility: 'strict' })}>
+          <Option
+            isSelected={preferences.dateFlexibility === 'strict'}
+            inferred={whenInferred}
+            inferredFrom={inferredFrom}
+            onClick={() => updatePreferences({ dateFlexibility: 'strict' })}
+          >
             Exact dates
           </Option>
           <Option
             isSelected={preferences.dateFlexibility === 'month' && !onHintWindow}
+            inferred={whenInferred}
+            inferredFrom={inferredFrom}
             onClick={() => updatePreferences({ dateFlexibility: 'month', targetMonth: onHintWindow ? '' : preferences.targetMonth })}
           >
             A certain month
@@ -641,17 +752,12 @@ export function TripInputForm({
       {preferences.dateFlexibility !== 'strict' && (
         <Row label="How long">
           <div className="flex flex-wrap gap-2">
-            {([
-              { value: 'weekend', label: 'Weekend' },
-              { value: 'long-weekend', label: 'Long weekend' },
-              { value: '1-week', label: '1 week' },
-              { value: '2-weeks', label: '2 weeks' },
-              { value: 'strict', label: 'Exact days' },
-              { value: 'flexible', label: 'Flexible' },
-            ] as const).map(opt => (
+            {durationOptions.map(opt => (
               <Option
                 key={opt.value}
                 isSelected={preferences.durationFlexibility === opt.value}
+                inferred={durationInferred}
+                inferredFrom={inferredFrom}
                 onClick={() => updatePreferences({ durationFlexibility: opt.value })}
               >
                 {opt.label}
@@ -687,7 +793,10 @@ export function TripInputForm({
           className="w-full py-3"
         />
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-          <span className="font-display text-2xl">{stayBand.label} · {stayBand.range}</span>
+          <span className="inline-flex items-center gap-2.5 font-display text-2xl">
+            {stayBand.label} · {stayBand.range}
+            {mark('budgetAccommodation') && <InferredMark from={inferredFrom} />}
+          </span>
           {destinationHints?.stay && (
             <span className="min-w-[14rem] flex-1 text-sm text-muted-foreground">
               In {preferences.cities[0] ?? 'this area'}: {destinationHints.stay[stayBand.key]}.
@@ -708,19 +817,19 @@ export function TripInputForm({
               step={25}
               className="w-full py-3"
             />
-            <span className="font-display text-2xl">{flightBand.label} · {flightBand.range}</span>
+            <span className="inline-flex items-center gap-2.5 font-display text-2xl">
+              {flightBand.label} · {flightBand.range}
+              {mark('budgetFlight') && <InferredMark from={inferredFrom} />}
+            </span>
           </Row>
 
           <Row label="Layovers">
             <div className="flex flex-wrap gap-2">
-              {([
-                { value: 'nonstop', label: 'Nonstop only' },
-                { value: 'short-layover', label: 'Short layovers OK' },
-                { value: 'long-layover', label: 'Any layovers' },
-              ] as const).map(opt => (
+              {layoverOptions.map(opt => (
                 <Option
                   key={opt.value}
                   isSelected={preferences.flightDirectness === opt.value}
+                  {...marked('flightDirectness')}
                   onClick={() => updatePreferences({ flightDirectness: opt.value })}
                 >
                   {opt.label}
@@ -747,19 +856,20 @@ export function TripInputForm({
       <h2 className="font-display text-4xl leading-none md:text-5xl">Set the vibe</h2>
       <p className="mb-6 mt-3 text-base text-muted-foreground">This is where the itinerary gets personal.</p>
 
-      {inferredCount > 0 && (
+      {inferredVibeCount > 0 && (
         <p className="mb-4 flex items-center gap-2.5 text-[15px]">
           <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 bg-marigold outline outline-1 outline-foreground" />
-          {inferredCount} of these came from your photos and videos. Tap to change any.
+          {inferredVibeCount === 1 ? 'One of these came' : `${inferredVibeCount} of these came`} from {inferredFrom || 'your inspiration'}. Tap to change any.
         </p>
       )}
 
-      <Row label="Who's travelling" hint="Photos can't tell us this">
+      <Row label="Who's travelling" hint={hasMedia && !mark('travelers') ? "Photos can't tell us this" : "Pick one"}>
         <div className="flex flex-wrap gap-2">
           {travelerOptions.map(opt => (
             <Option
               key={opt.id}
               isSelected={preferences.travelers === opt.id}
+              {...marked('travelers')}
               onClick={() => updatePreferences({ travelers: preferences.travelers === opt.id ? '' : opt.id })}
             >
               {opt.label}
@@ -774,7 +884,7 @@ export function TripInputForm({
             <Option
               key={opt.id}
               isSelected={preferences.atmosphere.includes(opt.id)}
-              inferred={inferredVibe?.atmosphere.includes(opt.id)}
+              {...marked('atmosphere', opt.id)}
               onClick={() => toggleArrayItem('atmosphere', opt.id)}
             >
               {opt.label}
@@ -789,7 +899,7 @@ export function TripInputForm({
             <Option
               key={opt.id}
               isSelected={preferences.adventureLevel === opt.id}
-              inferred={inferredVibe?.adventureLevel === opt.id}
+              {...marked('adventureLevel')}
               onClick={() => updatePreferences({ adventureLevel: opt.id })}
             >
               {opt.label}
@@ -804,6 +914,7 @@ export function TripInputForm({
             <Option
               key={opt.id}
               isSelected={preferences.guidedPreference === opt.id}
+              {...marked('guidedPreference')}
               onClick={() => updatePreferences({ guidedPreference: opt.id as TripPreferences['guidedPreference'] })}
             >
               {opt.label}
@@ -818,7 +929,7 @@ export function TripInputForm({
             <Option
               key={opt.id}
               isSelected={preferences.foodDrink.includes(opt.id)}
-              inferred={inferredVibe?.foodDrink.includes(opt.id)}
+              {...marked('foodDrink', opt.id)}
               onClick={() => toggleArrayItem('foodDrink', opt.id)}
             >
               {opt.label}
@@ -833,7 +944,7 @@ export function TripInputForm({
             <Option
               key={opt.id}
               isSelected={preferences.interests.includes(opt.id)}
-              inferred={inferredVibe?.interests.includes(opt.id)}
+              {...marked('interests', opt.id)}
               onClick={() => toggleArrayItem('interests', opt.id)}
             >
               {opt.label}
