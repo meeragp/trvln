@@ -317,6 +317,15 @@ Use this exact schema. Every field shown is required unless marked optional. All
           "why": "More affordable, good reviews",
           "url": "https://www.booking.com/searchresults.html?ss=Budget+Alternative+City",
           "isPrimary": false
+        },
+        {
+          "name": "Whole apartment in the old town",
+          "type": "Vacation rental",
+          "area": "Old Town, Ponta Delgada",
+          "pricePerNight": "$70–$110",
+          "why": "A kitchen and a living room for five nights, a short walk from the harbour",
+          "url": "https://www.airbnb.com/s/Old-Town--Ponta-Delgada/homes",
+          "isPrimary": false
         }
       ]
     }
@@ -460,7 +469,7 @@ Use this exact schema. Every field shown is required unless marked optional. All
 STRICT RULES:
 - Output ONLY the JSON object — nothing before or after it
 - No markdown code fences in the actual output — the above \`\`\` are just for illustration
-- Hard caps on every trip-level list — these bound how long the plan takes to write, and the whole generation runs against a fixed wall clock: at most 3 flights.options, at most 2 accommodation options per location, at most 6 bookingChecklist items (the ones with real lead times or consequences), at most 2 alternatives. Fewer is always acceptable; choosing the best two beats listing four.
+- Hard caps on every trip-level list — these bound how long the plan takes to write, and the whole generation runs against a fixed wall clock: at most 3 flights.options, at most 3 accommodation options per location, at most 6 bookingChecklist items (the ones with real lead times or consequences), at most 2 alternatives. Fewer is always acceptable; choosing the best two beats listing four.
 - Every day must have exactly 3 periods: Morning, Afternoon, Evening
 - Give each period the number of activities the day actually warrants: 1 to 3. Two is common, but a period built around a single real thing — a long walk, a day trip, a lunch that runs into the afternoon — takes exactly one, and padding it to two is the clearest tell that an itinerary was generated rather than planned. A day that is genuinely one big thing may run one activity per period throughout.
 - Give an activity a "mapQuery" when it happens at one findable place: the name a Google Maps search would land on, plus its town ("Gruta do Carvão, Ponta Delgada"). It pins the stop on the day's map. OMIT it when the activity has no single place — a wander, open time, a drive, a long trail — rather than naming a spot the traveler only passes through. Never put a restaurant in an activity's mapQuery; meals are pinned from their dining entry.
@@ -473,6 +482,7 @@ STRICT RULES:
 - ONLY recommend restaurants confirmed to be currently open in the grounded research. If the research mentions any closure, "permanently closed", "temporarily closed", or uncertain status for an establishment, do NOT include it. When in doubt, prefer well-established restaurants with multiple recent reviews over newer or less-cited spots.
 - MATCH THE MEAL TO THE PERIOD: Morning dining must be breakfast spots (cafés, bakeries, brunch, or the included hut/hotel breakfast). Afternoon must be lunch spots. Evening must be dinner. Do not put a dinner restaurant in a morning slot.
 - VARY THE PRIMARY PICKS BY DAY where the destination offers a choice: the "isPrimary": true option should feel distinct day-to-day in cuisine and vibe — showcase the destination's range, don't anchor every day to the same kind of place. Range comes from the food, never from sending the traveler across town: each day's picks stay near that day's ground.
+- PLACES TO STAY COVER HOTELS AND VACATION RENTALS. Where a whole apartment or house would suit this trip — a family or a group of friends, three or more nights in one place, a traveler who wants a kitchen or space, or a destination where that is how visitors usually stay — include one accommodation option with "type": "Vacation rental" alongside the hotel picks. Name it by the kind of place and its area ("Whole apartment in Alfama"), never as a specific listing; set "area" to "NEIGHBORHOOD, CITY"; give the typical nightly rate for a whole place there from the research; say in "why" what a rental gives this traveler that the hotel does not; and link it with the Airbnb search pattern. Leave it out where rentals do not fit or barely exist — a hut-to-hut route, a one-night stop, a remote lodge, a city that restricts short lets — rather than forcing one. Give hotels and guesthouses an "area" too.
 - Tags must only be from: transit, cultural, nature, hiking, beach, food, photo-worthy, walking, adventure, relaxation, shopping, nightlife
 - priority must be exactly "high", "medium", or "low"
 - Use real URLs from the grounded research — fall back to the search URL patterns given in the trip context below
@@ -1782,6 +1792,7 @@ ${themeContext ? themeContext + "\n\n" : ""}${researchInstructions}
 - Places: https://www.google.com/maps/search/?api=1&query=PLACE+NAME+CITY
 - Tours: https://www.getyourguide.com/s/?q=TOUR+DESCRIPTION+CITY
 - Hotels: https://www.booking.com/searchresults.html?ss=HOTEL+NAME+CITY${startDate ? `&checkin=${formatDateForBooking(startDate)}` : ''}${endDate ? `&checkout=${formatDateForBooking(endDate)}` : ''}
+- Vacation rentals: https://www.airbnb.com/s/NEIGHBORHOOD--CITY/homes${startDate && endDate ? `?checkin=${formatDateForBooking(startDate)}&checkout=${formatDateForBooking(endDate)}` : ''}
 - Flights: https://www.google.com/travel/flights?q=flights+from+${departureCity ? departureCity.replace(/\s+/g, '+') : 'ORIGIN'}+to+DESTINATION${startDate ? `+departing+${formatDateForBooking(startDate)}` : ''}${endDate ? `+returning+${formatDateForBooking(endDate)}` : ''}
 
 Output ONLY the JSON object. No text before or after it.`;

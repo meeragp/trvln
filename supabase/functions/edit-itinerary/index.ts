@@ -198,7 +198,7 @@ The schema, for reference (every field you receive must survive the edit unless 
 - "summary": { destination, duration, recommendedDates, totalBudget, highlights[], assumptions[]?, bestTimeNote?, vibeSummary? }
 - "budget": { items: [{ category, range, description? }], total }
 - "flights": { skip?, context?, options: [{ description, price, url, airlineCode?, route?, viaCity?, airline?, stops?, duration?, departureTime?, badge? }] }
-- "accommodation": [{ location, nights, options: [{ name, type?, pricePerNight, why?, url, isPrimary }] }]
+- "accommodation": [{ location, nights, options: [{ name, type?, area?, pricePerNight, why?, url, isPrimary }] }]
 - "bookingChecklist": [{ item, leadTime, estimatedCost, url, priority: "high"|"medium"|"low" }]
 - "days": [{ dayNumber, title, location, transitNote?, overview?, locked?, generationFailed?, periods: [{ label: "Morning"|"Afternoon"|"Evening", activities: [{ name, mapQuery?, description, duration?, cost?, tags?[], bookingUrl? }], dining?: [{ name, description, priceRange?, url?, isPrimary? }] }] }]
 - "mapQuery" pins an activity on the day's map: the one findable place it happens at, as a Google Maps search would find it, plus its town. Keep it on unchanged activities; give a new activity one when it happens at a single place, and omit it for a wander, open time or a drive.
@@ -209,8 +209,9 @@ Rules for the JSON output:
 - Every day that has content keeps exactly 3 periods: Morning, Afternoon, Evening
 - A day carrying "locked": true or "generationFailed": true intentionally has no periods (or empty periods) — copy such days through EXACTLY as received, flags included. NEVER invent content for them.
 - All string values are plain text — no markdown asterisks, no HTML
-- New places need real URLs: Google Maps search links for restaurants and attractions (https://www.google.com/maps/search/?api=1&query=NAME+CITY), booking.com search links for hotels, getyourguide.com search links for tours
+- New places need real URLs: Google Maps search links for restaurants and attractions (https://www.google.com/maps/search/?api=1&query=NAME+CITY), booking.com search links for hotels, Airbnb search links for vacation rentals (https://www.airbnb.com/s/NEIGHBORHOOD--CITY/homes), getyourguide.com search links for tours
 - Never invent a restaurant or hotel to fill a slot — only add places you are confident exist
+- A vacation rental ("type": "Vacation rental") is named by the kind of place and its area ("Whole apartment in Alfama"), never as a specific listing, with "area" set to "NEIGHBORHOOD, CITY". If the traveler asks for an Airbnb, VRBO or apartment, add or swap in one of these
 - If the edit changes costs, keep "budget" and "summary.totalBudget" consistent with the new plan
 - Preserve every field of every unaffected item byte-for-byte — do not rewrite, reorder, or reformat content the edit does not touch
 - Do not invent new field names. If the input contains a field this schema does not list, preserve it unchanged — never drop it.`;
@@ -245,6 +246,9 @@ EVERY place, restaurant, tour, or hotel MUST have a clickable URL using these pa
 
 **For hotels**:
 - https://www.booking.com/searchresults.html?ss=HOTEL+NAME+CITY
+
+**For vacation rentals**:
+- https://www.airbnb.com/s/NEIGHBORHOOD--CITY/homes
 
 ### Emoji Usage:
 - ✈️ for flights, 🏨 for accommodation, 🍽️ for dining, 🚌 for transport, 💰 for budget
