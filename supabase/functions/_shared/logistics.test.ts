@@ -21,6 +21,8 @@ Deno.test("keeps only values that are on the form's option lists", () => {
       duration: "long-weekend",
       stayTier: "luxury",
       flightTier: null,
+      stayPerNight: null,
+      flightFare: null,
       noFlight: null,
       departureAirport: "JFK",
       flightDirectness: "nonstop",
@@ -73,6 +75,8 @@ Deno.test("footage keeps only when and how long", () => {
     duration: 3,
     stayTier: null,
     flightTier: null,
+    stayPerNight: null,
+    flightFare: null,
     noFlight: null,
     departureAirport: null,
     flightDirectness: null,
@@ -86,4 +90,10 @@ Deno.test("footage keeps only when and how long", () => {
 Deno.test("today falls back to the server's date when the caller's is unusable", () => {
   assertEquals(resolveToday("2026-11-29"), "2026-11-29");
   assertEquals(resolveToday("tomorrow").length, 10);
+});
+
+Deno.test("a stated price is kept as whole dollars within the slider's reach", () => {
+  const read = sanitizeLogistics({ stayPerNight: "$80", flightFare: 499.6 }, TODAY);
+  assertEquals([read?.stayPerNight, read?.flightFare], [80, 500]);
+  assertEquals(sanitizeLogistics({ stayPerNight: 2, flightFare: "cheap" }, TODAY), null);
 });

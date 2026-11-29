@@ -297,7 +297,12 @@ const Index = () => {
   const mediaReadingRef = useRef<TripReading | null>(null);
   mediaReadingRef.current = mediaReading;
   const [notesReading, setNotesReading] = useState<{ key: string; reading: TripReading | null; places: string[] } | null>(null);
-  const [isReadingNotes, setIsReadingNotes] = useState(false);
+  // The notes version whose read failed, so it stops counting as pending
+  const [notesFailedKey, setNotesFailedKey] = useState<string | null>(null);
+  // True while the best-time and stay hints for the current places load
+  const [isLoadingHints, setIsLoadingHints] = useState(false);
+  // True while a read of the notes is actually in flight
+  const [notesInFlight, setNotesInFlight] = useState(false);
   // The values the app has filled in, for the form to mark
   const [filledFields, setFilledFields] = useState<InferredFields>({});
   // Bookkeeping for filling the form without overriding the traveler: the
@@ -508,9 +513,11 @@ const Index = () => {
   useEffect(() => {
     setDestinationHints(null);
     const cities = citiesKey ? citiesKey.split('|').slice(0, 8) : [];
+    setIsLoadingHints(cities.length > 0);
     if (cities.length === 0) return;
     let cancelled = false;
-    // Wait for the list to settle: places arrive one analysis pass at a time
+    // A short wait lets a burst of places (one analysis pass adds several)
+    // settle into one request
     const timer = setTimeout(async () => {
       try {
         const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/destination-hints`, {
@@ -525,8 +532,10 @@ const Index = () => {
           stay: data.stay ?? null,
         };
         if (hints.bestTime || hints.valueTime || hints.stay) setDestinationHints(hints);
-      } catch { /* no hints */ }
-    }, 800);
+      } catch { /* no hints */ } finally {
+        if (!cancelled) setIsLoadingHints(false);
+      }
+    }, 250);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [citiesKey, getHeaders]);
   const hintsRef = useRef(destinationHints);
@@ -575,6 +584,23 @@ const Index = () => {
     return cities.length === prefs.cities.length && cities.every((c, i) => c === prefs.cities[i]) ? prefs : { ...prefs, cities };
   }, []);
 
+  // Read the notes as they are now. Results land only while the notes still
+  // say the same thing, so a slow read of older text never overwrites a newer one.
+  const latestNotesRef = useRef({ key: notesKey, text: notesText, captions });
+  latestNotesRef.current = { key: notesKey, text: notesText, captions };
+  const readNotesNow = useCallback(() => {
+    const { key, text, captions: caps } = latestNotesRef.current;
+    if (!text && caps.length === 0) return;
+    setNotesInFlight(true);
+    readNotes(key, text, caps).then(result => {
+      if (latestNotesRef.current.key !== key) return;
+      setNotesInFlight(false);
+      if (!result) { setNotesFailedKey(key); return; }
+      setNotesReading(prev => prev?.key === key ? prev : { key, ...result });
+      setPreferences(prev => applyNotePlaces(prev, result.places));
+    });
+  }, [readNotes, applyNotePlaces]);
+
   useEffect(() => {
     if (view !== 'input') return;
     if (!notesText && captions.length === 0) {
@@ -586,21 +612,20 @@ const Index = () => {
       return;
     }
     if (notesReadRef.current?.key === notesKey) return;
-    let cancelled = false;
-    // Wait for a pause in typing
-    const timer = setTimeout(async () => {
-      setIsReadingNotes(true);
-      const result = await readNotes(notesKey, notesText, captions);
-      if (cancelled) return;
-      setIsReadingNotes(false);
-      if (!result) return;
-      setNotesReading({ key: notesKey, ...result });
-      setPreferences(prev => applyNotePlaces(prev, result.places));
-    }, 1200);
-    return () => { cancelled = true; clearTimeout(timer); setIsReadingNotes(false); };
+    // A short pause in typing is enough: leaving the box or pressing
+    // Continue reads straight away (readNotesNow), so this only has to catch
+    // someone who stops typing and looks at the page
+    const timer = setTimeout(readNotesNow, 600);
+    return () => clearTimeout(timer);
     // notesKey covers notesText and captions
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [notesKey, view, readNotes, applyNotePlaces]);
+  }, [notesKey, view, readNotesNow, applyNotePlaces]);
+
+  // Something the next steps will be filled from is still on its way: the
+  // notes as they now read, media being looked at, or the best-time hints
+  const notesPending = view === 'input' && (!!notesText || captions.length > 0)
+    && notesReading?.key !== notesKey && notesFailedKey !== notesKey;
+  const isFillingForm = notesPending || isIdentifyingLocations || isLoadingHints;
 
   // ── Filling the form from what was read ────────────────────────────────────
   // What the traveler wrote outranks what their media shows. A code the
@@ -1599,13 +1624,22 @@ const Index = () => {
           <span className="font-display text-lg leading-none">Travellin'</span>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            onClick={handleNewSearch}
+          {/* A real link so the browser offers "Open in new tab" (right-click,
+              Cmd/Ctrl-click, middle-click). A new tab starts clean since the
+              session snapshot lives in per-tab sessionStorage. A plain click
+              resets this tab in place instead of reloading. */}
+          <a
+            href="/"
+            onClick={(e) => {
+              if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+              e.preventDefault();
+              handleNewSearch();
+            }}
             className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
           >
             <Plus className="w-4 h-4" />
             <span className="hidden sm:inline">New Search</span>
-          </button>
+          </a>
           <UserMenu />
         </div>
       </div>
@@ -1802,7 +1836,9 @@ const Index = () => {
             onGenerate={handleGenerate}
             isGenerating={isGenerating}
             isIdentifyingLocations={isIdentifyingLocations}
-            isReadingNotes={isReadingNotes}
+            isReadingNotes={notesInFlight && notesPending}
+            isFillingForm={isFillingForm}
+            onInspirationSettled={readNotesNow}
             inferred={filledFields}
             inferredFrom={inferredFrom}
             inspirationSummary={inspirationSummary}

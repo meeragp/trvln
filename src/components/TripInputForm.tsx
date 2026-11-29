@@ -66,6 +66,11 @@ interface TripInputFormProps {
   isIdentifyingLocations?: boolean;
   /** True while what the traveler typed is being read */
   isReadingNotes?: boolean;
+  /** True while anything the next steps are filled from is still on its way */
+  isFillingForm?: boolean;
+  /** The traveler is done with the inspiration for now (left the box or
+   *  pressed Continue): read it straight away rather than after a pause */
+  onInspirationSettled?: () => void;
   /** The values the app filled in from the traveler's inspiration, used to
    *  mark them in the Logistics and Vibe steps. */
   inferred?: InferredFields | null;
@@ -180,23 +185,47 @@ const bandFor = <T extends { min: number; max: number }>(value: number, bands: r
   bands.find(b => value >= b.min && value <= b.max) ?? bands[bands.length - 1];
 
 const optionClass = (isSelected: boolean) => cn(
-  "min-h-11 rounded-xl border px-4 py-2 text-[15px] text-left inline-flex items-center gap-2.5 transition-colors",
+  "min-h-11 rounded-xl border px-4 py-2 text-[15px] text-left inline-flex items-center gap-2.5 transition-colors duration-300",
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
   isSelected
     ? "border-foreground bg-foreground text-background font-medium"
     : "border-input bg-transparent text-foreground hover:border-foreground"
 );
 
-/** The marigold square on a value the app filled in from the traveler's
- *  inspiration, so they can tell its guesses from their own picks. */
-function InferredMark({ from, className }: { from?: string; className?: string }) {
+/** The marigold sparkle on a value the app filled in from the traveler's
+ *  inspiration, so they can tell its guesses from their own picks. On an ink
+ *  fill it stands alone; on paper a hairline ink edge keeps it visible. */
+function InferredMark({ from, onInk, decorative, className }: {
+  from?: string;
+  onInk?: boolean;
+  decorative?: boolean;
+  className?: string;
+}) {
+  const label = `Filled in from ${from || 'your inspiration'}`;
   return (
-    <span
-      role="img"
-      aria-label={`Filled in from ${from || 'your inspiration'}`}
-      title={`Filled in from ${from || 'your inspiration'}`}
-      className={cn("inline-block h-2 w-2 shrink-0 bg-marigold", className)}
-    />
+    <svg
+      viewBox="0 0 24 24"
+      {...(decorative ? { 'aria-hidden': true } : { role: 'img', 'aria-label': label })}
+      className={cn("h-3 w-3 shrink-0 fill-marigold", !onInk && "stroke-foreground", className)}
+      strokeWidth={onInk ? 0 : 1.25}
+      strokeLinejoin="round"
+    >
+      {!decorative && <title>{label}</title>}
+      <path d="M12 1.5c.7 5.6 4.9 9.8 10.5 10.5-5.6.7-9.8 4.9-10.5 10.5-.7-5.6-4.9-9.8-10.5-10.5C7.1 11.3 11.3 7.1 12 1.5Z" />
+    </svg>
+  );
+}
+
+/** The line under a step's title: what was filled in, or that it is being */
+function FilledNote({ count, filling, from }: { count: number; filling?: boolean; from?: string }) {
+  if (!filling && count === 0) return null;
+  return (
+    <p className="mb-4 flex items-center gap-2.5 text-[15px]" aria-live="polite">
+      <InferredMark decorative className={cn("h-3.5 w-3.5", filling && "motion-safe:animate-pulse")} />
+      {filling
+        ? <span className="text-muted-foreground">Filling this in from {from || 'your inspiration'}…</span>
+        : <span>{count === 1 ? 'One of these came' : `${count} of these came`} from {from || 'your inspiration'}. Tap to change any.</span>}
+    </p>
   );
 }
 
@@ -211,7 +240,7 @@ function Option({ isSelected, onClick, inferred, inferredFrom, children }: {
   return (
     <button type="button" aria-pressed={isSelected} onClick={onClick} className={optionClass(isSelected)}>
       {children}
-      {isSelected && inferred && <InferredMark from={inferredFrom} />}
+      {isSelected && inferred && <InferredMark from={inferredFrom} onInk />}
     </button>
   );
 }
@@ -240,7 +269,7 @@ function Row({ label, hint, htmlFor, children }: {
 
 export function TripInputForm({
   preferences, onPreferencesChange, onGenerate, isGenerating, onFramesReady,
-  isIdentifyingLocations, isReadingNotes, inferred, inferredFrom, inspirationSummary,
+  isIdentifyingLocations, isReadingNotes, isFillingForm, onInspirationSettled, inferred, inferredFrom, inspirationSummary,
   destinationHints, onStepChange,
 }: TripInputFormProps) {
   const [currentStep, setStep] = useState(0);
@@ -392,8 +421,8 @@ export function TripInputForm({
         travelerOptions.find(o => o.id === preferences.travelers)?.label,
         isGroupTrip(preferences.travelers) && mark('groupSize') && `${clampGroupSize(preferences.groupSize)} people`,
       ].filter(Boolean).join(', '),
-    mark('budgetAccommodation') && `${stayBand.label} stays`,
-    !preferences.noFlight && mark('budgetFlight') && `${flightBand.label} flights`,
+    mark('budgetAccommodation') && `~${stayPrice} a night`,
+    !preferences.noFlight && mark('budgetFlight') && `~${flightPrice} flights`,
     preferences.noFlight && mark('noFlight') && 'No flight',
     departureInferred && `From ${preferences.departureCity}`,
     !preferences.noFlight && mark('flightDirectness') && layoverOptions.find(o => o.value === preferences.flightDirectness)?.label,
@@ -473,6 +502,7 @@ export function TripInputForm({
           value={preferences.additionalNotes}
           onChange={(e) => updatePreferences({ additionalNotes: e.target.value })}
           onPaste={handlePaste}
+          onBlur={() => onInspirationSettled?.()}
           rows={3}
           placeholder="Paste a TikTok or Reel you saved, drop in a screenshot, or just describe the trip you keep daydreaming about…"
           className={cn(
@@ -490,7 +520,7 @@ export function TripInputForm({
           >
             Attach a video or screenshot
           </button>
-          <Button type="button" className="h-[52px] rounded-xl px-6 text-base font-semibold" onClick={() => setCurrentStep(1)}>
+          <Button type="button" className="h-[52px] rounded-xl px-6 text-base font-semibold" onClick={() => { onInspirationSettled?.(); setCurrentStep(1); }}>
             Continue <ArrowRight aria-hidden="true" />
           </Button>
         </div>
@@ -521,7 +551,7 @@ export function TripInputForm({
               )}
               {carriedOver.length > 0 && (
                 <p className="mt-2 flex items-baseline gap-2.5 text-[15px]">
-                  <InferredMark from={inferredFrom} className="translate-y-[-1px] outline outline-1 outline-foreground" />
+                  <InferredMark from={inferredFrom} className="translate-y-[1px]" />
                   <span>
                     <span className="text-muted-foreground">Carried over to the next steps: </span>
                     {carriedOver.join(' · ')}
@@ -617,12 +647,12 @@ export function TripInputForm({
       <h2 className="font-display text-4xl leading-none md:text-5xl">The practical bits</h2>
       <p className="mb-6 mt-3 text-base text-muted-foreground">Rough is fine, you can change anything later.</p>
 
-      {logisticsMarks > 0 && (
-        <p className="mb-4 flex items-center gap-2.5 text-[15px]">
-          <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 bg-marigold outline outline-1 outline-foreground" />
-          {logisticsMarks === 1 ? 'One of these came' : `${logisticsMarks} of these came`} from {inferredFrom || 'your inspiration'}. Tap to change any.
-        </p>
-      )}
+      <FilledNote count={logisticsMarks} filling={isFillingForm} from={inferredFrom} />
+
+      {/* While the inspiration is still being read the answers below are
+          about to change, so they wait quietly rather than show defaults
+          that then switch under the traveler. They stay usable throughout. */}
+      <div aria-busy={isFillingForm || undefined} className={cn("transition-opacity duration-300", isFillingForm && "opacity-40")}>
 
       <Row label="When">
         {hintWindows.length > 0 && (
@@ -872,6 +902,8 @@ export function TripInputForm({
         </>
       )}
 
+      </div>
+
       <div className="flex items-center justify-between border-t border-border pt-6">
         <button type="button" onClick={() => setCurrentStep(0)} className="min-h-11 text-base underline underline-offset-4 hover:text-primary">
           Back
@@ -888,12 +920,9 @@ export function TripInputForm({
       <h2 className="font-display text-4xl leading-none md:text-5xl">Set the vibe</h2>
       <p className="mb-6 mt-3 text-base text-muted-foreground">This is where the itinerary gets personal.</p>
 
-      {inferredVibeCount > 0 && (
-        <p className="mb-4 flex items-center gap-2.5 text-[15px]">
-          <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 bg-marigold outline outline-1 outline-foreground" />
-          {inferredVibeCount === 1 ? 'One of these came' : `${inferredVibeCount} of these came`} from {inferredFrom || 'your inspiration'}. Tap to change any.
-        </p>
-      )}
+      <FilledNote count={inferredVibeCount} filling={isFillingForm} from={inferredFrom} />
+
+      <div aria-busy={isFillingForm || undefined} className={cn("transition-opacity duration-300", isFillingForm && "opacity-40")}>
 
       <Row label="Who's travelling" hint={hasMedia && !mark('travelers') ? "Photos can't tell us this" : "Pick one"}>
         <div className="flex flex-wrap gap-2">
@@ -1022,6 +1051,8 @@ export function TripInputForm({
           className="min-h-[100px] resize-y rounded-xl bg-card text-[15px]"
         />
       </Row>
+
+      </div>
 
       <div className="flex items-center justify-between border-t border-border pt-6">
         <button type="button" onClick={() => setCurrentStep(1)} className="min-h-11 text-base underline underline-offset-4 hover:text-primary">
