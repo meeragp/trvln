@@ -12,9 +12,11 @@ interface AuthModalProps {
   // so the caller knows a later modal close means "completing sign-in" rather
   // than "cancelled".
   onSignInStart?: () => void;
+  /** Why sign-in was asked for; sets the copy. Defaults to saving. */
+  purpose?: "save" | "share";
 }
 
-export function AuthModal({ open, onOpenChange, onSignInStart }: AuthModalProps) {
+export function AuthModal({ open, onOpenChange, onSignInStart, purpose = "save" }: AuthModalProps) {
   const [googleLoading, setGoogleLoading] = useState(false);
 
   const handleGoogle = async () => {
@@ -38,9 +40,11 @@ export function AuthModal({ open, onOpenChange, onSignInStart }: AuthModalProps)
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-sm">
         <DialogHeader className="text-center">
-          <DialogTitle className="text-xl">Save your trip</DialogTitle>
+          <DialogTitle className="text-xl">{purpose === "share" ? "Share your trip" : "Save your trip"}</DialogTitle>
           <DialogDescription>
-            Sign in to save and revisit your itineraries anytime.
+            {purpose === "share"
+              ? "Sign in to save this trip and get a link anyone can open."
+              : "Sign in to save and revisit your itineraries anytime."}
           </DialogDescription>
         </DialogHeader>
 

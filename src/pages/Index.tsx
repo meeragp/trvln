@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useMemo, useRef, type CSSProperties } from "react";
-import { ChevronLeft, Plus, Bookmark, BookmarkCheck, Loader2 as BookmarkLoader, RefreshCw } from "lucide-react";
+import { ChevronLeft, Plus, Bookmark, BookmarkCheck, Loader2 as BookmarkLoader, RefreshCw, Share2 } from "lucide-react";
 import { TripInputForm, TripPreferences } from "@/components/TripInputForm";
 import { isKnownAirport } from "@/components/AirportSelector";
 import type { MediaSource } from "@/components/MediaDropZone";
@@ -9,6 +9,8 @@ import { ItinerarySwitcher } from "@/components/ItinerarySwitcher";
 import { AuthModal } from "@/components/AuthModal";
 import { UserMenu } from "@/components/UserMenu";
 import { SavedTripsList } from "@/components/SavedTripsList";
+import { ShareDialog } from "@/components/ShareDialog";
+import { shareUrlFor } from "@/lib/share";
 import { supabase, functionHeaders } from "@/lib/supabase";
 import { startCheckout, savePendingCheckout, consumePendingCheckout, clearPendingCheckout, waitForPurchase, type CreditPack } from "@/lib/checkout";
 import { UnlockDialog } from "@/components/UnlockDialog";
@@ -375,6 +377,10 @@ const Index = () => {
   // The saved_trips row backing the trip on screen, when there is one — set on
   // save and on opening a saved trip, so re-saves update in place.
   const savedTripIdRef = useRef<string | null>(null);
+  // The saved row's share link token, when the trip on screen is shared.
+  const [shareToken, setShareToken] = useState<string | null>(null);
+  const [showShareDialog, setShowShareDialog] = useState(false);
+  const [authPurpose, setAuthPurpose] = useState<'save' | 'share'>('save');
 
   const entitlements = useEntitlements();
 
@@ -725,7 +731,13 @@ const Index = () => {
   }, [getHeaders]);
 
   // ── Save trip ──────────────────────────────────────────────────────────────
-  const performSave = useCallback(async (currentUser: User, currentItineraries: ItineraryVariant[], currentPrefs: TripPreferences) => {
+  // Resolves to the saved_trips row id, or null when the save failed.
+  const performSave = useCallback(async (
+    currentUser: User,
+    currentItineraries: ItineraryVariant[],
+    currentPrefs: TripPreferences,
+    opts?: { quiet?: boolean },
+  ): Promise<string | null> => {
     setIsSaving(true);
     try {
       const destination =
@@ -771,12 +783,41 @@ const Index = () => {
         savedTripIdRef.current = data?.id ?? null;
       }
       setIsSaved(true);
-      toast({ title: "Trip saved!", description: "Find it in Saved trips" });
+      if (!opts?.quiet) toast({ title: "Trip saved!", description: "Find it in Saved trips" });
+      return savedTripIdRef.current;
     } catch {
       toast({ title: "Couldn't save", description: "Please try again", variant: "destructive" });
+      return null;
     } finally {
       setIsSaving(false);
     }
+  }, []);
+
+  // ── Share trip ─────────────────────────────────────────────────────────────
+  // A share link serves the trip's saved row, so sharing saves first — always,
+  // even an already-saved trip, so the link holds what's on screen now (a
+  // variant opened or an unlock since the last save). Whatever the sharer can
+  // see is exactly what a viewer gets: locked content was never delivered to
+  // this browser, so it can't reach the saved row either.
+  const startShare = useCallback(async (currentUser: User, currentItineraries: ItineraryVariant[], currentPrefs: TripPreferences) => {
+    setShowShareDialog(true);
+    const tripId = await performSave(currentUser, currentItineraries, currentPrefs, { quiet: true });
+    if (!tripId) { setShowShareDialog(false); return; }
+    const { data, error } = await supabase.rpc("share_saved_trip", { p_trip: tripId });
+    if (error || !data) {
+      setShowShareDialog(false);
+      toast({ title: "Couldn't create a link", description: "Please try again", variant: "destructive" });
+      return;
+    }
+    setShareToken(data);
+  }, [performSave]);
+
+  const handleStopSharing = useCallback(async () => {
+    const tripId = savedTripIdRef.current;
+    if (!tripId) return;
+    const { error } = await supabase.rpc("unshare_saved_trip", { p_trip: tripId });
+    if (error) throw error;
+    setShareToken(null);
   }, []);
 
   // Resume whatever the user set out to do before the Google sign-in redirect
@@ -814,20 +855,22 @@ const Index = () => {
 
     if (raw) {
       try {
-        const { itineraries: savedItins, preferences: savedPrefs } = JSON.parse(raw);
+        const { itineraries: savedItins, preferences: savedPrefs, share } = JSON.parse(raw);
         if (Array.isArray(savedItins) && savedItins.length > 0) {
           setItineraries(savedItins);
           if (savedPrefs) setPreferences(savedPrefs);
           setActiveVariant(0);
           setView('results');
-          performSave(user, savedItins, savedPrefs);
+          // A queued share saves on its own way through.
+          if (share) void startShare(user, savedItins, savedPrefs);
+          else performSave(user, savedItins, savedPrefs);
           return;
         }
       } catch { /* malformed — fall through to any redirect intent */ }
     }
 
     if (dest === 'saved-list') setView('saved-list');
-  }, [user, performSave]);
+  }, [user, performSave, startShare]);
 
   const handleSaveTrip = useCallback(() => {
     if (isSaved || isSaving) return;
@@ -840,11 +883,30 @@ const Index = () => {
         clearPendingCheckout();
       } catch { /* quota — fall back to manual re-tap */ }
       authInitiatedRef.current = false;
+      setAuthPurpose('save');
       setShowAuthModal(true);
       return;
     }
     performSave(user, itineraries, preferences);
   }, [user, itineraries, preferences, isSaved, isSaving, performSave]);
+
+  const handleShareTrip = useCallback(() => {
+    if (isSaving) return;
+    if (!user) {
+      // Sharing needs a saved trip, and saving needs an account: queue the
+      // share like a save, flagged so the link opens once sign-in returns.
+      try {
+        localStorage.setItem(PENDING_SAVE_KEY, JSON.stringify({ itineraries, preferences, share: true }));
+        localStorage.removeItem(PENDING_SIGNIN_DEST_KEY);
+        clearPendingCheckout();
+      } catch { /* quota — fall back to manual re-tap */ }
+      authInitiatedRef.current = false;
+      setAuthPurpose('share');
+      setShowAuthModal(true);
+      return;
+    }
+    void startShare(user, itineraries, preferences);
+  }, [user, itineraries, preferences, isSaving, startShare]);
 
   // Open the saved-trips list, prompting sign-in first when logged out. Signing
   // in from here should land on the list — never trigger a save the user may
@@ -854,6 +916,7 @@ const Index = () => {
     clearPendingAuthAction();
     try { localStorage.setItem(PENDING_SIGNIN_DEST_KEY, 'saved-list'); } catch { /* ignore */ }
     authInitiatedRef.current = false;
+    setAuthPurpose('save');
     setShowAuthModal(true);
   }, [user]);
 
@@ -866,7 +929,7 @@ const Index = () => {
   }, []);
 
   // ── Open a saved trip ──────────────────────────────────────────────────────
-  const handleOpenSavedTrip = useCallback((variants: ItineraryVariant[], savedPrefs: TripPreferences | null, tripId?: string) => {
+  const handleOpenSavedTrip = useCallback((variants: ItineraryVariant[], savedPrefs: TripPreferences | null, tripId?: string, savedShareToken?: string | null) => {
     // This trip replaces whatever was on screen: supersede any in-flight
     // generation and drop the old trip's context so a later rebuild (retry,
     // variant click, unlock resume) derives from THESE variants — reusing the
@@ -878,6 +941,7 @@ const Index = () => {
     setIsGenerating(false);
     setIsReconnecting(false);
     savedTripIdRef.current = tripId ?? null;
+    setShareToken(savedShareToken ?? null);
     setItineraries(variants);
     setActiveVariant(0);
     if (savedPrefs) { setPreferences(savedPrefs); resetReadings(); }
@@ -895,6 +959,7 @@ const Index = () => {
     setLoadingVariants({});
     setIsSaved(false);
     savedTripIdRef.current = null;
+    setShareToken(null);
     setView('input');
     // The itinerary that a pending save referred to is gone — drop the queued save.
     clearPendingAuthAction();
@@ -1121,6 +1186,31 @@ const Index = () => {
     }).eq('id', savedTripIdRef.current);
   }, [itineraries, user, preferences]);
 
+  // A shared trip's link serves its saved row, so keep that row in step with
+  // the screen: a variant opened, a day edited, or locked days filled in by an
+  // unlock all reach viewers without a re-share. Waits for generation to settle
+  // so viewers never get a half-streamed variant.
+  const lastSharedSnapshotRef = useRef<string | null>(null);
+  const anyVariantLoading = isGenerating || Object.values(loadingVariants).some(Boolean);
+  // A different trip (or a freshly minted link) starts from its own baseline.
+  // Declared before the sync below so it runs first on a token change.
+  useEffect(() => { lastSharedSnapshotRef.current = null; }, [shareToken]);
+  useEffect(() => {
+    if (!shareToken || !user || anyVariantLoading) return;
+    const tripId = savedTripIdRef.current;
+    if (!tripId || itineraries.every(it => !it.content)) return;
+    const snapshot = JSON.stringify(itineraries);
+    if (lastSharedSnapshotRef.current === null) { lastSharedSnapshotRef.current = snapshot; return; }
+    if (snapshot === lastSharedSnapshotRef.current) return;
+    const timer = setTimeout(() => {
+      lastSharedSnapshotRef.current = snapshot;
+      void supabase.from('saved_trips').update({
+        variants: itineraries as unknown as Json,
+      }).eq('id', tripId);
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [shareToken, user, anyVariantLoading, itineraries]);
+
   // A locked-content tap on an already-unlocked trip (e.g. the resume failed
   // or the purchase landed on another tab) re-runs the resume instead of
   // asking for money again.
@@ -1144,6 +1234,7 @@ const Index = () => {
       savePendingCheckout({ pack: 'pack_2', unlockBatchId });
       setShowUnlockDialog(false);
       authInitiatedRef.current = false;
+      setAuthPurpose('save');
       setShowAuthModal(true);
       return;
     }
@@ -1298,6 +1389,7 @@ const Index = () => {
     setActiveVariant(0);
     setIsSaved(false);
     savedTripIdRef.current = null; // a fresh trip gets a fresh saved_trips row
+    setShareToken(null);
     setView('results');
 
     try {
@@ -1529,6 +1621,7 @@ const Index = () => {
           open={showAuthModal}
           onOpenChange={handleAuthModalOpenChange}
           onSignInStart={() => { authInitiatedRef.current = true; }}
+          purpose={authPurpose}
         />
       </>
     );
@@ -1573,6 +1666,14 @@ const Index = () => {
                       <Bookmark className="w-4 h-4" />
                     )}
                     {isSaved ? "Saved" : "Save trip"}
+                  </button>
+                  <button
+                    onClick={handleShareTrip}
+                    disabled={isSaving || anyVariantLoading || itineraries.every(it => !it.content)}
+                    className="flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors disabled:opacity-40"
+                  >
+                    <Share2 className="w-4 h-4" />
+                    Share
                   </button>
                 </div>
                 <ItinerarySwitcher variants={itineraries} activeIndex={activeVariant} onSelect={handleSelectVariant} loadingVariants={loadingVariants} />
@@ -1635,6 +1736,14 @@ const Index = () => {
           open={showAuthModal}
           onOpenChange={handleAuthModalOpenChange}
           onSignInStart={() => { authInitiatedRef.current = true; }}
+          purpose={authPurpose}
+        />
+        <ShareDialog
+          open={showShareDialog}
+          onOpenChange={setShowShareDialog}
+          url={shareToken ? shareUrlFor(shareToken) : null}
+          hasLockedContent={itineraries.some(it => it.structuredData?.access)}
+          onStopSharing={handleStopSharing}
         />
         <UnlockDialog
           open={showUnlockDialog}

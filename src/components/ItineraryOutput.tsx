@@ -46,6 +46,11 @@ interface ItineraryOutputProps {
   };
   /** Opens the unlock dialog. Present whenever this trip has locked content. */
   onUnlockRequest?: () => void;
+  /** View-only (a shared trip): no edits, item feedback or near-miss
+   *  adds — those regenerate content on the viewer's dime. */
+  readOnly?: boolean;
+  /** Text on the locked panels' button. */
+  lockedLabel?: string;
 }
 
 
@@ -54,7 +59,7 @@ const stripEmojis = (text: string): string => {
   return text.replace(/[\u{1F300}-\u{1F9FF}]|[\u{2600}-\u{26FF}]|[\u{2700}-\u{27BF}]|[\u{1F600}-\u{1F64F}]|[\u{1F680}-\u{1F6FF}]|[\u{1F1E0}-\u{1F1FF}]|[\u{1F000}-\u{1FFFF}]/gu, '').replace(/\s+/g, ' ').trim();
 };
 
-export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStreaming, isEditing, onRetry, onEdit, themeTitle, structuredData, tripPreferences, onUnlockRequest }: ItineraryOutputProps) {
+export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStreaming, isEditing, onRetry, onEdit, themeTitle, structuredData, tripPreferences, onUnlockRequest, readOnly, lockedLabel }: ItineraryOutputProps) {
   const [editMode, setEditMode] = useState(false);
   const [editRequest, setEditRequest] = useState("");
   const [addingNearMiss, setAddingNearMiss] = useState<string | null>(null);
@@ -843,6 +848,8 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
           editButton={editButton}
           editPanel={isPreview ? undefined : editPanel}
           onUnlockRequest={onUnlockRequest}
+          lockedLabel={lockedLabel}
+          readOnly={readOnly}
         />
       </div>
     );
@@ -943,7 +950,7 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
             )}
           </div>
           
-          {isNearMissItem && (
+          {isNearMissItem && !readOnly && (
             <Button
               variant="ghost"
               size="sm"
@@ -965,7 +972,7 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
             </Button>
           )}
 
-          {item.type === 'bullet' && !isNearMissItem && item.indentLevel === 0 && (
+          {item.type === 'bullet' && !isNearMissItem && item.indentLevel === 0 && !readOnly && (
             <div className="shrink-0 self-center">
               <ItemFeedbackControls
                 item={item}
@@ -1144,7 +1151,7 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
               )}
             </div>
             <div className="shrink-0 self-start pt-1 flex items-center gap-1">
-              {isNearMissItem ? (
+              {readOnly ? null : isNearMissItem ? (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -1225,7 +1232,7 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
         </div>
       </div>
       {/* Edit functionality */}
-      {onEdit && (
+      {onEdit && !readOnly && (
         <Card className="p-4 bg-muted/30 border-dashed">
           {editMode ? (
             <div className="space-y-3">

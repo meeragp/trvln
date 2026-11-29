@@ -22,6 +22,7 @@ export type Database = {
           variants: Json
           preferences: Json
           created_at: string
+          share_token: string | null
         }
         Insert: {
           id?: string
@@ -30,6 +31,7 @@ export type Database = {
           variants: Json
           preferences: Json
           created_at?: string
+          share_token?: string | null
         }
         Update: {
           id?: string
@@ -38,6 +40,7 @@ export type Database = {
           variants?: Json
           preferences?: Json
           created_at?: string
+          share_token?: string | null
         }
         Relationships: []
       }
@@ -178,7 +181,18 @@ export type Database = {
       }
     }
     Functions: {
-      [_ in never]: never
+      share_saved_trip: {
+        Args: { p_trip: string }
+        Returns: string
+      }
+      unshare_saved_trip: {
+        Args: { p_trip: string }
+        Returns: undefined
+      }
+      get_shared_trip: {
+        Args: { p_token: string }
+        Returns: Json
+      }
     }
     Enums: {
       [_ in never]: never
