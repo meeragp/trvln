@@ -26,7 +26,7 @@ colours (`bg-blue-100`, `text-amber-600`…) or hex values in components.
 | Error | `text-destructive`, `bg-destructive-soft` | warm red | Errors, removing, disliked items |
 
 The strong status colours are safe as text on paper, on card and on their own
-soft tint. Marigold is not: use it only as a fill (dots, the sun, the pin).
+soft tint. Marigold is not: use it only as a fill (dots, the sun, the pin, the pre-fill sparkle).
 
 There is no dark theme. The `.dark` block in `index.css` is unused.
 
@@ -54,7 +54,11 @@ There is no dark theme. The `.dark` block in `index.css` is unused.
 - **Secondary action**: underlined text link, not a second button.
 - **Options** (single or multi choice): outlined `border-input`; selected =
   ink fill (`bg-foreground text-background`). Same for the theme switcher.
-- **Pre-filled by the app**: a small marigold square after the label.
+- **Pre-filled by the app**: a small marigold four-point sparkle after the
+  label (`InferredMark`), with a hairline ink edge when it sits on paper.
+  While the app is still reading the inspiration, the step's answers wait at
+  reduced opacity under a "Filling this in…" line instead of showing
+  defaults that then change.
 - Touch targets at least 44px.
 
 ## Iconography and illustration
