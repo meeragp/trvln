@@ -511,9 +511,17 @@ const Index = () => {
   // (including the function not being deployed yet) just leaves the step
   // without hints, so nothing here reports an error.
   const citiesKey = preferences.cities.join('|');
+  // Hints already fetched, by place list, so going back and forth between
+  // steps or undoing an edit to the places costs nothing
+  const hintsCacheRef = useRef<Map<string, DestinationHints | null>>(new Map());
   useEffect(() => {
-    setDestinationHints(null);
     const cities = citiesKey ? citiesKey.split('|').slice(0, 8) : [];
+    if (hintsCacheRef.current.has(citiesKey)) {
+      setDestinationHints(hintsCacheRef.current.get(citiesKey) ?? null);
+      setIsLoadingHints(false);
+      return;
+    }
+    setDestinationHints(null);
     setIsLoadingHints(cities.length > 0);
     if (cities.length === 0) return;
     let cancelled = false;
@@ -532,7 +540,9 @@ const Index = () => {
           valueTime: data.valueTime ?? null,
           stay: data.stay ?? null,
         };
-        if (hints.bestTime || hints.valueTime || hints.stay) setDestinationHints(hints);
+        const found = hints.bestTime || hints.valueTime || hints.stay ? hints : null;
+        hintsCacheRef.current.set(citiesKey, found);
+        setDestinationHints(found);
       } catch { /* no hints */ } finally {
         if (!cancelled) setIsLoadingHints(false);
       }
@@ -626,7 +636,11 @@ const Index = () => {
   // notes as they now read, media being looked at, or the best-time hints
   const notesPending = view === 'input' && (!!notesText || captions.length > 0)
     && notesReading?.key !== notesKey && notesFailedKey !== notesKey;
-  const isFillingForm = notesPending || isIdentifyingLocations || isLoadingHints;
+  // The best-time hint only fills When, and only while nothing the traveler
+  // wrote or shared says when; the rest of the step needn't wait for it
+  const isFillingForm = notesPending || isIdentifyingLocations;
+  const isWaitingForBestTime = isLoadingHints && !touchedFieldsRef.current.has('dateFlexibility')
+    && !mergeReadings(mediaReading, notesReading?.reading)?.logistics?.when;
 
   // ── Filling the form from what was read ────────────────────────────────────
   // What the traveler wrote outranks what their media shows. A code the
@@ -1834,6 +1848,7 @@ const Index = () => {
             isIdentifyingLocations={isIdentifyingLocations}
             isReadingNotes={notesInFlight && notesPending}
             isFillingForm={isFillingForm}
+            isWaitingForBestTime={isWaitingForBestTime}
             onInspirationSettled={readNotesNow}
             inferred={filledFields}
             inferredFrom={inferredFrom}
