@@ -42,6 +42,7 @@ interface ItineraryOutputProps {
     startDate?: Date | string;
     endDate?: Date | string;
     travelers?: string;
+    groupSize?: number;
   };
   /** Opens the unlock dialog. Present whenever this trip has locked content. */
   onUnlockRequest?: () => void;

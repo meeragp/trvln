@@ -73,7 +73,9 @@ describe("adultsFor", () => {
   it("prefills only the guest counts it can know", () => {
     expect(adultsFor("solo")).toBe(1);
     expect(adultsFor("couple")).toBe(2);
-    expect(adultsFor("family")).toBeUndefined();
-    expect(adultsFor("friends")).toBeUndefined();
+    expect(adultsFor("family", 5)).toBeUndefined();
+    expect(adultsFor("friends", 6)).toBe(6);
+    // A trip saved before the head count existed plans for the default of 4
+    expect(adultsFor("friends")).toBe(4);
   });
 });

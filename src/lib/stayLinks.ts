@@ -8,6 +8,7 @@
 // multi-stop trip, and building them here covers every itinerary already saved.
 
 import type { AccommodationLocation, AccommodationOption } from "@/types/itinerary";
+import { clampGroupSize } from "@/lib/party";
 
 export type StayLink = { provider: string; url: string };
 
@@ -26,11 +27,14 @@ export function isVacationRental(option: Pick<AccommodationOption, "type" | "nam
   return RENTAL_TYPE.test(option.type ?? "") || /\b(airbnb|vrbo)\b/i.test(option.name);
 }
 
-// Who is travelling, as a guest count the booking sites prefill. Groups and
-// families are left out: a guess there would hide rooms that fit them.
-export function adultsFor(travelers: string | undefined): number | undefined {
+// Who is travelling, as a guest count the booking sites prefill. A friends
+// trip is all adults, so its head count is the count. Families are left out:
+// the sites ask for adults and children separately, and a wrong split would
+// hide places that fit them.
+export function adultsFor(travelers: string | undefined, groupSize?: number): number | undefined {
   if (travelers === "solo") return 1;
   if (travelers === "couple") return 2;
+  if (travelers === "friends") return clampGroupSize(groupSize);
   return undefined;
 }
 
