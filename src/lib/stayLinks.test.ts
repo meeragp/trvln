@@ -76,10 +76,4 @@ describe("adultsFor", () => {
     expect(adultsFor("family")).toBeUndefined();
     expect(adultsFor("friends")).toBeUndefined();
   });
-
-  it("counts a group of friends once the head count is known, never a family", () => {
-    expect(adultsFor("friends", 6)).toBe(6);
-    expect(adultsFor("family", 4)).toBeUndefined();
-    expect(adultsFor("couple", 6)).toBe(2);
-  });
 });

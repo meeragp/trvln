@@ -98,7 +98,6 @@ interface Props {
     startDate?: Date | string;
     endDate?: Date | string;
     travelers?: string;
-    groupSize?: number;
   };
   editButton?: React.ReactNode;
   editPanel?: React.ReactNode;
@@ -125,7 +124,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
       : data.accommodation.map(() => undefined),
     [data.accommodation, fixedDates, tripPreferences?.startDate, tripPreferences?.endDate],
   );
-  const stayAdults = adultsFor(tripPreferences?.travelers, tripPreferences?.groupSize);
+  const stayAdults = adultsFor(tripPreferences?.travelers);
 
   // Which part of the day is under the jump bar, for its selected state.
   useEffect(() => {

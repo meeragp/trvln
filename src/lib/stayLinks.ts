@@ -26,16 +26,11 @@ export function isVacationRental(option: Pick<AccommodationOption, "type" | "nam
   return RENTAL_TYPE.test(option.type ?? "") || /\b(airbnb|vrbo)\b/i.test(option.name);
 }
 
-// Who is travelling, as a guest count the booking sites prefill. A group of
-// friends counts once the traveler has said how many (the head count asked on
-// the Vibe step, or read from their notes). A family is left out: some of it
-// is children, and counting them as adults would hide rooms that fit them.
-export function adultsFor(travelers: string | undefined, groupSize?: number): number | undefined {
+// Who is travelling, as a guest count the booking sites prefill. Groups and
+// families are left out: a guess there would hide rooms that fit them.
+export function adultsFor(travelers: string | undefined): number | undefined {
   if (travelers === "solo") return 1;
   if (travelers === "couple") return 2;
-  if (travelers === "friends" && typeof groupSize === "number" && Number.isInteger(groupSize) && groupSize >= 2) {
-    return Math.min(groupSize, 20);
-  }
   return undefined;
 }
 
