@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabase";
+import { HomeLink } from "@/components/HomeLink";
 import { ChevronLeft, Trash2, Loader2, BookmarkX } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import type { ItineraryVariant } from "@/pages/Index";
@@ -56,10 +57,10 @@ export function SavedTripsList({ onBack, onOpen }: SavedTripsListProps) {
             <ChevronLeft className="w-4 h-4" />
             Back
           </button>
-          <div className="flex items-center gap-2">
-            <img src="/favicon.svg" alt="Travellin'" className="w-5 h-5" />
+          <HomeLink onNavigate={onBack} aria-label="Travellin' home" className="flex items-center gap-2">
+            <img src="/favicon.svg" alt="" className="w-5 h-5" />
             <span className="font-display text-lg leading-none">Travellin'</span>
-          </div>
+          </HomeLink>
           <div className="w-16" />
         </div>
       </div>
