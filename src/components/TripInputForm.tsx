@@ -16,6 +16,7 @@ import {
   countInferred, isInferred, VIBE_FIELDS,
   type DestinationHints, type InferableField, type InferredFields,
 } from "@/lib/inspirationInsights";
+import { bedroomsFor, clampGroupSize, GROUP_SIZE_MAX, GROUP_SIZE_MIN, isGroupTrip, partySize } from "@/lib/party";
 import { format, differenceInDays } from "date-fns";
 import type { DateRange } from "react-day-picker";
 
@@ -41,6 +42,9 @@ export interface TripPreferences {
   // Vibe
   // Who is going. Optional: trips saved before this question existed lack it.
   travelers?: '' | 'solo' | 'couple' | 'friends' | 'family';
+  // How many are going, asked only for friends and family. Sizes the stays,
+  // the stay budget, tables and transport.
+  groupSize?: number;
   atmosphere: string[];
   adventureLevel: string;
   guidedPreference: 'fully-guided' | 'some-guided' | 'self-guided';
@@ -120,6 +124,8 @@ const interestOptions = [
   { id: 'nature', label: 'Nature' },
 ];
 
+// Approximate stay cost per person per night; `low`/`high` give the total
+// for however many are going
 const budgetLabels = [
   { min: 0, max: 25, key: 'budget', label: "Budget" },
   { min: 25, max: 50, key: 'moderate', label: "Moderate" },
@@ -316,15 +322,31 @@ export function TripInputForm({
   };
 
   const stayBand = bandFor(preferences.budgetAccommodation, budgetLabels);
+  // A friends or family trip is sized by its head count: the stays have to
+  // sleep everyone, at about the per-person rate above
+  const group = isGroupTrip(preferences.travelers)
+    ? (() => {
+        const size = clampGroupSize(preferences.groupSize);
+        return { size, bedrooms: bedroomsFor(preferences.travelers, size) };
+      })()
+    : null;
+  // Everyone going, once the Vibe step has said; null until then
+  const headCount = partySize(preferences.travelers, preferences.groupSize);
+  const bedroomsText = (n: number) => `${n} ${n === 1 ? 'bedroom' : 'bedrooms'}`;
   const flightBand = bandFor(preferences.budgetFlight, flightBudgetLabels);
   const stayPrice = formatPrice(stayPerNight(preferences.budgetAccommodation), preferences.budgetAccommodation >= 100);
   const flightPrice = formatPrice(flightCost(preferences.budgetFlight), preferences.budgetFlight >= 100);
+  const stayTotal = headCount && headCount > 1
+    ? formatPrice(stayPerNight(preferences.budgetAccommodation) * headCount, preferences.budgetAccommodation >= 100)
+    : null;
   const hasMedia = preferences.media.length > 0;
   const placeCount = preferences.cities.length;
   // Whether a field (or one choice in a list) shows a value the app filled in
   const mark = (field: InferableField, option?: string) => isInferred(preferences, inferred, field, option);
   const marked = (field: InferableField, option?: string) => ({ inferred: mark(field, option), inferredFrom });
-  const inferredVibeCount = countInferred(preferences, inferred, VIBE_FIELDS);
+  // The head count only shows (and counts) on a friends or family trip
+  const inferredVibeCount = countInferred(preferences, inferred,
+    isGroupTrip(preferences.travelers) ? VIBE_FIELDS : VIBE_FIELDS.filter(f => f !== 'groupSize'));
 
   // The suggested travel windows are stored as the target month, so they need
   // no fields of their own and reach the planner like a month typed by hand
@@ -365,7 +387,11 @@ export function TripInputForm({
     durationInferred && (preferences.durationFlexibility === 'strict'
       ? `${preferences.durationDays} days`
       : durationOptions.find(o => o.value === preferences.durationFlexibility)?.label),
-    mark('travelers') && travelerOptions.find(o => o.id === preferences.travelers)?.label,
+    (mark('travelers') || (isGroupTrip(preferences.travelers) && mark('groupSize')))
+      && [
+        travelerOptions.find(o => o.id === preferences.travelers)?.label,
+        isGroupTrip(preferences.travelers) && mark('groupSize') && `${clampGroupSize(preferences.groupSize)} people`,
+      ].filter(Boolean).join(', '),
     mark('budgetAccommodation') && `${stayBand.label} stays`,
     !preferences.noFlight && mark('budgetFlight') && `${flightBand.label} flights`,
     preferences.noFlight && mark('noFlight') && 'No flight',
@@ -598,33 +624,6 @@ export function TripInputForm({
         </p>
       )}
 
-      <Row label="Flying from">
-        {!preferences.noFlight && (
-          <div className="mb-2">
-            <AirportSelector value={preferences.departureCity} onChange={setDeparture} />
-            {departureInferred ? (
-              <p className="mt-1.5 flex items-center gap-2 text-[13px] text-muted-foreground">
-                <InferredMark from={inferredFrom} /> From {inferredFrom || 'your inspiration'}. Change it if you're leaving from somewhere else.
-              </p>
-            ) : rememberedDeparture && preferences.departureCity === rememberedDeparture && (
-              <p className="mt-1.5 text-[13px] text-muted-foreground">From your last trip. Change it if you're leaving from somewhere else.</p>
-            )}
-          </div>
-        )}
-        <div className="flex min-h-11 items-center gap-2.5">
-          <Checkbox
-            id="no-flight"
-            checked={preferences.noFlight}
-            onCheckedChange={(checked) => updatePreferences({ noFlight: !!checked })}
-          />
-          <Label htmlFor="no-flight" className="cursor-pointer text-[15px] font-normal">No flight needed</Label>
-          {preferences.noFlight && mark('noFlight') && <InferredMark from={inferredFrom} />}
-        </div>
-        {preferences.noFlight && (
-          <p className="text-sm text-muted-foreground">We'll leave flights out: a road trip, a train, somewhere local.</p>
-        )}
-      </Row>
-
       <Row label="When">
         {hintWindows.length > 0 && (
           <div className="mb-2 flex flex-col gap-2">
@@ -785,9 +784,9 @@ export function TripInputForm({
         </Row>
       )}
 
-      <Row label="Stay, per night">
+      <Row label="Stay, per night" hint="Approx. per person">
         <Slider
-          aria-label="Accommodation budget per night"
+          aria-label="Accommodation budget per person per night"
           value={[preferences.budgetAccommodation]}
           onValueChange={([value]) => updatePreferences({ budgetAccommodation: value })}
           min={0}
@@ -806,11 +805,41 @@ export function TripInputForm({
             </span>
           )}
         </div>
+        {stayTotal && (
+          <p className="mt-1 text-sm text-muted-foreground">About {stayTotal} a night for all {headCount} of you.</p>
+        )}
+      </Row>
+
+      <Row label="Flying from">
+        {!preferences.noFlight && (
+          <div className="mb-2">
+            <AirportSelector value={preferences.departureCity} onChange={setDeparture} />
+            {departureInferred ? (
+              <p className="mt-1.5 flex items-center gap-2 text-[13px] text-muted-foreground">
+                <InferredMark from={inferredFrom} /> From {inferredFrom || 'your inspiration'}. Change it if you're leaving from somewhere else.
+              </p>
+            ) : rememberedDeparture && preferences.departureCity === rememberedDeparture && (
+              <p className="mt-1.5 text-[13px] text-muted-foreground">From your last trip. Change it if you're leaving from somewhere else.</p>
+            )}
+          </div>
+        )}
+        <div className="flex min-h-11 items-center gap-2.5">
+          <Checkbox
+            id="no-flight"
+            checked={preferences.noFlight}
+            onCheckedChange={(checked) => updatePreferences({ noFlight: !!checked })}
+          />
+          <Label htmlFor="no-flight" className="cursor-pointer text-[15px] font-normal">No flight needed</Label>
+          {preferences.noFlight && mark('noFlight') && <InferredMark from={inferredFrom} />}
+        </div>
+        {preferences.noFlight && (
+          <p className="text-sm text-muted-foreground">We'll leave flights out: a road trip, a train, somewhere local.</p>
+        )}
       </Row>
 
       {!preferences.noFlight && (
         <>
-          <Row label="Flights, round trip">
+          <Row label="Flights, round trip" hint="Per person">
             <Slider
               aria-label="Flight budget, round trip"
               value={[preferences.budgetFlight]}
@@ -873,12 +902,40 @@ export function TripInputForm({
               key={opt.id}
               isSelected={preferences.travelers === opt.id}
               {...marked('travelers')}
-              onClick={() => updatePreferences({ travelers: preferences.travelers === opt.id ? '' : opt.id })}
+              onClick={() => updatePreferences(
+                preferences.travelers === opt.id
+                  ? { travelers: '' }
+                  : { travelers: opt.id, ...(isGroupTrip(opt.id) ? { groupSize: clampGroupSize(preferences.groupSize) } : {}) },
+              )}
             >
               {opt.label}
             </Option>
           ))}
         </div>
+        {group && (
+          <div className="mt-4">
+            <div className="flex items-center gap-3 text-[15px]">
+              <span id="group-size-label" className="text-muted-foreground">How many?</span>
+              <Slider
+                size="sm"
+                aria-labelledby="group-size-label"
+                value={[group.size]}
+                onValueChange={([value]) => updatePreferences({ groupSize: value })}
+                min={GROUP_SIZE_MIN}
+                max={GROUP_SIZE_MAX}
+                step={1}
+                className="w-40 py-3 sm:w-48"
+              />
+              <span className="inline-flex items-center gap-2 tabular-nums">
+                {group.size} people
+                {mark('groupSize') && <InferredMark from={inferredFrom} />}
+              </span>
+            </div>
+            <p className="text-[13px] text-muted-foreground">
+              Stays that sleep all {group.size} (about {bedroomsText(group.bedrooms)}), around {stayTotal} a night in all.
+            </p>
+          </div>
+        )}
       </Row>
 
       <Row label="Atmosphere" hint="Pick any">

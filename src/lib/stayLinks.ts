@@ -8,6 +8,7 @@
 // multi-stop trip, and building them here covers every itinerary already saved.
 
 import type { AccommodationLocation, AccommodationOption } from "@/types/itinerary";
+import { clampGroupSize } from "@/lib/party";
 
 export type StayLink = { provider: string; url: string };
 
@@ -15,6 +16,10 @@ export type StaySearch = {
   checkin?: string; // YYYY-MM-DD
   checkout?: string; // YYYY-MM-DD
   adults?: number;
+  /** Guests per room when a hotel search should be for one ordinary room
+   *  rather than everyone at once. A rental is one place for everyone, so it
+   *  always uses `adults`. */
+  perRoom?: number;
 };
 
 // Matched against the option's type. A rental is booked by the place, not by a
@@ -26,12 +31,23 @@ export function isVacationRental(option: Pick<AccommodationOption, "type" | "nam
   return RENTAL_TYPE.test(option.type ?? "") || /\b(airbnb|vrbo)\b/i.test(option.name);
 }
 
-// Who is travelling, as a guest count the booking sites prefill. Groups and
-// families are left out: a guess there would hide rooms that fit them.
-export function adultsFor(travelers: string | undefined): number | undefined {
+// Who is travelling, as a guest count the booking sites prefill. A friends
+// trip is all adults, so its head count is the count. Families are left out:
+// the sites ask for adults and children separately, and a wrong split would
+// hide places that fit them.
+export function adultsFor(travelers: string | undefined, groupSize?: number): number | undefined {
   if (travelers === "solo") return 1;
   if (travelers === "couple") return 2;
+  if (travelers === "friends") return clampGroupSize(groupSize);
   return undefined;
+}
+
+// A friends group in a hotel takes ordinary double rooms, booking as many as
+// it needs, so hotel links search for one room for two rather than one room
+// for everyone.
+export function perRoomFor(travelers: string | undefined, groupSize?: number): number | undefined {
+  if (travelers !== "friends") return undefined;
+  return clampGroupSize(groupSize) > 2 ? 2 : undefined;
 }
 
 const isoDate = (d: Date) =>
@@ -123,6 +139,7 @@ export function buildStayLinks(
 ): StayLink[] {
   const area = searchTerm(option.area, location);
   if (isVacationRental(option)) {
+    // A rental sleeps everyone in one place
     return [
       { provider: "Airbnb", url: airbnb(area, search) },
       { provider: "VRBO", url: vrbo(area, search) },
@@ -130,10 +147,12 @@ export function buildStayLinks(
       { provider: "Expedia", url: expedia(area, search) },
     ];
   }
+  // A hotel is searched for one ordinary room; a group books several
+  const oneRoom: StaySearch = { ...search, adults: search.perRoom ?? search.adults };
   const property = searchTerm(option.name, location);
   return [
-    { provider: "Booking.com", url: booking(property, search) },
-    { provider: "Expedia", url: expedia(property, search) },
+    { provider: "Booking.com", url: booking(property, oneRoom) },
+    { provider: "Expedia", url: expedia(property, oneRoom) },
     { provider: "Airbnb", url: airbnb(area, search) },
     { provider: "VRBO", url: vrbo(area, search) },
   ];

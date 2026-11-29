@@ -3,6 +3,7 @@
 // Shared by generate-itinerary and research-trip so the two describe a trip
 // in exactly the same words.
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
+import { groupPlanningNotes, GROUP_SIZE_MAX, type Party, partyFor, stayBudgetFor, travelersLabelFor } from "./party.ts";
 
 export const PreferencesSchema = z.object({
   media: z.array(z.object({
@@ -32,6 +33,8 @@ export const PreferencesSchema = z.object({
   additionalNotes: z.string().max(5000).default(''),
   // Who is travelling: 'solo' | 'couple' | 'friends' | 'family', or '' when not said
   travelers: z.string().max(50).default(''),
+  // Head count for friends and family; ignored for solo and couple
+  groupSize: z.number().int().min(1).max(GROUP_SIZE_MAX).optional(),
 });
 
 export type TripPreferences = z.infer<typeof PreferencesSchema>;
@@ -48,6 +51,8 @@ export type TripContext = {
   dateContext: string;
   guidedLabel: string;
   travelersLabel: string;
+  /** How a group changes the plan, as prompt lines; empty for solo and couple. */
+  groupNotes: string;
 };
 
 // The budget sliders store a 0-100 position. Each quarter of the track spans
@@ -72,25 +77,29 @@ const roundPrice = (amount: number): number => {
 
 const dollars = (amount: number) => `$${amount.toLocaleString("en-US")}`;
 
-// A band about 15% either side of the slider's price, so the planner aims at
-// what the traveler picked rather than the whole tier.
-const priceBand = (value: number, anchors: number[]): string => {
+// A range about 15% either side of the slider's price, so the planner aims at
+// what the traveler picked rather than the whole tier. `high` is null at the
+// top of the track, which is open-ended.
+const priceRange = (value: number, anchors: number[]): { low: number; high: number | null } => {
   const target = interpolate(value, anchors);
-  if (value >= 100) return `${dollars(roundPrice(target))}+`;
-  const lo = roundPrice(target * 0.85);
-  const hi = Math.max(roundPrice(target * 1.15), lo + 5);
-  return `${dollars(lo)}-${dollars(hi)}`;
+  if (value >= 100) return { low: roundPrice(target), high: null };
+  const low = roundPrice(target * 0.85);
+  return { low, high: Math.max(roundPrice(target * 1.15), low + 5) };
 };
 
-export const getBudgetLabel = (value = 50): BudgetInfo => {
-  const accommodation = `${priceBand(value, STAY_ANCHORS)}/night`;
-  if (value <= 25) return { label: "Budget", accommodation, daily: "$50-80/day" };
-  if (value <= 50) return { label: "Moderate", accommodation, daily: "$100-150/day" };
-  if (value <= 75) return { label: "Comfortable", accommodation, daily: "$200-300/day" };
-  return { label: "Luxury", accommodation, daily: "$400+/day" };
+// The stay budget is an approximate rate per person per night, with the total
+// for the party when it is known; the daily spend is per person too.
+export const getBudgetLabel = (value = 50, party: Party | null = null): BudgetInfo => {
+  const { low, high } = priceRange(value, STAY_ANCHORS);
+  const daily = value <= 25 ? "$50-80/day" : value <= 50 ? "$100-150/day" : value <= 75 ? "$200-300/day" : "$400+/day";
+  const label = value <= 25 ? "Budget" : value <= 50 ? "Moderate" : value <= 75 ? "Comfortable" : "Luxury";
+  return { label, accommodation: stayBudgetFor(low, high, party), daily: `${daily} per person` };
 };
 
-export const getFlightBudget = (value = 50): string => priceBand(value, FLIGHT_ANCHORS);
+export const getFlightBudget = (value = 50): string => {
+  const { low, high } = priceRange(value, FLIGHT_ANCHORS);
+  return high === null ? `${dollars(low)}+` : `${dollars(low)}-${dollars(high)}`;
+};
 
 export function describeTrip(preferences: TripPreferences): TripContext {
   const {
@@ -105,10 +114,12 @@ export function describeTrip(preferences: TripPreferences): TripContext {
     durationDays,
     guidedPreference,
     travelers,
+    groupSize,
   } = preferences;
+  const party = partyFor(travelers, groupSize);
 
   // Build budget context
-  const budgetInfo = getBudgetLabel(budgetAccommodation);
+  const budgetInfo = getBudgetLabel(budgetAccommodation, party);
   const flightBudget = getFlightBudget(budgetFlight);
 
   // Build duration context
@@ -197,14 +208,9 @@ export function describeTrip(preferences: TripPreferences): TripContext {
   };
   const guidedLabel = guidedLabels[guidedPreference as string] || 'No preference';
 
-  // Who is travelling changes rooms, pace and where dinner makes sense
-  const travelersLabels: Record<string, string> = {
-    'solo': 'Solo traveler',
-    'couple': 'A couple',
-    'friends': 'A group of friends',
-    'family': 'A family with kids',
-  };
-  const travelersLabel = travelersLabels[travelers as string] || 'Not specified';
+  // Who is travelling, and how many, changes rooms, pace and where dinner makes sense
+  const travelersLabel = travelersLabelFor(travelers, groupSize);
+  const groupNotes = groupPlanningNotes(party);
 
-  return { budgetInfo, flightBudget, durationContext, dateContext, guidedLabel, travelersLabel };
+  return { budgetInfo, flightBudget, durationContext, dateContext, guidedLabel, travelersLabel, groupNotes };
 }

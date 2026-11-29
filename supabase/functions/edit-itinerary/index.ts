@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
+import { GROUP_SIZE_MAX, groupPlanningNotes, partyFor, travelersLabelFor } from "../_shared/party.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { type Coords, geocodeDays, restoreCoords, takeCoords } from "../_shared/geocode.ts";
 import { checkStaySafety, describeChanges } from "../_shared/staySafety.ts";
@@ -35,6 +36,8 @@ const TripPreferencesSchema = z.object({
   foodDrink: z.array(z.string().max(50)).max(10).optional(),
   interests: z.array(z.string().max(50)).max(20).optional(),
   additionalNotes: z.string().max(5000).optional(),
+  travelers: z.string().max(50).optional(),
+  groupSize: z.number().int().min(1).max(GROUP_SIZE_MAX).optional(),
 });
 
 const RequestSchema = z.object({
@@ -92,9 +95,11 @@ serve(async (req) => {
     }
 
     // Build full user context
-    const budgetInfo = getBudgetLabel(tripPreferences.budgetAccommodation);
+    const party = partyFor(tripPreferences.travelers, tripPreferences.groupSize);
+    const budgetInfo = getBudgetLabel(tripPreferences.budgetAccommodation, party);
     const flightBudget = getFlightBudget(tripPreferences.budgetFlight);
     const guidedLabel = guidedLabels[tripPreferences.guidedPreference || ''] || 'No preference';
+    const groupNotes = groupPlanningNotes(party);
 
     // Build date context
     let dateContext = "";
@@ -144,13 +149,14 @@ ${flightContext}
 - Duration: ${durationContext}
 
 **VIBE**:
+- Traveling as: ${travelersLabelFor(tripPreferences.travelers, tripPreferences.groupSize)}
 - Atmosphere: ${tripPreferences.atmosphere?.join(', ') || 'No preference'}
 - Adventure level: ${adventureLabels[tripPreferences.adventureLevel || ''] || tripPreferences.adventureLevel || 'No preference'}
 - Guided vs self-serve: ${guidedLabel}
 - Food & drink: ${tripPreferences.foodDrink?.join(', ') || 'No preference'}
 - Interests (ranked): ${tripPreferences.interests?.join(' > ') || 'No preference'}
 
-**ADDITIONAL NOTES**:
+${groupNotes ? `**GROUP SIZE**:\n${groupNotes}\n\n` : ''}**ADDITIONAL NOTES**:
 ${tripPreferences.additionalNotes || 'None provided'}
 `;
 
