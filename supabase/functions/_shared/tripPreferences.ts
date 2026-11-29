@@ -3,7 +3,7 @@
 // Shared by generate-itinerary and research-trip so the two describe a trip
 // in exactly the same words.
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
-import { groupPlanningNotes, GROUP_SIZE_MAX, partyFor, stayBudgetFor, travelersLabelFor } from "./party.ts";
+import { groupPlanningNotes, GROUP_SIZE_MAX, type Party, partyFor, stayBudgetFor, travelersLabelFor } from "./party.ts";
 
 export const PreferencesSchema = z.object({
   media: z.array(z.object({
@@ -55,6 +55,52 @@ export type TripContext = {
   groupNotes: string;
 };
 
+// The budget sliders store a 0-100 position. Each quarter of the track spans
+// one tier and prices grow geometrically inside it. Mirrors
+// src/lib/budgetScale.ts; keep the two in sync.
+const STAY_ANCHORS = [20, 50, 100, 200, 500];
+const FLIGHT_ANCHORS = [100, 300, 600, 1000, 2500];
+
+const interpolate = (value: number, anchors: number[]): number => {
+  const v = Math.min(100, Math.max(0, value));
+  const segment = Math.min(anchors.length - 2, Math.floor(v / 25));
+  const t = (v - segment * 25) / 25;
+  const lo = anchors[segment];
+  const hi = anchors[segment + 1];
+  return lo * Math.pow(hi / lo, t);
+};
+
+const roundPrice = (amount: number): number => {
+  const unit = amount < 100 ? 5 : amount < 300 ? 10 : amount < 1000 ? 25 : 50;
+  return Math.round(amount / unit) * unit;
+};
+
+const dollars = (amount: number) => `$${amount.toLocaleString("en-US")}`;
+
+// A range about 15% either side of the slider's price, so the planner aims at
+// what the traveler picked rather than the whole tier. `high` is null at the
+// top of the track, which is open-ended.
+const priceRange = (value: number, anchors: number[]): { low: number; high: number | null } => {
+  const target = interpolate(value, anchors);
+  if (value >= 100) return { low: roundPrice(target), high: null };
+  const low = roundPrice(target * 0.85);
+  return { low, high: Math.max(roundPrice(target * 1.15), low + 5) };
+};
+
+// The stay budget is an approximate rate per person per night, with the total
+// for the party when it is known; the daily spend is per person too.
+export const getBudgetLabel = (value = 50, party: Party | null = null): BudgetInfo => {
+  const { low, high } = priceRange(value, STAY_ANCHORS);
+  const daily = value <= 25 ? "$50-80/day" : value <= 50 ? "$100-150/day" : value <= 75 ? "$200-300/day" : "$400+/day";
+  const label = value <= 25 ? "Budget" : value <= 50 ? "Moderate" : value <= 75 ? "Comfortable" : "Luxury";
+  return { label, accommodation: stayBudgetFor(low, high, party), daily: `${daily} per person` };
+};
+
+export const getFlightBudget = (value = 50): string => {
+  const { low, high } = priceRange(value, FLIGHT_ANCHORS);
+  return high === null ? `${dollars(low)}+` : `${dollars(low)}-${dollars(high)}`;
+};
+
 export function describeTrip(preferences: TripPreferences): TripContext {
   const {
     budgetAccommodation,
@@ -73,28 +119,7 @@ export function describeTrip(preferences: TripPreferences): TripContext {
   const party = partyFor(travelers, groupSize);
 
   // Build budget context
-  // The stay budget is an approximate rate per person per night, with the
-  // total for the party when it is known; the daily spend is per person too.
-  const getBudgetLabel = (value: number): BudgetInfo => {
-    const band = value <= 25 ? { label: "Budget", low: 0, high: 50, daily: "$50-80/day" }
-      : value <= 50 ? { label: "Moderate", low: 50, high: 100, daily: "$100-150/day" }
-      : value <= 75 ? { label: "Comfortable", low: 100, high: 200, daily: "$200-300/day" }
-      : { label: "Luxury", low: 200, high: null, daily: "$400+/day" };
-    return {
-      label: band.label,
-      accommodation: stayBudgetFor(band.low, band.high, party),
-      daily: `${band.daily} per person`,
-    };
-  };
-
-  const getFlightBudget = (value: number) => {
-    if (value <= 25) return "$100-$300";
-    if (value <= 50) return "$300-$600";
-    if (value <= 75) return "$600-$1000";
-    return "$1000+";
-  };
-
-  const budgetInfo = getBudgetLabel(budgetAccommodation);
+  const budgetInfo = getBudgetLabel(budgetAccommodation, party);
   const flightBudget = getFlightBudget(budgetFlight);
 
   // Build duration context

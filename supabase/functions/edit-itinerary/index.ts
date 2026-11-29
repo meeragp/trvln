@@ -1,9 +1,10 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
-import { GROUP_SIZE_MAX, groupPlanningNotes, partyFor, stayBudgetFor, travelersLabelFor } from "../_shared/party.ts";
+import { GROUP_SIZE_MAX, groupPlanningNotes, partyFor, travelersLabelFor } from "../_shared/party.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { type Coords, geocodeDays, restoreCoords, takeCoords } from "../_shared/geocode.ts";
 import { checkStaySafety, describeChanges } from "../_shared/staySafety.ts";
+import { getBudgetLabel, getFlightBudget } from "../_shared/tripPreferences.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -47,19 +48,6 @@ const RequestSchema = z.object({
 });
 
 // Helper functions for context building
-const getBudgetLabel = (value?: number) => {
-  if (!value || value <= 25) return { label: "Budget", low: 0, high: 50, daily: "$50-80/day per person" };
-  if (value <= 50) return { label: "Moderate", low: 50, high: 100, daily: "$100-150/day per person" };
-  if (value <= 75) return { label: "Comfortable", low: 100, high: 200, daily: "$200-300/day per person" };
-  return { label: "Luxury", low: 200, high: null, daily: "$400+/day per person" };
-};
-
-const getFlightBudget = (value?: number) => {
-  if (!value || value <= 25) return "$100-$300";
-  if (value <= 50) return "$300-$600";
-  if (value <= 75) return "$600-$1000";
-  return "$1000+";
-};
 
 const guidedLabels: Record<string, string> = {
   'fully-guided': 'Prefer guided tours and organized activities',
@@ -108,8 +96,7 @@ serve(async (req) => {
 
     // Build full user context
     const party = partyFor(tripPreferences.travelers, tripPreferences.groupSize);
-    const band = getBudgetLabel(tripPreferences.budgetAccommodation);
-    const budgetInfo = { ...band, accommodation: stayBudgetFor(band.low, band.high, party) };
+    const budgetInfo = getBudgetLabel(tripPreferences.budgetAccommodation, party);
     const flightBudget = getFlightBudget(tripPreferences.budgetFlight);
     const guidedLabel = guidedLabels[tripPreferences.guidedPreference || ''] || 'No preference';
     const groupNotes = groupPlanningNotes(party);
