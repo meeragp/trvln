@@ -26,6 +26,8 @@ export interface InferredLogistics {
   departureAirport: string | null;
   flightDirectness: string | null;
   travelers: string | null;
+  /** Everyone going, for a group of friends or a family */
+  groupSize?: number | null;
   guidedPreference: string | null;
 }
 
@@ -45,13 +47,13 @@ export interface DestinationHints {
 export const INFERABLE_FIELDS = [
   'dateFlexibility', 'targetMonth', 'startDate', 'endDate', 'durationFlexibility', 'durationDays',
   'budgetAccommodation', 'budgetFlight', 'noFlight', 'departureCity', 'flightDirectness',
-  'travelers', 'guidedPreference', 'atmosphere', 'adventureLevel', 'foodDrink', 'interests',
+  'travelers', 'groupSize', 'guidedPreference', 'atmosphere', 'adventureLevel', 'foodDrink', 'interests',
 ] as const satisfies readonly (keyof TripPreferences)[];
 
 export type InferableField = typeof INFERABLE_FIELDS[number];
 export type InferredFields = Partial<Pick<TripPreferences, InferableField>>;
 
-export const VIBE_FIELDS = ['travelers', 'atmosphere', 'adventureLevel', 'guidedPreference', 'foodDrink', 'interests'] as const;
+export const VIBE_FIELDS = ['travelers', 'groupSize', 'atmosphere', 'adventureLevel', 'guidedPreference', 'foodDrink', 'interests'] as const;
 export const LOGISTICS_FIELDS = INFERABLE_FIELDS.filter(f => !(VIBE_FIELDS as readonly string[]).includes(f));
 
 // Fields that are never put back when a reading stops mentioning them. The
@@ -150,6 +152,7 @@ export function readingTargets(
   if (l?.departureAirport) t.departureCity = l.departureAirport;
   if (l?.flightDirectness) t.flightDirectness = l.flightDirectness as TripPreferences['flightDirectness'];
   if (l?.travelers) t.travelers = l.travelers as TripPreferences['travelers'];
+  if (l?.groupSize) t.groupSize = l.groupSize;
   if (l?.guidedPreference) t.guidedPreference = l.guidedPreference as TripPreferences['guidedPreference'];
 
   if (v?.atmosphere.length) t.atmosphere = v.atmosphere;
