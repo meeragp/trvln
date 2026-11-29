@@ -3,6 +3,7 @@
 // Shared by generate-itinerary and research-trip so the two describe a trip
 // in exactly the same words.
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
+import { groupPlanningNotes, GROUP_SIZE_MAX, partyFor, stayBudgetFor, travelersLabelFor } from "./party.ts";
 
 export const PreferencesSchema = z.object({
   media: z.array(z.object({
@@ -32,6 +33,8 @@ export const PreferencesSchema = z.object({
   additionalNotes: z.string().max(5000).default(''),
   // Who is travelling: 'solo' | 'couple' | 'friends' | 'family', or '' when not said
   travelers: z.string().max(50).default(''),
+  // Head count for friends and family; ignored for solo and couple
+  groupSize: z.number().int().min(1).max(GROUP_SIZE_MAX).optional(),
 });
 
 export type TripPreferences = z.infer<typeof PreferencesSchema>;
@@ -48,6 +51,8 @@ export type TripContext = {
   dateContext: string;
   guidedLabel: string;
   travelersLabel: string;
+  /** How a group changes the plan, as prompt lines; empty for solo and couple. */
+  groupNotes: string;
 };
 
 export function describeTrip(preferences: TripPreferences): TripContext {
@@ -63,14 +68,24 @@ export function describeTrip(preferences: TripPreferences): TripContext {
     durationDays,
     guidedPreference,
     travelers,
+    groupSize,
   } = preferences;
+  const party = partyFor(travelers, groupSize);
 
   // Build budget context
-  const getBudgetLabel = (value: number) => {
-    if (value <= 25) return { label: "Budget", accommodation: "$0-$50/night", daily: "$50-80/day" };
-    if (value <= 50) return { label: "Moderate", accommodation: "$50-$100/night", daily: "$100-150/day" };
-    if (value <= 75) return { label: "Comfortable", accommodation: "$100-$200/night", daily: "$200-300/day" };
-    return { label: "Luxury", accommodation: "$200+/night", daily: "$400+/day" };
+  // The stay budget is per room; for a group it is scaled to the rooms they
+  // need, and the daily spend is per person.
+  const getBudgetLabel = (value: number): BudgetInfo => {
+    const band = value <= 25 ? { label: "Budget", low: 0, high: 50, daily: "$50-80/day" }
+      : value <= 50 ? { label: "Moderate", low: 50, high: 100, daily: "$100-150/day" }
+      : value <= 75 ? { label: "Comfortable", low: 100, high: 200, daily: "$200-300/day" }
+      : { label: "Luxury", low: 200, high: null, daily: "$400+/day" };
+    const isGroup = !!party && party.size > 2;
+    return {
+      label: band.label,
+      accommodation: stayBudgetFor(band.low, band.high, party),
+      daily: isGroup ? `${band.daily} per person` : band.daily,
+    };
   };
 
   const getFlightBudget = (value: number) => {
@@ -169,14 +184,9 @@ export function describeTrip(preferences: TripPreferences): TripContext {
   };
   const guidedLabel = guidedLabels[guidedPreference as string] || 'No preference';
 
-  // Who is travelling changes rooms, pace and where dinner makes sense
-  const travelersLabels: Record<string, string> = {
-    'solo': 'Solo traveler',
-    'couple': 'A couple',
-    'friends': 'A group of friends',
-    'family': 'A family with kids',
-  };
-  const travelersLabel = travelersLabels[travelers as string] || 'Not specified';
+  // Who is travelling, and how many, changes rooms, pace and where dinner makes sense
+  const travelersLabel = travelersLabelFor(travelers, groupSize);
+  const groupNotes = groupPlanningNotes(party);
 
-  return { budgetInfo, flightBudget, durationContext, dateContext, guidedLabel, travelersLabel };
+  return { budgetInfo, flightBudget, durationContext, dateContext, guidedLabel, travelersLabel, groupNotes };
 }

@@ -12,6 +12,7 @@ import { MediaDropZone, MediaItem, MediaDropZoneHandle } from "./MediaDropZone";
 import { AirportSelector } from "./AirportSelector";
 import { cn } from "@/lib/utils";
 import { countInferred, type DestinationHints, type InferredVibe } from "@/lib/inspirationInsights";
+import { bedroomsFor, clampGroupSize, GROUP_SIZE_MAX, GROUP_SIZE_MIN, groupStayRange, isGroupTrip } from "@/lib/party";
 import { format, differenceInDays } from "date-fns";
 import type { DateRange } from "react-day-picker";
 
@@ -37,6 +38,9 @@ export interface TripPreferences {
   // Vibe
   // Who is going. Optional: trips saved before this question existed lack it.
   travelers?: '' | 'solo' | 'couple' | 'friends' | 'family';
+  // How many are going, asked only for friends and family. Sizes the stays,
+  // the stay budget, tables and transport.
+  groupSize?: number;
   atmosphere: string[];
   adventureLevel: string;
   guidedPreference: 'fully-guided' | 'some-guided' | 'self-guided';
@@ -108,11 +112,12 @@ const interestOptions = [
   { id: 'nature', label: 'Nature' },
 ];
 
+// Per room per night; `low`/`high` scale it to a group's bedrooms
 const budgetLabels = [
-  { min: 0, max: 25, key: 'budget', label: "Budget", range: "$0 - $50" },
-  { min: 25, max: 50, key: 'moderate', label: "Moderate", range: "$50 - $100" },
-  { min: 50, max: 75, key: 'comfortable', label: "Comfortable", range: "$100 - $200" },
-  { min: 75, max: 100, key: 'luxury', label: "Luxury", range: "$200+" },
+  { min: 0, max: 25, key: 'budget', label: "Budget", range: "$0 - $50", low: 0, high: 50 },
+  { min: 25, max: 50, key: 'moderate', label: "Moderate", range: "$50 - $100", low: 50, high: 100 },
+  { min: 50, max: 75, key: 'comfortable', label: "Comfortable", range: "$100 - $200", low: 100, high: 200 },
+  { min: 75, max: 100, key: 'luxury', label: "Luxury", range: "$200+", low: 200, high: null },
 ] as const;
 
 const flightBudgetLabels = [
@@ -277,6 +282,16 @@ export function TripInputForm({
   };
 
   const stayBand = bandFor(preferences.budgetAccommodation, budgetLabels);
+  // A friends or family trip is sized by its head count: bedrooms needed and
+  // the stay budget for all of them, from the per-room band above
+  const group = isGroupTrip(preferences.travelers)
+    ? (() => {
+        const size = clampGroupSize(preferences.groupSize);
+        const bedrooms = bedroomsFor(preferences.travelers, size);
+        return { size, bedrooms, stayRange: groupStayRange(stayBand.low, stayBand.high, bedrooms) };
+      })()
+    : null;
+  const bedroomsText = (n: number) => `${n} ${n === 1 ? 'bedroom' : 'bedrooms'}`;
   const flightBand = bandFor(preferences.budgetFlight, flightBudgetLabels);
   const hasMedia = preferences.media.length > 0;
   const placeCount = preferences.cities.length;
@@ -676,7 +691,7 @@ export function TripInputForm({
         </Row>
       )}
 
-      <Row label="Stay, per night">
+      <Row label="Stay, per night" hint="Per room">
         <Slider
           aria-label="Accommodation budget per night"
           value={[preferences.budgetAccommodation]}
@@ -694,6 +709,11 @@ export function TripInputForm({
             </span>
           )}
         </div>
+        {group && (
+          <p className="mt-2 text-sm text-muted-foreground">
+            For your group of {group.size}: about {bedroomsText(group.bedrooms)}, {group.stayRange} a night in all.
+          </p>
+        )}
       </Row>
 
       {!preferences.noFlight && (
@@ -760,12 +780,36 @@ export function TripInputForm({
             <Option
               key={opt.id}
               isSelected={preferences.travelers === opt.id}
-              onClick={() => updatePreferences({ travelers: preferences.travelers === opt.id ? '' : opt.id })}
+              onClick={() => updatePreferences(
+                preferences.travelers === opt.id
+                  ? { travelers: '' }
+                  : { travelers: opt.id, ...(isGroupTrip(opt.id) ? { groupSize: clampGroupSize(preferences.groupSize) } : {}) },
+              )}
             >
               {opt.label}
             </Option>
           ))}
         </div>
+        {group && (
+          <div className="mt-5">
+            <div className="flex items-baseline justify-between gap-4">
+              <span id="group-size-label" className="text-sm font-medium">How many people</span>
+              <span className="font-display text-2xl tabular-nums">{group.size} people</span>
+            </div>
+            <Slider
+              aria-labelledby="group-size-label"
+              value={[group.size]}
+              onValueChange={([value]) => updatePreferences({ groupSize: value })}
+              min={GROUP_SIZE_MIN}
+              max={GROUP_SIZE_MAX}
+              step={1}
+              className="w-full py-3"
+            />
+            <p className="text-sm text-muted-foreground">
+              Stays sized for {group.size}: about {bedroomsText(group.bedrooms)}, {group.stayRange} a night in all at your {stayBand.label} budget. Tables and transport are planned for {group.size} too.
+            </p>
+          </div>
+        )}
       </Row>
 
       <Row label="Atmosphere" hint="Pick any">
