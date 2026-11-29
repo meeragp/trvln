@@ -104,9 +104,15 @@ interface Props {
   editPanel?: React.ReactNode;
   /** Opens the unlock dialog. Present whenever this trip has locked content. */
   onUnlockRequest?: () => void;
+  /** Overrides the locked panels' button text (e.g. on a shared trip, where
+   *  the viewer can't unlock someone else's trip). */
+  lockedLabel?: string;
+  /** Hides the per-item feedback controls, which regenerate items — a shared
+   *  trip is view-only. */
+  readOnly?: boolean;
 }
 
-export function StructuredItinerary({ data, rawItinerary, tripPreferences, editButton, editPanel, onUnlockRequest }: Props) {
+export function StructuredItinerary({ data, rawItinerary, tripPreferences, editButton, editPanel, onUnlockRequest, lockedLabel, readOnly }: Props) {
   const [activeTab, setActiveTab] = useState<Tab>('overview');
   const [activeDayIdx, setActiveDayIdx] = useState(0);
   const [activeStopKey, setActiveStopKey] = useState<ActivityKey | null>(null);
@@ -377,6 +383,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             "flex items-center gap-1 shrink-0 transition-opacity",
             (fb.vote || isOpen) ? "opacity-100" : "opacity-0 group-hover:opacity-100"
           )}>
+            {!readOnly && (<>
             {/* Thumbs up */}
             <button
               onClick={() => handleVote(key, 'up')}
@@ -416,6 +423,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             >
               <MessageSquare className="w-3.5 h-3.5" />
             </button>
+            </>)}
             {/* External link */}
             {activity.bookingUrl && (
               <a
@@ -563,6 +571,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             "flex items-center gap-1 shrink-0 transition-opacity",
             (fb.vote || isOpen) ? "opacity-100" : "opacity-0 group-hover:opacity-100"
           )}>
+            {!readOnly && (<>
             <button
               onClick={() => handleVote(key, 'up')}
               className={cn(
@@ -600,6 +609,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             >
               <MessageSquare className="w-3.5 h-3.5" />
             </button>
+            </>)}
             {dining.url && (
               <a
                 href={dining.url}
@@ -1058,7 +1068,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
               the plan itself was never generated, so a blurred placeholder
               stands in for the period selector and activities. */}
           {activeDay?.locked && onUnlockRequest && (
-            <LockedPanel onUnlock={onUnlockRequest} rows={2} />
+            <LockedPanel onUnlock={onUnlockRequest} rows={2} label={lockedLabel} />
           )}
 
           {/* This day's generation call failed — say so rather than showing an
@@ -1236,7 +1246,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                     </div>
                   ))}
                   {lockedCount > 0 && onUnlockRequest && (
-                    <LockedPanel onUnlock={onUnlockRequest} rows={lockedCount} compact />
+                    <LockedPanel onUnlock={onUnlockRequest} rows={lockedCount} compact label={lockedLabel} />
                   )}
                 </div>
               </div>

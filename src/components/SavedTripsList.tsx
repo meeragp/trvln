@@ -12,11 +12,12 @@ interface SavedTrip {
   variants: ItineraryVariant[];
   preferences: TripPreferences | null;
   created_at: string;
+  share_token: string | null;
 }
 
 interface SavedTripsListProps {
   onBack: () => void;
-  onOpen: (variants: ItineraryVariant[], preferences: TripPreferences | null, tripId?: string) => void;
+  onOpen: (variants: ItineraryVariant[], preferences: TripPreferences | null, tripId?: string, shareToken?: string | null) => void;
 }
 
 export function SavedTripsList({ onBack, onOpen }: SavedTripsListProps) {
@@ -28,7 +29,7 @@ export function SavedTripsList({ onBack, onOpen }: SavedTripsListProps) {
     (async () => {
       const { data } = await supabase
         .from("saved_trips")
-        .select("id, title, variants, preferences, created_at")
+        .select("id, title, variants, preferences, created_at, share_token")
         .order("created_at", { ascending: false });
       // jsonb columns come back as Json; the shape is our saved variants/prefs.
       setTrips((data as unknown as SavedTrip[]) ?? []);
@@ -91,7 +92,7 @@ export function SavedTripsList({ onBack, onOpen }: SavedTripsListProps) {
                 return (
                   <button
                     key={trip.id}
-                    onClick={() => onOpen(trip.variants, trip.preferences, trip.id)}
+                    onClick={() => onOpen(trip.variants, trip.preferences, trip.id, trip.share_token)}
                     className="w-full text-left bg-card rounded-2xl border border-border p-5 hover:border-foreground transition-colors group relative"
                   >
                     <div className="pr-10">
