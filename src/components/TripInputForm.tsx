@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
+import { flightCost, formatPrice, stayPerNight } from "@/lib/budgetScale";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar as CalendarComponent } from "@/components/ui/calendar";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -120,17 +121,17 @@ const interestOptions = [
 ];
 
 const budgetLabels = [
-  { min: 0, max: 25, key: 'budget', label: "Budget", range: "$0 - $50" },
-  { min: 25, max: 50, key: 'moderate', label: "Moderate", range: "$50 - $100" },
-  { min: 50, max: 75, key: 'comfortable', label: "Comfortable", range: "$100 - $200" },
-  { min: 75, max: 100, key: 'luxury', label: "Luxury", range: "$200+" },
+  { min: 0, max: 25, key: 'budget', label: "Budget" },
+  { min: 25, max: 50, key: 'moderate', label: "Moderate" },
+  { min: 50, max: 75, key: 'comfortable', label: "Comfortable" },
+  { min: 75, max: 100, key: 'luxury', label: "Luxury" },
 ] as const;
 
 const flightBudgetLabels = [
-  { min: 0, max: 25, label: "Budget", range: "$100 - $300" },
-  { min: 25, max: 50, label: "Moderate", range: "$300 - $600" },
-  { min: 50, max: 75, label: "Comfortable", range: "$600 - $1000" },
-  { min: 75, max: 100, label: "Premium", range: "$1000+" },
+  { min: 0, max: 25, label: "Budget" },
+  { min: 25, max: 50, label: "Moderate" },
+  { min: 50, max: 75, label: "Comfortable" },
+  { min: 75, max: 100, label: "Premium" },
 ];
 
 // Starting points for someone who knows the feeling they want but not the
@@ -316,6 +317,8 @@ export function TripInputForm({
 
   const stayBand = bandFor(preferences.budgetAccommodation, budgetLabels);
   const flightBand = bandFor(preferences.budgetFlight, flightBudgetLabels);
+  const stayPrice = formatPrice(stayPerNight(preferences.budgetAccommodation), preferences.budgetAccommodation >= 100);
+  const flightPrice = formatPrice(flightCost(preferences.budgetFlight), preferences.budgetFlight >= 100);
   const hasMedia = preferences.media.length > 0;
   const placeCount = preferences.cities.length;
   // Whether a field (or one choice in a list) shows a value the app filled in
@@ -789,12 +792,12 @@ export function TripInputForm({
           onValueChange={([value]) => updatePreferences({ budgetAccommodation: value })}
           min={0}
           max={100}
-          step={25}
+          step={1}
           className="w-full py-3"
         />
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
           <span className="inline-flex items-center gap-2.5 font-display text-2xl">
-            {stayBand.label} · {stayBand.range}
+            {stayBand.label} · ~{stayPrice}
             {mark('budgetAccommodation') && <InferredMark from={inferredFrom} />}
           </span>
           {destinationHints?.stay && (
@@ -814,11 +817,11 @@ export function TripInputForm({
               onValueChange={([value]) => updatePreferences({ budgetFlight: value })}
               min={0}
               max={100}
-              step={25}
+              step={1}
               className="w-full py-3"
             />
             <span className="inline-flex items-center gap-2.5 font-display text-2xl">
-              {flightBand.label} · {flightBand.range}
+              {flightBand.label} · ~{flightPrice}
               {mark('budgetFlight') && <InferredMark from={inferredFrom} />}
             </span>
           </Row>

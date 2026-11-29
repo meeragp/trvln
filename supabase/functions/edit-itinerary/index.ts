@@ -3,6 +3,7 @@ import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { type Coords, geocodeDays, restoreCoords, takeCoords } from "../_shared/geocode.ts";
 import { checkStaySafety, describeChanges } from "../_shared/staySafety.ts";
+import { getBudgetLabel, getFlightBudget } from "../_shared/tripPreferences.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -44,19 +45,6 @@ const RequestSchema = z.object({
 });
 
 // Helper functions for context building
-const getBudgetLabel = (value?: number) => {
-  if (!value || value <= 25) return { label: "Budget", accommodation: "$0-$50/night", daily: "$50-80/day" };
-  if (value <= 50) return { label: "Moderate", accommodation: "$50-$100/night", daily: "$100-150/day" };
-  if (value <= 75) return { label: "Comfortable", accommodation: "$100-$200/night", daily: "$200-300/day" };
-  return { label: "Luxury", accommodation: "$200+/night", daily: "$400+/day" };
-};
-
-const getFlightBudget = (value?: number) => {
-  if (!value || value <= 25) return "$100-$300";
-  if (value <= 50) return "$300-$600";
-  if (value <= 75) return "$600-$1000";
-  return "$1000+";
-};
 
 const guidedLabels: Record<string, string> = {
   'fully-guided': 'Prefer guided tours and organized activities',

@@ -50,6 +50,48 @@ export type TripContext = {
   travelersLabel: string;
 };
 
+// The budget sliders store a 0-100 position. Each quarter of the track spans
+// one tier and prices grow geometrically inside it. Mirrors
+// src/lib/budgetScale.ts; keep the two in sync.
+const STAY_ANCHORS = [20, 50, 100, 200, 500];
+const FLIGHT_ANCHORS = [100, 300, 600, 1000, 2500];
+
+const interpolate = (value: number, anchors: number[]): number => {
+  const v = Math.min(100, Math.max(0, value));
+  const segment = Math.min(anchors.length - 2, Math.floor(v / 25));
+  const t = (v - segment * 25) / 25;
+  const lo = anchors[segment];
+  const hi = anchors[segment + 1];
+  return lo * Math.pow(hi / lo, t);
+};
+
+const roundPrice = (amount: number): number => {
+  const unit = amount < 100 ? 5 : amount < 300 ? 10 : amount < 1000 ? 25 : 50;
+  return Math.round(amount / unit) * unit;
+};
+
+const dollars = (amount: number) => `$${amount.toLocaleString("en-US")}`;
+
+// A band about 15% either side of the slider's price, so the planner aims at
+// what the traveler picked rather than the whole tier.
+const priceBand = (value: number, anchors: number[]): string => {
+  const target = interpolate(value, anchors);
+  if (value >= 100) return `${dollars(roundPrice(target))}+`;
+  const lo = roundPrice(target * 0.85);
+  const hi = Math.max(roundPrice(target * 1.15), lo + 5);
+  return `${dollars(lo)}-${dollars(hi)}`;
+};
+
+export const getBudgetLabel = (value = 50): BudgetInfo => {
+  const accommodation = `${priceBand(value, STAY_ANCHORS)}/night`;
+  if (value <= 25) return { label: "Budget", accommodation, daily: "$50-80/day" };
+  if (value <= 50) return { label: "Moderate", accommodation, daily: "$100-150/day" };
+  if (value <= 75) return { label: "Comfortable", accommodation, daily: "$200-300/day" };
+  return { label: "Luxury", accommodation, daily: "$400+/day" };
+};
+
+export const getFlightBudget = (value = 50): string => priceBand(value, FLIGHT_ANCHORS);
+
 export function describeTrip(preferences: TripPreferences): TripContext {
   const {
     budgetAccommodation,
@@ -66,20 +108,6 @@ export function describeTrip(preferences: TripPreferences): TripContext {
   } = preferences;
 
   // Build budget context
-  const getBudgetLabel = (value: number) => {
-    if (value <= 25) return { label: "Budget", accommodation: "$0-$50/night", daily: "$50-80/day" };
-    if (value <= 50) return { label: "Moderate", accommodation: "$50-$100/night", daily: "$100-150/day" };
-    if (value <= 75) return { label: "Comfortable", accommodation: "$100-$200/night", daily: "$200-300/day" };
-    return { label: "Luxury", accommodation: "$200+/night", daily: "$400+/day" };
-  };
-
-  const getFlightBudget = (value: number) => {
-    if (value <= 25) return "$100-$300";
-    if (value <= 50) return "$300-$600";
-    if (value <= 75) return "$600-$1000";
-    return "$1000+";
-  };
-
   const budgetInfo = getBudgetLabel(budgetAccommodation);
   const flightBudget = getFlightBudget(budgetFlight);
 
