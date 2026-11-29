@@ -339,7 +339,9 @@ export function TripInputForm({
   // Whether a field (or one choice in a list) shows a value the app filled in
   const mark = (field: InferableField, option?: string) => isInferred(preferences, inferred, field, option);
   const marked = (field: InferableField, option?: string) => ({ inferred: mark(field, option), inferredFrom });
-  const inferredVibeCount = countInferred(preferences, inferred, VIBE_FIELDS);
+  // The head count only shows (and counts) on a friends or family trip
+  const inferredVibeCount = countInferred(preferences, inferred,
+    isGroupTrip(preferences.travelers) ? VIBE_FIELDS : VIBE_FIELDS.filter(f => f !== 'groupSize'));
 
   // The suggested travel windows are stored as the target month, so they need
   // no fields of their own and reach the planner like a month typed by hand
@@ -380,7 +382,11 @@ export function TripInputForm({
     durationInferred && (preferences.durationFlexibility === 'strict'
       ? `${preferences.durationDays} days`
       : durationOptions.find(o => o.value === preferences.durationFlexibility)?.label),
-    mark('travelers') && travelerOptions.find(o => o.id === preferences.travelers)?.label,
+    (mark('travelers') || (isGroupTrip(preferences.travelers) && mark('groupSize')))
+      && [
+        travelerOptions.find(o => o.id === preferences.travelers)?.label,
+        isGroupTrip(preferences.travelers) && mark('groupSize') && `${clampGroupSize(preferences.groupSize)} people`,
+      ].filter(Boolean).join(', '),
     mark('budgetAccommodation') && `${stayBand.label} stays`,
     !preferences.noFlight && mark('budgetFlight') && `${flightBand.label} flights`,
     preferences.noFlight && mark('noFlight') && 'No flight',
@@ -915,7 +921,10 @@ export function TripInputForm({
                 step={1}
                 className="w-40 py-3 sm:w-48"
               />
-              <span className="tabular-nums">{group.size} people</span>
+              <span className="inline-flex items-center gap-2 tabular-nums">
+                {group.size} people
+                {mark('groupSize') && <InferredMark from={inferredFrom} />}
+              </span>
             </div>
             <p className="text-[13px] text-muted-foreground">
               Stays that sleep all {group.size} (about {bedroomsText(group.bedrooms)}), around {stayTotal} a night in all.

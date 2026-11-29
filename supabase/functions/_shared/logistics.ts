@@ -12,6 +12,10 @@ export const LOGISTICS_OPTIONS = {
   guidedPreference: ["fully-guided", "some-guided", "self-guided"],
 } as const;
 
+// The head count a group can have, matching _shared/party.ts
+const GROUP_MIN = 2;
+const GROUP_MAX = 20;
+
 export type TripWhen =
   | { month: string }
   | { start: string; end: string };
@@ -28,6 +32,8 @@ export interface InferredLogistics {
   departureAirport: string | null;
   flightDirectness: string | null;
   travelers: string | null;
+  /** Everyone going, for a group of friends or a family */
+  groupSize: number | null;
   guidedPreference: string | null;
 }
 
@@ -44,6 +50,7 @@ export const LOGISTICS_PROMPT_SHAPE = `{
     "departureAirport": "<3-letter IATA airport or metro code they are leaving from, e.g. \\"JFK\\" or \\"NYC\\"> or null",
     "flightDirectness": ${LOGISTICS_OPTIONS.flightDirectness.map((d) => `"${d}"`).join(" | ")} | null,
     "travelers": ${LOGISTICS_OPTIONS.travelers.map((d) => `"${d}"`).join(" | ")} | null,
+    "groupSize": <how many people are going in all, counting the traveler, e.g. 6 for "six of us"> | null,
     "guidedPreference": ${LOGISTICS_OPTIONS.guidedPreference.map((d) => `"${d}"`).join(" | ")} | null
   }`;
 
@@ -71,6 +78,11 @@ function readDates(start: unknown, end: unknown, today: string): { start: string
   return { start: start as string, end: end as string };
 }
 
+function readGroupSize(value: unknown): number | null {
+  const n = typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value.trim()) : value;
+  return typeof n === "number" && Number.isInteger(n) && n >= GROUP_MIN && n <= GROUP_MAX ? n : null;
+}
+
 function readDuration(value: unknown): string | number | null {
   if (typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 60) return value;
   if (typeof value === "string" && /^\d+$/.test(value.trim())) return readDuration(Number(value.trim()));
@@ -96,6 +108,8 @@ export function sanitizeLogistics(raw: unknown, today: string): InferredLogistic
     departureAirport: /^[A-Z]{3}$/.test(airport) ? airport : null,
     flightDirectness: oneOf(r.flightDirectness, LOGISTICS_OPTIONS.flightDirectness),
     travelers: oneOf(r.travelers, LOGISTICS_OPTIONS.travelers),
+    // A head count only means something for a group: solo is one, a couple two
+    groupSize: r.travelers === "solo" || r.travelers === "couple" ? null : readGroupSize(r.groupSize),
     guidedPreference: oneOf(r.guidedPreference, LOGISTICS_OPTIONS.guidedPreference),
   };
   return Object.values(logistics).every((v) => v === null) ? null : logistics;
@@ -115,6 +129,7 @@ export function mediaLogistics(logistics: InferredLogistics | null): InferredLog
     departureAirport: null,
     flightDirectness: null,
     travelers: null,
+    groupSize: null,
     guidedPreference: null,
   };
 }

@@ -25,9 +25,18 @@ Deno.test("keeps only values that are on the form's option lists", () => {
       departureAirport: "JFK",
       flightDirectness: "nonstop",
       travelers: "couple",
+      groupSize: null,
       guidedPreference: null,
     },
   );
+});
+
+Deno.test("a head count is kept only for a group, within the form's range", () => {
+  assertEquals(sanitizeLogistics({ travelers: "friends", groupSize: 6 }, TODAY)?.groupSize, 6);
+  assertEquals(sanitizeLogistics({ travelers: "family", groupSize: "4" }, TODAY)?.groupSize, 4);
+  assertEquals(sanitizeLogistics({ travelers: "couple", groupSize: 2 }, TODAY)?.groupSize, null);
+  assertEquals(sanitizeLogistics({ travelers: "friends", groupSize: 40 }, TODAY)?.groupSize, null);
+  assertEquals(sanitizeLogistics({ groupSize: 1 }, TODAY), null);
 });
 
 Deno.test("exact dates win over a month, but only when they are real", () => {
@@ -68,6 +77,7 @@ Deno.test("footage keeps only when and how long", () => {
     departureAirport: null,
     flightDirectness: null,
     travelers: null,
+    groupSize: null,
     guidedPreference: null,
   });
   assertEquals(mediaLogistics(sanitizeLogistics({ stayTier: "luxury" }, TODAY)), null);

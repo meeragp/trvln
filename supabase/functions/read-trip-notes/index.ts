@@ -80,9 +80,10 @@ Rules:
 - "places" never includes where they leave from, places they want to avoid, or vague regions like "somewhere warm".
 - "month" resolves relative timing against today: "next month" becomes the month name, "this winter" a month range. Use startDate and endDate only for specific days.
 - "duration": "a week" is "1-week", "a long weekend" is "long-weekend", "10 days" is 10.
-- Tiers: "budget" for backpacking, hostels or a tight budget; "luxury" for splurging, five-star or first class; "comfortable" for nice but not lavish; "moderate" for a middle budget. A total budget like "$1,500 all in for a week" may set both tiers when the split is obvious.
+- Tiers are per person. "stayTier" is the stay's cost per person per night: "budget" under $50, "moderate" $50–100, "comfortable" $100–200, "luxury" over $200. "flightTier" is a round-trip fare per person: "budget" under $300, "moderate" $300–600, "comfortable" $600–1,000, "luxury" over $1,000. Words count too: backpacking, hostels or a tight budget is "budget"; splurging, five-star or first class is "luxury". A total like "$1,500 all in for a week" sets the tiers only when the split per person is obvious; a group's total is divided by its head count.
 - "noFlight": true only for a road trip, train trip, or somewhere they will drive to.
 - "travelers": "couple" for a partner, honeymoon or anniversary; "family" for travelling with children; "friends" for a group of friends; "solo" for alone.
+- "groupSize": only for "friends" or "family", and only when they give a number: "a family of 4" is 4; "me and 5 friends" is 6; "us and our two kids" is 4. Null when no number is given.
 - "guidedPreference": "fully-guided" if they want tours or everything arranged, "self-guided" if they want to do it on their own.
 - "flightDirectness": "nonstop" only if they ask for direct or nonstop flights.`;
 

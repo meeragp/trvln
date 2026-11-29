@@ -47,6 +47,10 @@ describe("readingTargets", () => {
     });
   });
 
+  it("carries a group's head count", () => {
+    expect(readingTargets(notes({ travelers: "friends", groupSize: 6 }))).toEqual({ travelers: 'friends', groupSize: 6 });
+  });
+
   it("exact dates set the trip length too", () => {
     const t = readingTargets(notes({ when: { start: "2026-12-20", end: "2026-12-27" }, duration: "2-weeks" }));
     expect(t.dateFlexibility).toBe('strict');
