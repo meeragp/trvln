@@ -12,7 +12,7 @@ import { MediaDropZone, MediaItem, MediaDropZoneHandle } from "./MediaDropZone";
 import { AirportSelector } from "./AirportSelector";
 import { cn } from "@/lib/utils";
 import { countInferred, type DestinationHints, type InferredVibe } from "@/lib/inspirationInsights";
-import { bedroomsFor, clampGroupSize, GROUP_SIZE_MAX, GROUP_SIZE_MIN, isGroupTrip } from "@/lib/party";
+import { bedroomsFor, clampGroupSize, GROUP_SIZE_MAX, GROUP_SIZE_MIN, isGroupTrip, partySize, stayTotalRange } from "@/lib/party";
 import { format, differenceInDays } from "date-fns";
 import type { DateRange } from "react-day-picker";
 
@@ -112,12 +112,13 @@ const interestOptions = [
   { id: 'nature', label: 'Nature' },
 ];
 
-// Per night for everyone going, a whole group included
+// Approximate stay cost per person per night; `low`/`high` give the total
+// for however many are going
 const budgetLabels = [
-  { min: 0, max: 25, key: 'budget', label: "Budget", range: "$0 - $50" },
-  { min: 25, max: 50, key: 'moderate', label: "Moderate", range: "$50 - $100" },
-  { min: 50, max: 75, key: 'comfortable', label: "Comfortable", range: "$100 - $200" },
-  { min: 75, max: 100, key: 'luxury', label: "Luxury", range: "$200+" },
+  { min: 0, max: 25, key: 'budget', label: "Budget", range: "$0 - $50", low: 0, high: 50 },
+  { min: 25, max: 50, key: 'moderate', label: "Moderate", range: "$50 - $100", low: 50, high: 100 },
+  { min: 50, max: 75, key: 'comfortable', label: "Comfortable", range: "$100 - $200", low: 100, high: 200 },
+  { min: 75, max: 100, key: 'luxury', label: "Luxury", range: "$200+", low: 200, high: null },
 ] as const;
 
 const flightBudgetLabels = [
@@ -283,13 +284,16 @@ export function TripInputForm({
 
   const stayBand = bandFor(preferences.budgetAccommodation, budgetLabels);
   // A friends or family trip is sized by its head count: the stays have to
-  // sleep everyone, within the one nightly budget for the whole group
+  // sleep everyone, at about the per-person rate above
   const group = isGroupTrip(preferences.travelers)
     ? (() => {
         const size = clampGroupSize(preferences.groupSize);
         return { size, bedrooms: bedroomsFor(preferences.travelers, size) };
       })()
     : null;
+  // Everyone going, once the Vibe step has said; null until then
+  const headCount = partySize(preferences.travelers, preferences.groupSize);
+  const stayTotal = headCount && headCount > 1 ? stayTotalRange(stayBand.low, stayBand.high, headCount) : null;
   const bedroomsText = (n: number) => `${n} ${n === 1 ? 'bedroom' : 'bedrooms'}`;
   const flightBand = bandFor(preferences.budgetFlight, flightBudgetLabels);
   const hasMedia = preferences.media.length > 0;
@@ -512,28 +516,6 @@ export function TripInputForm({
         Rough is fine, you can change anything later.
       </p>
 
-      <Row label="Flying from">
-        {!preferences.noFlight && (
-          <div className="mb-2">
-            <AirportSelector value={preferences.departureCity} onChange={setDeparture} />
-            {departureRemembered && preferences.departureCity && (
-              <p className="mt-1.5 text-[13px] text-muted-foreground">From your last trip. Change it if you're leaving from somewhere else.</p>
-            )}
-          </div>
-        )}
-        <div className="flex min-h-11 items-center gap-2.5">
-          <Checkbox
-            id="no-flight"
-            checked={preferences.noFlight}
-            onCheckedChange={(checked) => updatePreferences({ noFlight: !!checked })}
-          />
-          <Label htmlFor="no-flight" className="cursor-pointer text-[15px] font-normal">No flight needed</Label>
-        </div>
-        {preferences.noFlight && (
-          <p className="text-sm text-muted-foreground">We'll leave flights out: a road trip, a train, somewhere local.</p>
-        )}
-      </Row>
-
       <Row label="When">
         {hintWindows.length > 0 && (
           <div className="mb-2 flex flex-col gap-2">
@@ -690,9 +672,9 @@ export function TripInputForm({
         </Row>
       )}
 
-      <Row label="Stay, per night" hint={group ? `For all ${group.size} of you` : undefined}>
+      <Row label="Stay, per night" hint="Approx. per person">
         <Slider
-          aria-label="Accommodation budget per night"
+          aria-label="Accommodation budget per person per night"
           value={[preferences.budgetAccommodation]}
           onValueChange={([value]) => updatePreferences({ budgetAccommodation: value })}
           min={0}
@@ -708,11 +690,36 @@ export function TripInputForm({
             </span>
           )}
         </div>
+        {stayTotal && (
+          <p className="mt-1 text-sm text-muted-foreground">About {stayTotal} a night for all {headCount} of you.</p>
+        )}
+      </Row>
+
+      <Row label="Flying from">
+        {!preferences.noFlight && (
+          <div className="mb-2">
+            <AirportSelector value={preferences.departureCity} onChange={setDeparture} />
+            {departureRemembered && preferences.departureCity && (
+              <p className="mt-1.5 text-[13px] text-muted-foreground">From your last trip. Change it if you're leaving from somewhere else.</p>
+            )}
+          </div>
+        )}
+        <div className="flex min-h-11 items-center gap-2.5">
+          <Checkbox
+            id="no-flight"
+            checked={preferences.noFlight}
+            onCheckedChange={(checked) => updatePreferences({ noFlight: !!checked })}
+          />
+          <Label htmlFor="no-flight" className="cursor-pointer text-[15px] font-normal">No flight needed</Label>
+        </div>
+        {preferences.noFlight && (
+          <p className="text-sm text-muted-foreground">We'll leave flights out: a road trip, a train, somewhere local.</p>
+        )}
       </Row>
 
       {!preferences.noFlight && (
         <>
-          <Row label="Flights, round trip">
+          <Row label="Flights, round trip" hint="Per person">
             <Slider
               aria-label="Flight budget, round trip"
               value={[preferences.budgetFlight]}
@@ -785,22 +792,23 @@ export function TripInputForm({
           ))}
         </div>
         {group && (
-          <div className="mt-5">
-            <div className="flex items-baseline justify-between gap-4">
-              <span id="group-size-label" className="text-sm font-medium">How many people</span>
-              <span className="font-display text-2xl tabular-nums">{group.size} people</span>
+          <div className="mt-4">
+            <div className="flex items-center gap-3 text-[15px]">
+              <span id="group-size-label" className="text-muted-foreground">How many?</span>
+              <Slider
+                size="sm"
+                aria-labelledby="group-size-label"
+                value={[group.size]}
+                onValueChange={([value]) => updatePreferences({ groupSize: value })}
+                min={GROUP_SIZE_MIN}
+                max={GROUP_SIZE_MAX}
+                step={1}
+                className="w-40 py-3 sm:w-48"
+              />
+              <span className="tabular-nums">{group.size} people</span>
             </div>
-            <Slider
-              aria-labelledby="group-size-label"
-              value={[group.size]}
-              onValueChange={([value]) => updatePreferences({ groupSize: value })}
-              min={GROUP_SIZE_MIN}
-              max={GROUP_SIZE_MAX}
-              step={1}
-              className="w-full py-3"
-            />
-            <p className="text-sm text-muted-foreground">
-              Stays that sleep all {group.size} (about {bedroomsText(group.bedrooms)}) for {stayBand.range.replace(' - ', '–')} a night in all. Tables and transport are planned for {group.size} too.
+            <p className="text-[13px] text-muted-foreground">
+              Stays that sleep all {group.size} (about {bedroomsText(group.bedrooms)}), around {stayTotal} a night in all.
             </p>
           </div>
         )}

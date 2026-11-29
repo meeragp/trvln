@@ -619,7 +619,7 @@ export function buildQuerySpecs(args: {
       switch (key) {
         case 'activities': return ` This is for ${groupWho}: note where group or private pricing beats per-head tickets, and any group size limits.`;
         case 'restaurants': return ` This is for ${groupWho}: say which places can seat ${groupN} together and which need a group booking.`;
-        case 'accommodation': return ` This is for ${groupWho}, needing about ${party.bedrooms} bedrooms: favour places that sleep all ${groupN} together — apartments, houses, villas${party.kind === 'family' ? ', family rooms and suites' : ', or several rooms in one hotel'} — and give the nightly rate for the whole group, which is what the budget above covers.`;
+        case 'accommodation': return ` This is for ${groupWho}, needing about ${party.bedrooms} bedrooms: favour places that sleep all ${groupN} together — apartments, houses, villas${party.kind === 'family' ? ', family rooms and suites' : ', or several rooms in one hotel'} — and give the nightly rate for the whole group as well as per person.`;
         case 'nearbyAndTransport': return ` There are ${groupN} travelling, so say what moving ${groupN} people costs and whether they fit one taxi or car or need a van or two.`;
         default: return '';
       }

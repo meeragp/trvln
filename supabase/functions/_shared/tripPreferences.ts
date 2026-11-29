@@ -73,18 +73,17 @@ export function describeTrip(preferences: TripPreferences): TripContext {
   const party = partyFor(travelers, groupSize);
 
   // Build budget context
-  // The stay budget is per night for the whole party; the daily spend is per
-  // person.
+  // The stay budget is an approximate rate per person per night, with the
+  // total for the party when it is known; the daily spend is per person too.
   const getBudgetLabel = (value: number): BudgetInfo => {
     const band = value <= 25 ? { label: "Budget", low: 0, high: 50, daily: "$50-80/day" }
       : value <= 50 ? { label: "Moderate", low: 50, high: 100, daily: "$100-150/day" }
       : value <= 75 ? { label: "Comfortable", low: 100, high: 200, daily: "$200-300/day" }
       : { label: "Luxury", low: 200, high: null, daily: "$400+/day" };
-    const isGroup = !!party && party.size > 2;
     return {
       label: band.label,
       accommodation: stayBudgetFor(band.low, band.high, party),
-      daily: isGroup ? `${band.daily} per person` : band.daily,
+      daily: `${band.daily} per person`,
     };
   };
 
