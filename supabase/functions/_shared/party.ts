@@ -3,11 +3,11 @@
 // imply theirs. Every prompt that mentions who is going, or what a stay costs,
 // reads these so a group of eight is never planned like a couple.
 //
-// The bedroom estimate mirrors src/lib/party.ts, which shows the traveler the
-// same numbers on the form. Change the two together.
+// The size limits and bedroom estimate mirror src/lib/party.ts, which shows
+// the traveler the same numbers on the form. Change the two together.
 
 export const GROUP_SIZE_MIN = 2;
-export const GROUP_SIZE_MAX = 12;
+export const GROUP_SIZE_MAX = 20;
 export const GROUP_SIZE_DEFAULT = 4;
 
 export type Party = {
@@ -57,22 +57,14 @@ export function travelersLabelFor(travelers?: string, groupSize?: number | null)
 const usd = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
 
 /**
- * The nightly stay budget for this party. The form's budget is per room, so a
- * group's total is that times the bedrooms it needs; this states both, because
- * a listing for a whole apartment quotes the total and a hostel quotes beds.
+ * The nightly stay budget. The form's budget is per night for whoever is going,
+ * so for a group it is the total for everyone, not per room or per person.
  * `high` is null for an open-ended top band ("$200+").
  */
 export function stayBudgetFor(low: number, high: number | null, party: Party | null): string {
-  const perRoom = high === null ? `${usd(low)}+/night` : `${usd(low)}-${usd(high)}/night`;
-  if (!party || party.size <= 2) return perRoom;
-  const rooms = party.bedrooms;
-  const total = high === null
-    ? `${usd(low * rooms)}+/night`
-    : `${usd(low * rooms)}-${usd(high * rooms)}/night`;
-  const each = high === null
-    ? `${usd((low * rooms) / party.size)}+`
-    : `${usd((low * rooms) / party.size)}-${usd((high * rooms) / party.size)}`;
-  return `${total} for the whole group of ${party.size} (${perRoom} per room × ${rooms} ${rooms === 1 ? 'bedroom' : 'bedrooms'}, about ${each} per person)`;
+  const perNight = high === null ? `${usd(low)}+/night` : `${usd(low)}-${usd(high)}/night`;
+  if (!party || party.size <= 2) return perNight;
+  return `${perNight} for the whole group of ${party.size}`;
 }
 
 /**
@@ -86,9 +78,9 @@ export function groupPlanningNotes(party: Party | null): string {
   const lines = [
     `This plan is for ${who}. Size everything for ${size} people:`,
     `- Stays must sleep all ${size}: about ${bedrooms} ${bedrooms === 1 ? 'bedroom' : 'bedrooms'}. Favour whole apartments, houses, villas, ${party.kind === 'family' ? 'family rooms and suites' : 'and blocks of rooms in one hotel'} over a single double room. Give pricePerNight as the total for the whole group and say in "why" how it sleeps ${size}.`,
-    `- Budget: show each line as the total for the whole group, and add the per-person figure in its description (e.g. "≈ $X per person"). Flights are priced per person, so the Flights range is the per-person fare × ${size}.`,
+    `- Budget: show each line as the total for the whole group. The stay budget is already the whole group's nightly total. Flights are priced per person, so the Flights range is the per-person fare × ${size}.`,
     `- Restaurants: a table for ${size} usually needs booking, and some small rooms cannot seat ${size} at all — say which need a reservation and prefer places that take groups.`,
-    `- Getting around: ${size} people ${size > 4 ? 'do not fit one taxi or a standard car — plan a van, two cars or public transport' : 'fit one taxi or car'}, and split costs accordingly.`,
+    `- Getting around: ${size} people ${size > 8 ? 'need a minibus, several cars or public transport' : size > 4 ? 'do not fit one taxi or a standard car — plan a van, two cars or public transport' : 'fit one taxi or car'}, and split costs accordingly.`,
     `- Activities and tours: note group or private-tour pricing where it beats per-head tickets, and anything with a group size cap.`,
   ];
   if (party.kind === 'family') {

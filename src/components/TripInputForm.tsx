@@ -12,7 +12,7 @@ import { MediaDropZone, MediaItem, MediaDropZoneHandle } from "./MediaDropZone";
 import { AirportSelector } from "./AirportSelector";
 import { cn } from "@/lib/utils";
 import { countInferred, type DestinationHints, type InferredVibe } from "@/lib/inspirationInsights";
-import { bedroomsFor, clampGroupSize, GROUP_SIZE_MAX, GROUP_SIZE_MIN, groupStayRange, isGroupTrip } from "@/lib/party";
+import { bedroomsFor, clampGroupSize, GROUP_SIZE_MAX, GROUP_SIZE_MIN, isGroupTrip } from "@/lib/party";
 import { format, differenceInDays } from "date-fns";
 import type { DateRange } from "react-day-picker";
 
@@ -112,12 +112,12 @@ const interestOptions = [
   { id: 'nature', label: 'Nature' },
 ];
 
-// Per room per night; `low`/`high` scale it to a group's bedrooms
+// Per night for everyone going, a whole group included
 const budgetLabels = [
-  { min: 0, max: 25, key: 'budget', label: "Budget", range: "$0 - $50", low: 0, high: 50 },
-  { min: 25, max: 50, key: 'moderate', label: "Moderate", range: "$50 - $100", low: 50, high: 100 },
-  { min: 50, max: 75, key: 'comfortable', label: "Comfortable", range: "$100 - $200", low: 100, high: 200 },
-  { min: 75, max: 100, key: 'luxury', label: "Luxury", range: "$200+", low: 200, high: null },
+  { min: 0, max: 25, key: 'budget', label: "Budget", range: "$0 - $50" },
+  { min: 25, max: 50, key: 'moderate', label: "Moderate", range: "$50 - $100" },
+  { min: 50, max: 75, key: 'comfortable', label: "Comfortable", range: "$100 - $200" },
+  { min: 75, max: 100, key: 'luxury', label: "Luxury", range: "$200+" },
 ] as const;
 
 const flightBudgetLabels = [
@@ -282,13 +282,12 @@ export function TripInputForm({
   };
 
   const stayBand = bandFor(preferences.budgetAccommodation, budgetLabels);
-  // A friends or family trip is sized by its head count: bedrooms needed and
-  // the stay budget for all of them, from the per-room band above
+  // A friends or family trip is sized by its head count: the stays have to
+  // sleep everyone, within the one nightly budget for the whole group
   const group = isGroupTrip(preferences.travelers)
     ? (() => {
         const size = clampGroupSize(preferences.groupSize);
-        const bedrooms = bedroomsFor(preferences.travelers, size);
-        return { size, bedrooms, stayRange: groupStayRange(stayBand.low, stayBand.high, bedrooms) };
+        return { size, bedrooms: bedroomsFor(preferences.travelers, size) };
       })()
     : null;
   const bedroomsText = (n: number) => `${n} ${n === 1 ? 'bedroom' : 'bedrooms'}`;
@@ -691,7 +690,7 @@ export function TripInputForm({
         </Row>
       )}
 
-      <Row label="Stay, per night" hint="Per room">
+      <Row label="Stay, per night" hint={group ? `For all ${group.size} of you` : undefined}>
         <Slider
           aria-label="Accommodation budget per night"
           value={[preferences.budgetAccommodation]}
@@ -709,11 +708,6 @@ export function TripInputForm({
             </span>
           )}
         </div>
-        {group && (
-          <p className="mt-2 text-sm text-muted-foreground">
-            For your group of {group.size}: about {bedroomsText(group.bedrooms)}, {group.stayRange} a night in all.
-          </p>
-        )}
       </Row>
 
       {!preferences.noFlight && (
@@ -806,7 +800,7 @@ export function TripInputForm({
               className="w-full py-3"
             />
             <p className="text-sm text-muted-foreground">
-              Stays sized for {group.size}: about {bedroomsText(group.bedrooms)}, {group.stayRange} a night in all at your {stayBand.label} budget. Tables and transport are planned for {group.size} too.
+              Stays that sleep all {group.size} (about {bedroomsText(group.bedrooms)}) for {stayBand.range.replace(' - ', '–')} a night in all. Tables and transport are planned for {group.size} too.
             </p>
           </div>
         )}

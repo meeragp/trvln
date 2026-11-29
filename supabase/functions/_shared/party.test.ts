@@ -5,26 +5,29 @@ import { describeTrip, PreferencesSchema } from "./tripPreferences.ts";
 const assertStringIncludes = (actual: string, expected: string) =>
   assert(actual.includes(expected), `expected "${actual}" to include "${expected}"`);
 
-Deno.test("solo and couple keep the per-room budget and add no group notes", () => {
+Deno.test("solo and couple keep the plain nightly budget and add no group notes", () => {
   assertEquals(stayBudgetFor(50, 100, partyFor("couple", 8)), "$50-$100/night");
   assertEquals(groupPlanningNotes(partyFor("solo")), "");
   assertEquals(travelersLabelFor("couple", 8), "A couple");
 });
 
-Deno.test("a group's stay budget is scaled to the bedrooms it needs", () => {
+Deno.test("a group's stay budget is the nightly total for everyone", () => {
   const party = partyFor("friends", 6);
   assertEquals(party?.bedrooms, 3);
-  assertEquals(
-    stayBudgetFor(50, 100, party),
-    "$150-$300/night for the whole group of 6 ($50-$100/night per room × 3 bedrooms, about $25-$50 per person)",
-  );
-  assertStringIncludes(stayBudgetFor(200, null, partyFor("family", 4)), "$400+/night for the whole group of 4");
+  assertEquals(stayBudgetFor(50, 100, party), "$50-$100/night for the whole group of 6");
+  assertEquals(stayBudgetFor(200, null, partyFor("family", 4)), "$200+/night for the whole group of 4");
+});
+
+Deno.test("group size runs up to 20", () => {
+  assertEquals(partyFor("friends", 20)?.size, 20);
+  assertEquals(partyFor("friends", 30)?.size, 20);
+  assertStringIncludes(groupPlanningNotes(partyFor("friends", 16)), "minibus");
 });
 
 Deno.test("describeTrip carries the head count into every prompt field", () => {
   const trip = describeTrip(PreferencesSchema.parse({ travelers: "friends", groupSize: 8, budgetAccommodation: 50 }));
   assertEquals(trip.travelersLabel, "A group of 8 friends");
-  assertStringIncludes(trip.budgetInfo.accommodation, "$200-$400/night for the whole group of 8");
+  assertEquals(trip.budgetInfo.accommodation, "$50-$100/night for the whole group of 8");
   assertStringIncludes(trip.budgetInfo.daily, "per person");
   assertStringIncludes(trip.groupNotes, "sleep all 8");
   assertStringIncludes(trip.groupNotes, "van");
