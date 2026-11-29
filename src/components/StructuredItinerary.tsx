@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { functionHeaders } from "@/lib/supabase";
 import { toast } from "@/hooks/use-toast";
 import { LockedPanel } from "./LockedPanel";
-import { adultsFor, buildStayLinks, isVacationRental, stayDates } from "@/lib/stayLinks";
+import { adultsFor, buildStayLinks, isVacationRental, perRoomFor, stayDates } from "@/lib/stayLinks";
 import {
   activityKey, diningKey, buildDayStops, describeLeg, mealComesFirst, periodTone, primaryDiningIdx,
   type DayStop,
@@ -126,6 +126,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     [data.accommodation, fixedDates, tripPreferences?.startDate, tripPreferences?.endDate],
   );
   const stayAdults = adultsFor(tripPreferences?.travelers, tripPreferences?.groupSize);
+  const stayPerRoom = perRoomFor(tripPreferences?.travelers, tripPreferences?.groupSize);
 
   // Which part of the day is under the jump bar, for its selected state.
   useEffect(() => {
@@ -889,7 +890,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                           <span className="text-[11px] text-muted-foreground">
                             {isVacationRental(opt) ? 'Search rentals here on' : 'Compare on'}
                           </span>
-                          {buildStayLinks(opt, loc.location, { ...stayDatesByLocation[i], adults: stayAdults }).map(link => (
+                          {buildStayLinks(opt, loc.location, { ...stayDatesByLocation[i], adults: stayAdults, perRoom: stayPerRoom }).map(link => (
                             <a
                               key={link.provider}
                               href={link.url}

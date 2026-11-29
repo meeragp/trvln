@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adultsFor, buildStayLinks, isVacationRental, stayDates } from "./stayLinks";
+import { adultsFor, buildStayLinks, isVacationRental, perRoomFor, stayDates } from "./stayLinks";
 
 describe("isVacationRental", () => {
   it("recognises rental types and leaves hotels alone", () => {
@@ -43,6 +43,28 @@ describe("buildStayLinks", () => {
     expect(links[2].url).toBe("https://www.booking.com/searchresults.html?ss=Alfama%2C%20Lisbon");
   });
 
+  it("searches a hotel for one ordinary room but a rental for the whole group", () => {
+    const group = { checkin: "2027-05-01", checkout: "2027-05-05", adults: 6, perRoom: 2 };
+    const hotel = buildStayLinks({ name: "Desert Lodge", type: "Hotel", area: "Downtown, Moab" }, "Moab", group);
+    expect(hotel[0].url).toBe(
+      "https://www.booking.com/searchresults.html?ss=Desert%20Lodge%2C%20Moab&checkin=2027-05-01&checkout=2027-05-05&group_adults=2",
+    );
+    expect(hotel[1].url).toBe(
+      "https://www.expedia.com/Hotel-Search?destination=Desert%20Lodge%2C%20Moab&startDate=2027-05-01&endDate=2027-05-05&adults=2",
+    );
+    expect(hotel[2].url).toBe(
+      "https://www.airbnb.com/s/Downtown%2C%20Moab/homes?checkin=2027-05-01&checkout=2027-05-05&adults=6",
+    );
+
+    const rental = buildStayLinks({ name: "Whole house", type: "Vacation rental", area: "Downtown, Moab" }, "Moab", group);
+    expect(rental[2].url).toBe(
+      "https://www.booking.com/searchresults.html?ss=Downtown%2C%20Moab&checkin=2027-05-01&checkout=2027-05-05&group_adults=6",
+    );
+    expect(rental[3].url).toBe(
+      "https://www.expedia.com/Hotel-Search?destination=Downtown%2C%20Moab&startDate=2027-05-01&endDate=2027-05-05&adults=6",
+    );
+  });
+
   it("falls back to the stop's location when an option has no area", () => {
     const [, , airbnb] = buildStayLinks({ name: "Desert Lodge", type: "Hotel" }, "Moab");
     expect(airbnb.url).toBe("https://www.airbnb.com/s/Moab/homes");
@@ -77,5 +99,15 @@ describe("adultsFor", () => {
     expect(adultsFor("friends", 6)).toBe(6);
     // A trip saved before the head count existed plans for the default of 4
     expect(adultsFor("friends")).toBe(4);
+  });
+});
+
+describe("perRoomFor", () => {
+  it("puts a friends group in ordinary rooms for two", () => {
+    expect(perRoomFor("friends", 6)).toBe(2);
+    expect(perRoomFor("friends", 5)).toBe(2);
+    expect(perRoomFor("friends", 2)).toBeUndefined();
+    expect(perRoomFor("couple")).toBeUndefined();
+    expect(perRoomFor("family", 6)).toBeUndefined();
   });
 });
