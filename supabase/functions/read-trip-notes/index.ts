@@ -1,0 +1,135 @@
+import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
+import { callGeminiWithFallback } from "../_shared/gemini.ts";
+import { CostTracker, persistCost } from "../_shared/costs.ts";
+import { sanitizeVibe, VIBE_OPTIONS } from "../_shared/vibe.ts";
+import { LOGISTICS_PROMPT_SHAPE, resolveToday, sanitizeLogistics } from "../_shared/logistics.ts";
+
+// Reads what the traveler typed on the Inspiration step (and the captions of
+// any videos they imported) for everything the later steps ask: the places,
+// when and how long, budget, who's going and the style of trip. The answers
+// pre-fill the Logistics and Vibe steps so the traveler confirms a reading
+// instead of saying it all twice.
+//
+// Like destination-hints this is decoration: the form works without it, so
+// every failure answers with an empty reading rather than an error.
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+
+// Flash first: a short text read that has to land while the traveler is
+// still on the first step.
+const MODELS = ["models/gemini-2.5-flash", "models/gemini-2.5-pro"];
+
+const RequestSchema = z.object({
+  notes: z.string().max(5000).default(""),
+  // Captions of imported videos. Creators put the useful parts there: "10
+  // days in Japan", "go in April for the blossoms".
+  captions: z.array(z.string().max(2000)).max(10).default([]),
+  // The traveler's local date, so "next month" and "over Christmas" resolve
+  today: z.string().max(10).optional(),
+});
+
+const empty = { places: [], vibe: null, logistics: null };
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+
+const readPlaces = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? [...new Set(value.filter((v): v is string => typeof v === "string").map((v) => v.trim().slice(0, 100)).filter(Boolean))].slice(0, 8)
+    : [];
+
+serve(async (req) => {
+  if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+
+  try {
+    const validation = RequestSchema.safeParse(await req.json());
+    if (!validation.success) return json({ error: "Invalid input" }, 400);
+    const { notes, captions } = validation.data;
+    const today = resolveToday(validation.data.today);
+    if (!notes.trim() && captions.every((c) => !c.trim())) return json(empty);
+
+    const GOOGLE_API_KEY = Deno.env.get("GOOGLE_API_KEY");
+    if (!GOOGLE_API_KEY) throw new Error("GOOGLE_API_KEY is not configured");
+
+    const systemPrompt = `You read a traveler's trip request and fill in a trip-planning form from it. Today is ${today}.
+
+The request has two parts: what the traveler wrote themselves, and the captions of travel videos they saved. What they wrote is about their own trip. A caption describes someone else's trip, so take only the place, the season and the length from it, never budget, company or where they fly from.
+
+Only fill a field the text states or clearly implies. Leave everything else null or empty: the traveler answers whatever is left themselves, so a missing value is fine and a wrong one is not.
+
+Return a JSON object with exactly this structure:
+{
+  "places": ["<each destination they want to visit, as specific as they named it, e.g. \\"Lisbon, Portugal\\" or \\"Japan\\">"],
+  "logistics": ${LOGISTICS_PROMPT_SHAPE},
+  "vibe": {
+    "summary": "<at most 10 words, lower case, the trip they describe, e.g. \\"warm beach week, seafood and slow mornings\\">",
+    "atmosphere": [<any of ${JSON.stringify(VIBE_OPTIONS.atmosphere)}>],
+    "adventureLevel": <one of ${JSON.stringify(VIBE_OPTIONS.adventureLevel)} ("none" means relaxed) or null>,
+    "foodDrink": [<any of ${JSON.stringify(VIBE_OPTIONS.foodDrink)}>],
+    "interests": [<any of ${JSON.stringify(VIBE_OPTIONS.interests)}> ("instagram" means photo spots, "activities" means adventures)]
+  }
+}
+
+Rules:
+- "places" never includes where they leave from, places they want to avoid, or vague regions like "somewhere warm".
+- "month" resolves relative timing against today: "next month" becomes the month name, "this winter" a month range. Use startDate and endDate only for specific days.
+- "duration": "a week" is "1-week", "a long weekend" is "long-weekend", "10 days" is 10.
+- Tiers: "budget" for backpacking, hostels or a tight budget; "luxury" for splurging, five-star or first class; "comfortable" for nice but not lavish; "moderate" for a middle budget. A total budget like "$1,500 all in for a week" may set both tiers when the split is obvious.
+- "noFlight": true only for a road trip, train trip, or somewhere they will drive to.
+- "travelers": "couple" for a partner, honeymoon or anniversary; "family" for travelling with children; "friends" for a group of friends; "solo" for alone.
+- "guidedPreference": "fully-guided" if they want tours or everything arranged, "self-guided" if they want to do it on their own.
+- "flightDirectness": "nonstop" only if they ask for direct or nonstop flights.`;
+
+    const parts = [
+      notes.trim() && `What the traveler wrote:\n${notes.trim()}`,
+      ...captions.map((c, i) => c.trim() && `Caption of saved video ${i + 1}:\n${c.trim()}`),
+    ].filter(Boolean);
+
+    const result = await callGeminiWithFallback(MODELS, (model) =>
+      fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${GOOGLE_API_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: parts.join("\n\n") },
+          ],
+          response_format: { type: "json_object" },
+        }),
+      }));
+
+    for (const f of result.failures) {
+      console.error(`Google AI error from ${f.model}: HTTP ${f.status} (${f.kind}): ${f.message}`);
+    }
+    if (!result.ok) return json(empty);
+
+    const costs = new CostTracker();
+    costs.addGeminiOpenAI("trip_notes_reading", result.model, result.data.usage);
+    console.log("[cost] summary " + JSON.stringify(costs.summary()));
+    void persistCost(costs, { function_name: "read-trip-notes", mode: captions.length > 0 ? "notes_captions" : "notes" });
+
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = JSON.parse(result.data.choices?.[0]?.message?.content || "{}");
+    } catch {
+      console.error("read-trip-notes: model did not return JSON");
+      return json(empty);
+    }
+
+    return json({
+      places: readPlaces(parsed.places),
+      vibe: sanitizeVibe(parsed.vibe),
+      logistics: sanitizeLogistics(parsed.logistics, today),
+    });
+  } catch (error) {
+    console.error("Error in read-trip-notes function:", error);
+    return json(empty);
+  }
+});

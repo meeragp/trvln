@@ -1,7 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { applyInferredVibe, countInferred, mergeVibes, type InferredVibe } from "./inspirationInsights";
+import {
+  changedFields, countInferred, fillFromReading, isInferred, mergeReadings, mergeVibes, readingTargets,
+  syncNotePlaces, VIBE_FIELDS, type InferredLogistics, type InferredVibe, type TripReading,
+} from "./inspirationInsights";
+import type { TripPreferences } from "@/components/TripInputForm";
 
-const blank = { atmosphere: [], adventureLevel: "active", foodDrink: [], interests: [] };
+const defaults: TripPreferences = {
+  media: [], cities: [],
+  budgetAccommodation: 50, budgetFlight: 50,
+  dateFlexibility: 'anytime', startDate: undefined, endDate: undefined, targetMonth: '',
+  durationFlexibility: '1-week', durationDays: 7,
+  noFlight: false, departureCity: '', flightDirectness: 'short-layover',
+  travelers: '', atmosphere: [], adventureLevel: 'active', guidedPreference: 'some-guided',
+  foodDrink: [], interests: [], additionalNotes: '',
+};
+
+const noLogistics: InferredLogistics = {
+  when: null, duration: null, stayTier: null, flightTier: null, noFlight: null,
+  departureAirport: null, flightDirectness: null, travelers: null, guidedPreference: null,
+};
 
 const coastal: InferredVibe = {
   summary: "coastal hikes, seafood, small towns",
@@ -11,36 +28,118 @@ const coastal: InferredVibe = {
   interests: ["nature"],
 };
 
-describe("applyInferredVibe", () => {
-  it("fills an untouched form from the reading", () => {
-    expect(applyInferredVibe(blank, coastal, "active")).toEqual({
-      atmosphere: ["nature", "off-beaten-path"],
-      adventureLevel: "none",
-      foodDrink: ["local"],
-      interests: ["nature"],
+const notes = (logistics: Partial<InferredLogistics>, vibe: InferredVibe | null = null): TripReading => ({
+  vibe, logistics: { ...noLogistics, ...logistics },
+});
+
+const fresh = { touched: new Set<string>(), auto: {} };
+
+describe("readingTargets", () => {
+  it("turns a reading into form values", () => {
+    expect(readingTargets(notes({
+      when: { month: "February" }, duration: "long-weekend", stayTier: "luxury", flightTier: "budget",
+      noFlight: true, departureAirport: "JFK", travelers: "couple", guidedPreference: "self-guided",
+    }, coastal))).toEqual({
+      dateFlexibility: 'month', targetMonth: 'February', durationFlexibility: 'long-weekend',
+      budgetAccommodation: 100, budgetFlight: 0, noFlight: true, departureCity: 'JFK',
+      travelers: 'couple', guidedPreference: 'self-guided',
+      atmosphere: ["nature", "off-beaten-path"], adventureLevel: "none", foodDrink: ["local"], interests: ["nature"],
     });
   });
 
-  it("leaves alone anything the traveler already chose", () => {
-    const chosen = { atmosphere: ["city"], adventureLevel: "adrenaline", foodDrink: [], interests: ["culture"] };
-    expect(applyInferredVibe(chosen, coastal, "active")).toEqual({ foodDrink: ["local"] });
+  it("exact dates set the trip length too", () => {
+    const t = readingTargets(notes({ when: { start: "2026-12-20", end: "2026-12-27" }, duration: "2-weeks" }));
+    expect(t.dateFlexibility).toBe('strict');
+    expect(t.startDate).toEqual(new Date(2026, 11, 20));
+    expect(t.endDate).toEqual(new Date(2026, 11, 27));
+    expect(t.durationFlexibility).toBe('strict');
+    expect(t.durationDays).toBe(8);
   });
 
-  it("changes nothing without a reading", () => {
-    expect(applyInferredVibe(blank, null, "active")).toEqual({});
+  it("a week or two of days uses the preset, other lengths are exact", () => {
+    expect(readingTargets(notes({ duration: 7 })).durationFlexibility).toBe('1-week');
+    expect(readingTargets(notes({ duration: 10 }))).toEqual({ durationFlexibility: 'strict', durationDays: 10 });
+  });
+
+  it("falls back to the best time to go only when the reading names no time", () => {
+    const best = { label: "May – June" };
+    expect(readingTargets(null, best)).toEqual({ dateFlexibility: 'month', targetMonth: 'May – June' });
+    expect(readingTargets(notes({ when: { month: "October" } }), best).targetMonth).toBe('October');
+    expect(readingTargets(notes({ when: { start: "2026-12-20", end: "2026-12-27" } }), best).targetMonth).toBeUndefined();
   });
 });
 
-describe("countInferred", () => {
-  it("counts only choices that still match the reading", () => {
-    const prefs = { atmosphere: ["nature", "city"], adventureLevel: "none", foodDrink: [], interests: ["nature"] };
-    expect(countInferred(prefs, coastal)).toBe(3);
-    expect(countInferred(prefs, null)).toBe(0);
+describe("fillFromReading", () => {
+  it("fills an untouched form", () => {
+    const { updates } = fillFromReading(defaults, { targetMonth: 'February', dateFlexibility: 'month', atmosphere: ['city'] }, defaults, fresh);
+    expect(updates).toEqual({ targetMonth: 'February', dateFlexibility: 'month', atmosphere: ['city'] });
+  });
+
+  it("leaves alone anything the traveler chose", () => {
+    const prefs = { ...defaults, durationFlexibility: '2-weeks' as const, atmosphere: ['nature'] };
+    const { updates } = fillFromReading(prefs, { durationFlexibility: 'weekend', atmosphere: ['city'], travelers: 'solo' }, defaults, fresh);
+    expect(updates).toEqual({ travelers: 'solo' });
+  });
+
+  it("never fills a field the traveler touched, even one back at its default", () => {
+    const { updates } = fillFromReading(defaults, { dateFlexibility: 'month', targetMonth: 'May' }, defaults,
+      { touched: new Set(['dateFlexibility']), auto: {} });
+    expect(updates).toEqual({ targetMonth: 'May' });
+  });
+
+  it("follows the reading as the notes change, and lets go of what they drop", () => {
+    const first = fillFromReading(defaults, { dateFlexibility: 'month', targetMonth: 'March', travelers: 'couple' }, defaults, fresh);
+    const filled = { ...defaults, ...first.updates };
+    const second = fillFromReading(filled, { dateFlexibility: 'month', targetMonth: 'April' }, defaults, { touched: new Set(), auto: first.auto });
+    expect(second.updates).toEqual({ targetMonth: 'April', travelers: '' });
+    expect(second.auto).toEqual({ dateFlexibility: 'month', targetMonth: 'April' });
+  });
+
+  it("stops following a field once the traveler changes it", () => {
+    const first = fillFromReading(defaults, { travelers: 'couple' }, defaults, fresh);
+    const changed = { ...defaults, travelers: 'friends' as const };
+    const second = fillFromReading(changed, { travelers: 'solo' }, defaults, { touched: new Set(), auto: first.auto });
+    expect(second.updates).toEqual({});
+    expect(second.auto).toEqual({});
+  });
+
+  it("may replace a remembered airport, but never empties it", () => {
+    const remembered = { ...defaults, departureCity: 'BOS' };
+    const state = { touched: new Set<string>(), auto: {}, presets: { departureCity: 'BOS' } };
+    expect(fillFromReading(remembered, { departureCity: 'JFK' }, defaults, state).updates).toEqual({ departureCity: 'JFK' });
+    const fromNotes = { ...defaults, departureCity: 'JFK' };
+    expect(fillFromReading(fromNotes, {}, defaults, { ...state, auto: { departureCity: 'JFK' } }).updates).toEqual({});
   });
 });
 
-describe("mergeVibes", () => {
-  it("adds a second video's reading to the first", () => {
+describe("changedFields", () => {
+  it("compares dates by day and lists by membership", () => {
+    const a = { ...defaults, startDate: new Date(2026, 0, 1), atmosphere: ['city', 'nature'] };
+    const b = { ...defaults, startDate: new Date(2026, 0, 1), atmosphere: ['nature', 'city'], travelers: 'solo' as const };
+    expect(changedFields(a, b)).toEqual(['travelers']);
+  });
+});
+
+describe("isInferred and countInferred", () => {
+  const prefs = { ...defaults, atmosphere: ["nature", "city"], adventureLevel: "none", interests: ["nature"], travelers: 'couple' as const };
+  const inferred = { atmosphere: coastal.atmosphere, adventureLevel: "none", interests: ["nature"], travelers: 'couple' as const };
+
+  it("marks only choices that still match", () => {
+    expect(isInferred(prefs, inferred, 'atmosphere', 'nature')).toBe(true);
+    expect(isInferred(prefs, inferred, 'atmosphere', 'city')).toBe(false);
+    expect(isInferred(prefs, inferred, 'atmosphere', 'off-beaten-path')).toBe(false);
+    expect(isInferred(prefs, inferred, 'travelers')).toBe(true);
+    expect(isInferred(prefs, null, 'travelers')).toBe(false);
+  });
+
+  it("counts each matching choice", () => {
+    expect(countInferred(prefs, inferred, VIBE_FIELDS)).toBe(4);
+    expect(countInferred(prefs, null, VIBE_FIELDS)).toBe(0);
+  });
+});
+
+describe("mergeReadings", () => {
+  it("adds a second video's vibe to the first", () => {
     const city: InferredVibe = { summary: "night markets", atmosphere: ["city"], adventureLevel: null, foodDrink: ["local", "party"], interests: [] };
     expect(mergeVibes(coastal, city)).toEqual({
       summary: "night markets",
@@ -51,8 +150,36 @@ describe("mergeVibes", () => {
     });
   });
 
-  it("keeps what it has when a pass reads nothing", () => {
-    expect(mergeVibes(coastal, null)).toBe(coastal);
-    expect(mergeVibes(null, coastal)).toBe(coastal);
+  it("lets what the traveler wrote outrank what a video shows", () => {
+    const video = notes({ when: { month: "Late March – April" }, duration: 3 });
+    const written = notes({ when: { month: "October" }, travelers: "solo" });
+    expect(mergeReadings(video, written)?.logistics).toEqual({
+      ...noLogistics, when: { month: "October" }, duration: 3, travelers: "solo",
+    });
+  });
+
+  it("keeps what it has when a reading is empty", () => {
+    const only = notes({ travelers: "solo" });
+    expect(mergeReadings(only, null, { vibe: null, logistics: null })).toBe(only);
+    expect(mergeReadings(null, undefined)).toBeNull();
+  });
+});
+
+describe("syncNotePlaces", () => {
+  const never = () => false;
+
+  it("adds places the notes name, skipping ones already listed", () => {
+    const { cities, fromNotes } = syncNotePlaces(["Lisbon, Portugal"], ["Lisbon", "Porto"], new Set(), never);
+    expect(cities).toEqual(["Lisbon, Portugal", "Porto"]);
+    expect([...fromNotes]).toEqual(["porto"]);
+  });
+
+  it("takes back a place the notes no longer mention, but not one from elsewhere", () => {
+    const { cities } = syncNotePlaces(["Kyoto", "Porto"], ["Lisbon"], new Set(["porto"]), never);
+    expect(cities).toEqual(["Kyoto", "Lisbon"]);
+  });
+
+  it("does not bring back a place the traveler removed", () => {
+    expect(syncNotePlaces([], ["Porto"], new Set(), p => p === "Porto").cities).toEqual([]);
   });
 });
