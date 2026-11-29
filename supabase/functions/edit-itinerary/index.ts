@@ -2,6 +2,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { type Coords, geocodeDays, restoreCoords, takeCoords } from "../_shared/geocode.ts";
+import { checkStaySafety, describeChanges } from "../_shared/staySafety.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -176,9 +177,13 @@ ${tripPreferences.additionalNotes || 'None provided'}
     // onto whatever survives the edit; new stops are looked up afterwards.
     let modelItinerary = currentItinerary;
     let savedCoords: Map<string, Coords> | null = null;
+    // The stays as they were before the edit: the safety check below runs only
+    // when the edit changed them.
+    let originalStaysJson: string | null = null;
     if (isStructured) {
       try {
         const parsed = JSON.parse(currentItinerary);
+        originalStaysJson = JSON.stringify(parsed?.accommodation ?? null);
         if (Array.isArray(parsed?.days)) {
           savedCoords = takeCoords(parsed.days);
           modelItinerary = JSON.stringify(parsed);
@@ -198,7 +203,7 @@ The schema, for reference (every field you receive must survive the edit unless 
 - "summary": { destination, duration, recommendedDates, totalBudget, highlights[], assumptions[]?, bestTimeNote?, vibeSummary? }
 - "budget": { items: [{ category, range, description? }], total }
 - "flights": { skip?, context?, options: [{ description, price, url, airlineCode?, route?, viaCity?, airline?, stops?, duration?, departureTime?, badge? }] }
-- "accommodation": [{ location, nights, options: [{ name, type?, pricePerNight, why?, url, isPrimary }] }]
+- "accommodation": [{ location, nights, options: [{ name, type?, area?, pricePerNight, why?, url, isPrimary }] }]
 - "bookingChecklist": [{ item, leadTime, estimatedCost, url, priority: "high"|"medium"|"low" }]
 - "days": [{ dayNumber, title, location, transitNote?, overview?, locked?, generationFailed?, periods: [{ label: "Morning"|"Afternoon"|"Evening", activities: [{ name, mapQuery?, description, duration?, cost?, tags?[], bookingUrl? }], dining?: [{ name, description, priceRange?, url?, isPrimary? }] }] }]
 - "mapQuery" pins an activity on the day's map: the one findable place it happens at, as a Google Maps search would find it, plus its town. Keep it on unchanged activities; give a new activity one when it happens at a single place, and omit it for a wander, open time or a drive.
@@ -209,8 +214,10 @@ Rules for the JSON output:
 - Every day that has content keeps exactly 3 periods: Morning, Afternoon, Evening
 - A day carrying "locked": true or "generationFailed": true intentionally has no periods (or empty periods) — copy such days through EXACTLY as received, flags included. NEVER invent content for them.
 - All string values are plain text — no markdown asterisks, no HTML
-- New places need real URLs: Google Maps search links for restaurants and attractions (https://www.google.com/maps/search/?api=1&query=NAME+CITY), booking.com search links for hotels, getyourguide.com search links for tours
+- New places need real URLs: Google Maps search links for restaurants and attractions (https://www.google.com/maps/search/?api=1&query=NAME+CITY), booking.com search links for hotels, Airbnb search links for vacation rentals (https://www.airbnb.com/s/NEIGHBORHOOD--CITY/homes), getyourguide.com search links for tours
 - Never invent a restaurant or hotel to fill a slot — only add places you are confident exist
+- A vacation rental ("type": "Vacation rental") is named by the kind of place and its area ("Whole apartment in Alfama"), never as a specific listing, with "area" set to "NEIGHBORHOOD, CITY". If the traveler asks for an Airbnb, VRBO or apartment, add or swap in one of these
+- Every place to stay you add or swap in must be in a neighborhood known to be safe for visitors, including after dark. Never move a stay into an area with a reputation for crime or one visitors are told to avoid, even if the traveler asks for something cheaper — choose the cheapest option in a safe area instead and say why
 - If the edit changes costs, keep "budget" and "summary.totalBudget" consistent with the new plan
 - Preserve every field of every unaffected item byte-for-byte — do not rewrite, reorder, or reformat content the edit does not touch
 - Do not invent new field names. If the input contains a field this schema does not list, preserve it unchanged — never drop it.`;
@@ -245,6 +252,9 @@ EVERY place, restaurant, tour, or hotel MUST have a clickable URL using these pa
 
 **For hotels**:
 - https://www.booking.com/searchresults.html?ss=HOTEL+NAME+CITY
+
+**For vacation rentals**:
+- https://www.airbnb.com/s/NEIGHBORHOOD--CITY/homes
 
 ### Emoji Usage:
 - ✈️ for flights, 🏨 for accommodation, 🍽️ for dining, 🚌 for transport, 💰 for budget
@@ -459,6 +469,46 @@ Apply the edit request above to the itinerary. First plan your changes in <edit_
         }
       } catch (e) {
         console.warn('Edited itinerary did not parse server-side; returning without re-attached pins:', e instanceof Error ? e.message : e);
+      }
+    }
+
+    // An edit that touched the stays — "find somewhere cheaper" is the usual
+    // one — gets the same safety check generation does (_shared/staySafety.ts).
+    // There is no research here, so it judges on what is widely known. Fails
+    // open, like the pins above.
+    if (originalStaysJson !== null) {
+      try {
+        const edited = JSON.parse(updatedItinerary);
+        if (JSON.stringify(edited?.accommodation ?? null) !== originalStaysJson) {
+          const safetyCosts = new CostTracker();
+          const fmt = (d?: string) => {
+            const date = d ? new Date(d) : null;
+            return date && !Number.isNaN(date.getTime()) ? date.toISOString().split('T')[0] : undefined;
+          };
+          const checkin = fmt(tripPreferences.startDate);
+          const checkout = fmt(tripPreferences.endDate);
+          const { accommodation, changes } = await checkStaySafety({
+            accommodation: edited.accommodation,
+            destination: String(edited?.summary?.destination ?? tripPreferences.cities?.join(', ') ?? 'the destination'),
+            research: '',
+            travelersLabel: 'Not specified',
+            budget: `${budgetInfo.label} (${budgetInfo.accommodation})`,
+            dates: checkin && checkout ? { checkin, checkout } : undefined,
+            apiKey: ANTHROPIC_API_KEY,
+            costs: safetyCosts,
+            timePhase: (_name, fn) => fn(),
+          });
+          if (safetyCosts.entries.length) void persistCost(safetyCosts, { function_name: 'edit-itinerary' });
+          if (changes.length > 0) {
+            edited.accommodation = accommodation;
+            const summary = edited.summary && typeof edited.summary === 'object' ? edited.summary : {};
+            const existing = Array.isArray(summary.assumptions) ? summary.assumptions : [];
+            edited.summary = { ...summary, assumptions: [...existing, ...describeChanges(changes)] };
+            updatedItinerary = JSON.stringify(edited);
+          }
+        }
+      } catch (e) {
+        console.warn('Stay safety check on edit skipped:', e instanceof Error ? e.message : e);
       }
     }
 

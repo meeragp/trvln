@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { functionHeaders } from "@/lib/supabase";
 import { toast } from "@/hooks/use-toast";
 import { LockedPanel } from "./LockedPanel";
+import { adultsFor, buildStayLinks, isVacationRental, stayDates } from "@/lib/stayLinks";
 import {
   activityKey, diningKey, buildDayStops, describeLeg, mealComesFirst, periodTone, primaryDiningIdx,
   type DayStop,
@@ -90,6 +91,13 @@ interface Props {
     atmosphere?: string[];
     interests?: string[];
     budgetAccommodation?: number;
+    // Prefill the stay search links. Only fixed dates are used: on flexible
+    // dates the plan may start elsewhere than the form says.
+    dateFlexibility?: string;
+    flexibleDays?: number;
+    startDate?: Date | string;
+    endDate?: Date | string;
+    travelers?: string;
   };
   editButton?: React.ReactNode;
   editPanel?: React.ReactNode;
@@ -106,6 +114,17 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
   const [openComment, setOpenComment] = useState<ActivityKey | null>(null);
 
   const activeDay = data.days[activeDayIdx];
+
+  // Stay search links carry each stop's own dates, but only when the trip's
+  // dates are fixed — a flexible trip may not start on the form's start date.
+  const fixedDates = tripPreferences?.dateFlexibility === 'strict' && !tripPreferences?.flexibleDays;
+  const stayDatesByLocation = useMemo(
+    () => fixedDates
+      ? stayDates(data.accommodation, tripPreferences?.startDate, tripPreferences?.endDate)
+      : data.accommodation.map(() => undefined),
+    [data.accommodation, fixedDates, tripPreferences?.startDate, tripPreferences?.endDate],
+  );
+  const stayAdults = adultsFor(tripPreferences?.travelers);
 
   // Which part of the day is under the jump bar, for its selected state.
   useEffect(() => {
@@ -827,12 +846,15 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                     </div>
                     <div className="space-y-2">
                       {loc.options.map((opt, j) => (
-                        <a
+                        <div
                           key={j}
+                          className="rounded-xl border border-border overflow-hidden"
+                        >
+                        <a
                           href={opt.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="block p-4 rounded-xl border border-border hover:bg-muted/30 transition-colors group"
+                          className="block p-4 hover:bg-muted/30 transition-colors group"
                         >
                           <div className="flex items-start justify-between gap-3">
                             <div className="flex-1 min-w-0">
@@ -862,6 +884,23 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                             </div>
                           </div>
                         </a>
+                        <div className="flex items-center gap-x-3 gap-y-1 flex-wrap px-4 py-2 border-t border-border bg-muted/10">
+                          <span className="text-[11px] text-muted-foreground">
+                            {isVacationRental(opt) ? 'Search rentals here on' : 'Compare on'}
+                          </span>
+                          {buildStayLinks(opt, loc.location, { ...stayDatesByLocation[i], adults: stayAdults }).map(link => (
+                            <a
+                              key={link.provider}
+                              href={link.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[11px] font-medium text-foreground underline-offset-2 hover:underline"
+                            >
+                              {link.provider}
+                            </a>
+                          ))}
+                        </div>
+                        </div>
                       ))}
                     </div>
                   </div>

@@ -72,7 +72,7 @@ Return a JSON object with exactly this structure:
 
 Rules:
 - Never state prices, fares or currency amounts.
-- "stay" describes kinds of accommodation and areas (e.g. "guesthouse or B&B a short walk above the beach"), never named hotels.
+- "stay" describes kinds of accommodation and areas (e.g. "guesthouse or B&B a short walk above the beach"), never named hotels. Only name areas that are safe for visitors to stay in, including after dark — never an area with a reputation for crime, even if it is the cheapest.
 - Plain sentence case, no trailing period, no emoji.`;
 
     const result = await callGeminiWithFallback(MODELS, (model) =>

@@ -60,6 +60,10 @@ export interface ItineraryDay {
 export interface AccommodationOption {
   name: string;
   type?: string;
+  // The neighborhood and town a stay sits in ("Alfama, Lisbon"). A vacation
+  // rental names an area rather than a listing, so this is what its search
+  // links look up. Absent on itineraries generated before rentals were offered.
+  area?: string;
   pricePerNight: string;
   why?: string;
   url: string;
