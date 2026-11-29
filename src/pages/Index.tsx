@@ -284,6 +284,10 @@ const Index = () => {
   const [activeVariant, setActiveVariant] = useState(() => loadPersistedSession()?.activeVariant ?? 0);
   const [isGenerating, setIsGenerating] = useState(false);
   const [loadingVariants, setLoadingVariants] = useState<Record<string, boolean>>({});
+  // Why a variant's last generation came back with nothing, by variant id. A
+  // failed run leaves the variant empty and not loading, which otherwise
+  // renders as a blank card with no way to try again once the toast is gone.
+  const [failedVariants, setFailedVariants] = useState<Record<string, string>>({});
   const [isSuggestingThemes, setIsSuggestingThemes] = useState(false);
   const [isAnalyzingMedia, setIsAnalyzingMedia] = useState(false);
   const [isIdentifyingLocations, setIsIdentifyingLocations] = useState(false);
@@ -901,6 +905,7 @@ const Index = () => {
     generationContextRef.current = null;
     startedVariantsRef.current = new Set();
     setLoadingVariants({});
+    setFailedVariants({});
     setIsGenerating(false);
     setIsReconnecting(false);
     savedTripIdRef.current = tripId ?? null;
@@ -919,6 +924,7 @@ const Index = () => {
     setItineraries([]);
     setActiveVariant(0);
     setLoadingVariants({});
+    setFailedVariants({});
     setIsSaved(false);
     savedTripIdRef.current = null;
     setView('input');
@@ -1027,14 +1033,32 @@ const Index = () => {
     resumeBatchId?: string,
   ): Promise<{ ok: boolean; stillPending: boolean; error?: unknown }> => {
     setLoadingVariants(prev => ({ ...prev, [theme.id]: true }));
+    setFailedVariants(prev => {
+      if (!(theme.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[theme.id];
+      return next;
+    });
     const run = generationChainRef.current.then(() => {
       // The queue outlives any single trip: a variant enqueued before a
       // regenerate or reset should not run against the old context.
       if (runIdRef.current !== ctx.runId) {
         setLoadingVariants(prev => ({ ...prev, [theme.id]: false }));
-        return { ok: false, stillPending: false };
+        return { ok: false, stillPending: false } as { ok: boolean; stillPending: boolean; error?: unknown };
       }
       return runVariant(theme, ctx, resumeBatchId);
+    }).then(result => {
+      // Remember the failure on the variant itself so its card can explain
+      // what happened and offer a retry. Only shown while it has no content.
+      if (!result.ok && runIdRef.current === ctx.runId) {
+        const message = result.error instanceof Error && result.error.message
+          ? result.error.message
+          : result.stillPending
+            ? "The connection dropped before it arrived."
+            : "It didn't come through.";
+        setFailedVariants(prev => ({ ...prev, [theme.id]: message }));
+      }
+      return result;
     });
     // Failures propagate to the caller, not down the chain to the next variant.
     generationChainRef.current = run.then(() => undefined, () => undefined);
@@ -1271,12 +1295,18 @@ const Index = () => {
   const handleSelectVariant = useCallback((index: number) => {
     setActiveVariant(index);
     const theme = itineraries[index];
-    if (!theme || theme.content || startedVariantsRef.current.has(theme.id)) return;
+    if (!theme || theme.content || loadingVariants[theme.id]) return;
+    // A variant whose run failed is "started" but empty — tapping it again
+    // is a retry, not a no-op.
+    if (startedVariantsRef.current.has(theme.id) && !failedVariants[theme.id]) return;
+    startedVariantsRef.current.delete(theme.id);
 
     // After a reload the original context is gone, but a variant only needs the
     // preferences and a fresh job id — so rebuild rather than refusing to run.
     const ctx: GenerationContext = generationContextRef.current ?? rebuildContextFromVariants();
     generationContextRef.current = ctx;
+    // A fresh job id on retry: the old one belongs to the run that failed.
+    if (failedVariants[theme.id]) delete ctx.jobIdByTheme[theme.id];
 
     void enqueueVariant(theme, ctx).then(result => {
       if (result.ok) {
@@ -1294,7 +1324,7 @@ const Index = () => {
         variant: "destructive",
       });
     });
-  }, [itineraries, enqueueVariant, rebuildContextFromVariants]);
+  }, [itineraries, loadingVariants, failedVariants, enqueueVariant, rebuildContextFromVariants]);
 
   // ── Generate ───────────────────────────────────────────────────────────────
   const handleGenerate = useCallback(async (pendingCity?: string) => {
@@ -1404,6 +1434,7 @@ const Index = () => {
       setIsSuggestingThemes(false);
       setItineraries(themes.map(t => ({ ...t, content: "" })));
       setLoadingVariants({});
+      setFailedVariants({});
 
       // Generate only the first variant now. Producing all three up front meant
       // waiting on the slowest of three long generations before seeing anything,
@@ -1647,6 +1678,9 @@ const Index = () => {
                     isStreaming={!!(currentItinerary?.content && loadingVariants[currentItinerary?.id])}
                     isEditing={currentItinerary ? loadingVariants[currentItinerary.id] && !isGenerating : false}
                     onRetry={handleRetryVariant}
+                    error={currentItinerary && !currentItinerary.content && !loadingVariants[currentItinerary.id]
+                      ? failedVariants[currentItinerary.id]
+                      : undefined}
                     onEdit={handleEdit}
                     themeTitle={currentItinerary ? `${currentItinerary.emoji} ${currentItinerary.name}` : undefined}
                     tripPreferences={preferences}

@@ -27,6 +27,8 @@ interface ItineraryOutputProps {
   isEditing?: boolean;
   /** Re-runs this variant's generation after a cut-off stream. */
   onRetry?: () => void;
+  /** Why this variant's generation failed, when it came back with nothing. */
+  error?: string;
   onEdit?: (editRequest: string) => void;
   themeTitle?: string;
   structuredData?: ItineraryData;
@@ -54,7 +56,7 @@ const stripEmojis = (text: string): string => {
   return text.replace(/[\u{1F300}-\u{1F9FF}]|[\u{2600}-\u{26FF}]|[\u{2700}-\u{27BF}]|[\u{1F600}-\u{1F64F}]|[\u{1F680}-\u{1F6FF}]|[\u{1F1E0}-\u{1F1FF}]|[\u{1F000}-\u{1FFFF}]/gu, '').replace(/\s+/g, ' ').trim();
 };
 
-export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStreaming, isEditing, onRetry, onEdit, themeTitle, structuredData, tripPreferences, onUnlockRequest }: ItineraryOutputProps) {
+export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStreaming, isEditing, onRetry, error, onEdit, themeTitle, structuredData, tripPreferences, onUnlockRequest }: ItineraryOutputProps) {
   const [editMode, setEditMode] = useState(false);
   const [editRequest, setEditRequest] = useState("");
   const [addingNearMiss, setAddingNearMiss] = useState<string | null>(null);
@@ -725,7 +727,25 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
     );
   }
 
-  if (!itinerary && !structuredData) return null;
+  if (!itinerary && !structuredData) {
+    if (!error) return null;
+    return (
+      <div className="flex flex-col items-center justify-center py-16 gap-4 text-center">
+        <div className="w-12 h-12 rounded-full bg-destructive/10 flex items-center justify-center">
+          <X className="w-6 h-6 text-destructive" />
+        </div>
+        <div>
+          <p className="font-semibold text-foreground">This version didn't come through</p>
+          <p className="text-sm text-muted-foreground mt-1">{error}</p>
+        </div>
+        {onRetry && (
+          <Button onClick={onRetry} variant="outline">
+            Try again
+          </Button>
+        )}
+      </div>
+    );
+  }
 
   // Only intercept when the content is a JSON payload; genuine markdown should
   // fall through and render as it streams in.
