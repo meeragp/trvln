@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
+import { GROUP_SIZE_MAX, travelersLabelFor } from "../_shared/party.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 
 const corsHeaders = {
@@ -32,6 +33,8 @@ const TripPreferencesSchema = z.object({
   foodDrink: z.array(z.string().max(50)).max(10).optional(),
   interests: z.array(z.string().max(50)).max(20).optional(),
   additionalNotes: z.string().max(5000).optional(),
+  travelers: z.string().max(50).optional(),
+  groupSize: z.number().int().min(1).max(GROUP_SIZE_MAX).optional(),
 });
 
 const FeedbackSchema = z.object({
@@ -251,6 +254,7 @@ ${alternativesBlock}
 
 ` : ''}FULL TRIP CONTEXT:
 - Destinations: ${tripPreferences.cities?.join(', ') || 'Not specified'}
+- Traveling as: ${travelersLabelFor(tripPreferences.travelers, tripPreferences.groupSize)}
 - Budget: ${getBudgetLabel(tripPreferences.budgetAccommodation)}
 - Atmosphere: ${tripPreferences.atmosphere?.join(', ') || 'Balanced'}
 - Adventure level: ${adventureLabels[tripPreferences.adventureLevel || ''] || tripPreferences.adventureLevel || 'Active'}

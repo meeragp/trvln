@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
+import { GROUP_SIZE_MAX, groupPlanningNotes, partyFor, stayBudgetFor, travelersLabelFor } from "../_shared/party.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { type Coords, geocodeDays, restoreCoords, takeCoords } from "../_shared/geocode.ts";
 import { checkStaySafety, describeChanges } from "../_shared/staySafety.ts";
@@ -34,6 +35,8 @@ const TripPreferencesSchema = z.object({
   foodDrink: z.array(z.string().max(50)).max(10).optional(),
   interests: z.array(z.string().max(50)).max(20).optional(),
   additionalNotes: z.string().max(5000).optional(),
+  travelers: z.string().max(50).optional(),
+  groupSize: z.number().int().min(1).max(GROUP_SIZE_MAX).optional(),
 });
 
 const RequestSchema = z.object({
@@ -45,10 +48,10 @@ const RequestSchema = z.object({
 
 // Helper functions for context building
 const getBudgetLabel = (value?: number) => {
-  if (!value || value <= 25) return { label: "Budget", accommodation: "$0-$50/night", daily: "$50-80/day" };
-  if (value <= 50) return { label: "Moderate", accommodation: "$50-$100/night", daily: "$100-150/day" };
-  if (value <= 75) return { label: "Comfortable", accommodation: "$100-$200/night", daily: "$200-300/day" };
-  return { label: "Luxury", accommodation: "$200+/night", daily: "$400+/day" };
+  if (!value || value <= 25) return { label: "Budget", low: 0, high: 50, daily: "$50-80/day per person" };
+  if (value <= 50) return { label: "Moderate", low: 50, high: 100, daily: "$100-150/day per person" };
+  if (value <= 75) return { label: "Comfortable", low: 100, high: 200, daily: "$200-300/day per person" };
+  return { label: "Luxury", low: 200, high: null, daily: "$400+/day per person" };
 };
 
 const getFlightBudget = (value?: number) => {
@@ -104,9 +107,12 @@ serve(async (req) => {
     }
 
     // Build full user context
-    const budgetInfo = getBudgetLabel(tripPreferences.budgetAccommodation);
+    const party = partyFor(tripPreferences.travelers, tripPreferences.groupSize);
+    const band = getBudgetLabel(tripPreferences.budgetAccommodation);
+    const budgetInfo = { ...band, accommodation: stayBudgetFor(band.low, band.high, party) };
     const flightBudget = getFlightBudget(tripPreferences.budgetFlight);
     const guidedLabel = guidedLabels[tripPreferences.guidedPreference || ''] || 'No preference';
+    const groupNotes = groupPlanningNotes(party);
 
     // Build date context
     let dateContext = "";
@@ -156,13 +162,14 @@ ${flightContext}
 - Duration: ${durationContext}
 
 **VIBE**:
+- Traveling as: ${travelersLabelFor(tripPreferences.travelers, tripPreferences.groupSize)}
 - Atmosphere: ${tripPreferences.atmosphere?.join(', ') || 'No preference'}
 - Adventure level: ${adventureLabels[tripPreferences.adventureLevel || ''] || tripPreferences.adventureLevel || 'No preference'}
 - Guided vs self-serve: ${guidedLabel}
 - Food & drink: ${tripPreferences.foodDrink?.join(', ') || 'No preference'}
 - Interests (ranked): ${tripPreferences.interests?.join(' > ') || 'No preference'}
 
-**ADDITIONAL NOTES**:
+${groupNotes ? `**GROUP SIZE**:\n${groupNotes}\n\n` : ''}**ADDITIONAL NOTES**:
 ${tripPreferences.additionalNotes || 'None provided'}
 `;
 

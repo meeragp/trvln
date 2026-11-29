@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
+import { GROUP_SIZE_MAX, travelersLabelFor } from "../_shared/party.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 
 const corsHeaders = {
@@ -35,6 +36,8 @@ const PreferencesSchema = z.object({
   additionalNotes: z.string().max(5000).default(''),
   // Who is travelling: 'solo' | 'couple' | 'friends' | 'family', or '' when not said
   travelers: z.string().max(50).default(''),
+  // Head count for friends and family; ignored for solo and couple
+  groupSize: z.number().int().min(1).max(GROUP_SIZE_MAX).optional(),
 });
 
 const RequestSchema = z.object({
@@ -96,6 +99,7 @@ serve(async (req) => {
       interests,
       additionalNotes,
       travelers,
+      groupSize,
     } = preferences;
 
     // Build budget labels
@@ -160,7 +164,7 @@ Dates: ${dateContext}
 ${noFlight ? "No flight needed" : flightContext}
 
 ## VIBE
-Traveling as: ${({ solo: 'Solo traveler', couple: 'A couple', friends: 'A group of friends', family: 'A family with kids' } as Record<string, string>)[travelers] || 'Not specified'}
+Traveling as: ${travelersLabelFor(travelers, groupSize)}
 Atmosphere: ${atmosphere?.length > 0 ? atmosphere.join(", ") : "Not specified"}
 Adventure level: ${adventureLabels[adventureLevel] || adventureLevel || "Not specified"}
 Guided preference: ${guidedPreference || "some-guided"}
