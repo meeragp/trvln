@@ -1,6 +1,8 @@
-import { useState, useCallback, useEffect, useRef, type CSSProperties } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { ChevronLeft, Plus, Bookmark, BookmarkCheck, Loader2 as BookmarkLoader, RefreshCw } from "lucide-react";
 import { TripInputForm, TripPreferences } from "@/components/TripInputForm";
+import { isKnownAirport } from "@/components/AirportSelector";
+import type { MediaSource } from "@/components/MediaDropZone";
 import { ItineraryOutput } from "@/components/ItineraryOutput";
 import { TripSummaryCard } from "@/components/TripSummaryCard";
 import { ItinerarySwitcher } from "@/components/ItinerarySwitcher";
@@ -18,7 +20,10 @@ import { toast } from "@/hooks/use-toast";
 import { ItineraryData } from "@/types/itinerary";
 import { parseStructuredItinerary, stripPlanningSection, buildEditableItinerary, mergeEditedItinerary } from "@/lib/itineraryEdit";
 import type { Json } from "@/integrations/supabase/types";
-import { applyInferredVibe, mergeVibes, type DestinationHints, type InferredVibe } from "@/lib/inspirationInsights";
+import {
+  changedFields, fillFromReading, mergeReadings, readingTargets, syncNotePlaces,
+  type DestinationHints, type InferredFields, type TripReading,
+} from "@/lib/inspirationInsights";
 import { format } from "date-fns";
 import type { User } from "@supabase/supabase-js";
 
@@ -281,23 +286,59 @@ const Index = () => {
   const [isSuggestingThemes, setIsSuggestingThemes] = useState(false);
   const [isAnalyzingMedia, setIsAnalyzingMedia] = useState(false);
   const [isIdentifyingLocations, setIsIdentifyingLocations] = useState(false);
-  // What the media analysis read beyond place names: the style of trip shown.
-  // Kept out of `preferences` because it describes our guess, not their answer.
-  const [inferredVibe, setInferredVibe] = useState<InferredVibe | null>(null);
+  // What the app read from the traveler's inspiration, beyond place names:
+  // the style of trip and the practical details. Kept out of `preferences`
+  // because it describes our guess, not their answer. The media reading adds
+  // up as each photo or video is read; the notes reading is redone whenever
+  // the text changes, so it always describes the text as it is now.
+  const [mediaReading, setMediaReading] = useState<TripReading | null>(null);
+  const mediaReadingRef = useRef<TripReading | null>(null);
+  mediaReadingRef.current = mediaReading;
+  const [notesReading, setNotesReading] = useState<{ key: string; reading: TripReading | null; places: string[] } | null>(null);
+  const [isReadingNotes, setIsReadingNotes] = useState(false);
+  // The values the app has filled in, for the form to mark
+  const [filledFields, setFilledFields] = useState<InferredFields>({});
+  // Bookkeeping for filling the form without overriding the traveler: the
+  // fields they changed themselves, the values the app put in, and values
+  // other automation put in that a reading may replace (see fillFromReading)
+  const touchedFieldsRef = useRef<Set<string>>(new Set());
+  const autoFilledRef = useRef<InferredFields>({});
+  const presetFieldsRef = useRef<InferredFields>({});
+  // Places the notes reading added, so a later reading can take them back
+  const notePlacesRef = useRef<Set<string>>(new Set());
+  // Image URLs already read, so generating doesn't pay to read them again
+  const analyzedUrlsRef = useRef<Set<string>>(new Set());
   // When-to-go and budget hints for the places currently on the list
   const [destinationHints, setDestinationHints] = useState<DestinationHints | null>(null);
+  const preferencesRef = useRef(preferences);
+  preferencesRef.current = preferences;
   // Places the traveler removed from the list. Media is analyzed again at
   // generate time, which would otherwise put a removed place straight back.
   const dismissedPlacesRef = useRef<Set<string>>(new Set());
   const isDismissed = (place: string) => dismissedPlacesRef.current.has(place.toLowerCase());
-  const handleFormPreferencesChange = useCallback((next: TripPreferences) => {
+  const handleFormPreferencesChange = useCallback((next: TripPreferences, options?: { auto?: boolean }) => {
     setPreferences(prev => {
       const kept = new Set(next.cities.map(c => c.toLowerCase()));
       for (const c of prev.cities) if (!kept.has(c.toLowerCase())) dismissedPlacesRef.current.add(c.toLowerCase());
       // Adding a place by hand undoes an earlier removal of it
       for (const c of next.cities) dismissedPlacesRef.current.delete(c.toLowerCase());
+      for (const field of changedFields(prev, next)) {
+        if (options?.auto) presetFieldsRef.current = { ...presetFieldsRef.current, [field]: next[field] };
+        else touchedFieldsRef.current.add(field);
+      }
       return next;
     });
+  }, []);
+  // Forget everything read from the last trip's inspiration
+  const resetReadings = useCallback(() => {
+    setMediaReading(null);
+    setNotesReading(null);
+    setFilledFields({});
+    touchedFieldsRef.current = new Set();
+    autoFilledRef.current = {};
+    notePlacesRef.current = new Set();
+    analyzedUrlsRef.current = new Set();
+    notesReadRef.current = null;
   }, []);
   // Which step of the input form is showing (0 = Inspiration)
   const [inputStep, setInputStep] = useState(0);
@@ -433,18 +474,22 @@ const Index = () => {
   // apart because one imported video is several frames.
   const analyzeInspiration = useCallback(async (
     mediaUrls: string[],
-    source: 'image' | 'video' | 'mixed',
-  ): Promise<{ destinations: IdentifiedDestination[]; vibe?: InferredVibe | null; error?: string }> => {
+    source: MediaSource,
+  ): Promise<{ destinations: IdentifiedDestination[]; reading?: TripReading | null; error?: string }> => {
     if (mediaUrls.length === 0) return { destinations: [] };
     const fallbackError = "Location detection is unavailable right now. Add your destinations manually.";
+    // The edge function accepts at most 20 images per call
+    const sent = mediaUrls.slice(0, 20);
     try {
       const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/analyze-inspiration`, {
-        // The edge function accepts at most 20 images per call
-        method: "POST", headers: await getHeaders(), body: JSON.stringify({ mediaUrls: mediaUrls.slice(0, 20), source }),
+        method: "POST", headers: await getHeaders(),
+        body: JSON.stringify({ mediaUrls: sent, source, today: format(new Date(), 'yyyy-MM-dd') }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) return { destinations: [], error: typeof data.error === "string" ? data.error : fallbackError };
-      return { destinations: data.destinations || [], vibe: data.vibe ?? null };
+      for (const url of sent) analyzedUrlsRef.current.add(url);
+      const reading = data.vibe || data.logistics ? { vibe: data.vibe ?? null, logistics: data.logistics ?? null } : null;
+      return { destinations: data.destinations || [], reading };
     } catch {
       return { destinations: [], error: fallbackError };
     }
@@ -478,6 +523,119 @@ const Index = () => {
     }, 800);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [citiesKey, getHeaders]);
+  const hintsRef = useRef(destinationHints);
+  hintsRef.current = destinationHints;
+
+  // ── Reading the notes ──────────────────────────────────────────────────────
+  // What the traveler typed (and their imported videos' captions) is read for
+  // places, dates, budget, company and vibe. Keyed on the exact text, so each
+  // version is read once whether the pause in typing or "Plan my trip" asks.
+  const notesText = preferences.additionalNotes.trim();
+  const captions = useMemo(
+    () => preferences.media.map(m => m.caption?.trim() ?? '').filter(Boolean),
+    [preferences.media],
+  );
+  const notesKey = JSON.stringify([notesText, captions]);
+  const notesReadRef = useRef<{ key: string; promise: Promise<{ reading: TripReading | null; places: string[] } | null> } | null>(null);
+  const readNotes = useCallback((key: string, text: string, caps: string[]) => {
+    if (notesReadRef.current?.key === key) return notesReadRef.current.promise;
+    const promise = (async () => {
+      try {
+        const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/read-trip-notes`, {
+          method: "POST", headers: await getHeaders(),
+          body: JSON.stringify({ notes: text, captions: caps, today: format(new Date(), 'yyyy-MM-dd') }),
+        });
+        // Not deployed yet, or failed: the form simply isn't pre-filled
+        if (!response.ok) return null;
+        const data = await response.json();
+        const reading: TripReading | null = data.vibe || data.logistics ? { vibe: data.vibe ?? null, logistics: data.logistics ?? null } : null;
+        const places: string[] = Array.isArray(data.places) ? data.places.filter((p: unknown) => typeof p === 'string') : [];
+        return { reading, places };
+      } catch {
+        return null;
+      }
+    })();
+    notesReadRef.current = { key, promise };
+    // A failed read may be retried by the next pause or by generating
+    promise.then(result => { if (!result && notesReadRef.current?.promise === promise) notesReadRef.current = null; });
+    return promise;
+  }, [getHeaders]);
+
+  // Put the notes' places on the list, and take back ones an earlier version
+  // of the notes added
+  const applyNotePlaces = useCallback((prefs: TripPreferences, places: string[]): TripPreferences => {
+    const { cities, fromNotes } = syncNotePlaces(prefs.cities, places, notePlacesRef.current, isDismissed);
+    notePlacesRef.current = fromNotes;
+    return cities.length === prefs.cities.length && cities.every((c, i) => c === prefs.cities[i]) ? prefs : { ...prefs, cities };
+  }, []);
+
+  useEffect(() => {
+    if (view !== 'input') return;
+    if (!notesText && captions.length === 0) {
+      if (notesReadRef.current) {
+        notesReadRef.current = null;
+        setNotesReading(null);
+        setPreferences(prev => applyNotePlaces(prev, []));
+      }
+      return;
+    }
+    if (notesReadRef.current?.key === notesKey) return;
+    let cancelled = false;
+    // Wait for a pause in typing
+    const timer = setTimeout(async () => {
+      setIsReadingNotes(true);
+      const result = await readNotes(notesKey, notesText, captions);
+      if (cancelled) return;
+      setIsReadingNotes(false);
+      if (!result) return;
+      setNotesReading({ key: notesKey, ...result });
+      setPreferences(prev => applyNotePlaces(prev, result.places));
+    }, 1200);
+    return () => { cancelled = true; clearTimeout(timer); setIsReadingNotes(false); };
+    // notesKey covers notesText and captions
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notesKey, view, readNotes, applyNotePlaces]);
+
+  // ── Filling the form from what was read ────────────────────────────────────
+  // What the traveler wrote outranks what their media shows. A code the
+  // airport picker can't show is dropped rather than leaving the field blank.
+  const targetsFor = useCallback((media: TripReading | null, notes: TripReading | null | undefined, hints: DestinationHints | null) => {
+    const targets = readingTargets(mergeReadings(media, notes), hints?.bestTime);
+    if (targets.departureCity && !isKnownAirport(targets.departureCity)) delete targets.departureCity;
+    return targets;
+  }, []);
+  const fillUpdates = useCallback((prefs: TripPreferences, targets: InferredFields): InferredFields => {
+    const { updates, auto } = fillFromReading(prefs, targets, defaultPreferences, {
+      touched: touchedFieldsRef.current, auto: autoFilledRef.current, presets: presetFieldsRef.current,
+    });
+    autoFilledRef.current = auto;
+    setFilledFields(auto);
+    return updates;
+  }, []);
+  const fillForm = useCallback((prefs: TripPreferences, targets: InferredFields): TripPreferences => {
+    const updates = fillUpdates(prefs, targets);
+    return Object.keys(updates).length > 0 ? { ...prefs, ...updates } : prefs;
+  }, [fillUpdates]);
+  const readingTargetsNow = useMemo(
+    () => targetsFor(mediaReading, notesReading?.reading, destinationHints),
+    [targetsFor, mediaReading, notesReading, destinationHints],
+  );
+  useEffect(() => {
+    if (view !== 'input') return;
+    const updates = fillUpdates(preferencesRef.current, readingTargetsNow);
+    if (Object.keys(updates).length > 0) setPreferences(prev => ({ ...prev, ...updates }));
+  }, [readingTargetsNow, view, fillUpdates]);
+
+  // Where the filled-in values came from, in words for the form
+  const inferredFrom = mediaReading && notesReading?.reading
+    ? 'your inspiration'
+    : mediaReading
+      ? preferences.media.some(m => m.type === 'image') && preferences.media.some(m => m.type === 'video') ? 'your photos and videos'
+        : preferences.media.some(m => m.type === 'video') ? 'your videos' : 'your photos'
+      : notesReading?.reading
+        ? notesText ? 'what you wrote' : 'your video captions'
+        : preferences.cities[0] ? `what we know about ${preferences.cities[0]}` : 'your inspiration';
+  const inspirationSummary = mediaReading?.vibe?.summary || notesReading?.reading?.vibe?.summary || '';
 
   const suggestThemes = useCallback(async (prefs: TripPreferences) => {
     const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/suggest-themes`, {
@@ -722,14 +880,14 @@ const Index = () => {
     savedTripIdRef.current = tripId ?? null;
     setItineraries(variants);
     setActiveVariant(0);
-    if (savedPrefs) setPreferences(savedPrefs);
+    if (savedPrefs) { setPreferences(savedPrefs); resetReadings(); }
     setIsSaved(true);
     setView('results');
-  }, []);
+  }, [resetReadings]);
 
   const handleNewSearch = useCallback(() => {
     setPreferences(defaultPreferences);
-    setInferredVibe(null);
+    resetReadings();
     dismissedPlacesRef.current = new Set();
     setDestinationHints(null);
     setItineraries([]);
@@ -740,7 +898,7 @@ const Index = () => {
     setView('input');
     // The itinerary that a pending save referred to is gone — drop the queued save.
     clearPendingAuthAction();
-  }, []);
+  }, [resetReadings]);
 
   // Generate one variant end to end: stream it, and if the stream dies while the
   // server is still working, poll the job it left behind. Used both for the
@@ -1143,28 +1301,42 @@ const Index = () => {
     setView('results');
 
     try {
+      // Read the notes in parallel with the media, unless the pause in typing
+      // already did. Capped so a slow read never holds up the trip: the planner
+      // reads the notes itself either way, this only lines the form up with them.
+      const notesKeyNow = JSON.stringify([
+        effectivePreferences.additionalNotes.trim(),
+        effectivePreferences.media.map(m => m.caption?.trim() ?? '').filter(Boolean),
+      ]);
+      const notesDone: Promise<{ reading: TripReading | null; places: string[] } | null> =
+        notesReading?.key === notesKeyNow ? Promise.resolve(notesReading)
+        : !effectivePreferences.additionalNotes.trim() && !effectivePreferences.media.some(m => m.caption?.trim()) ? Promise.resolve(null)
+        : Promise.race([
+            readNotes(notesKeyNow, effectivePreferences.additionalNotes.trim(), effectivePreferences.media.map(m => m.caption?.trim() ?? '').filter(Boolean)),
+            new Promise<null>(resolve => setTimeout(() => resolve(null), 6000)),
+          ]);
+
+      let mediaNow = mediaReadingRef.current;
       const mediaWithUrls = effectivePreferences.media.filter(m => m.url);
       if (mediaWithUrls.length > 0) {
         setIsAnalyzingMedia(true);
         // Interleave so the analyzer's 20-image cap keeps some of every photo
-        // and video (each video sends up to 10 frames)
+        // and video (each video sends up to 10 frames). Media read when it was
+        // added isn't paid for twice.
         const allImageUrls = interleave(mediaWithUrls.map(item =>
           item.type === 'image' && item.url ? [item.url]
           : item.type === 'video' && item.frameUrls?.length ? item.frameUrls
           : []
-        ));
+        )).filter(url => !analyzedUrlsRef.current.has(url));
         const hasPhotos = mediaWithUrls.some(item => item.type === 'image' && item.url);
         const hasVideoFrames = mediaWithUrls.some(item => item.type === 'video' && item.frameUrls?.length);
         if (allImageUrls.length > 0) {
           const source = hasPhotos && hasVideoFrames ? 'mixed' : hasVideoFrames ? 'video' : 'image';
-          const { destinations: identified, vibe, error: detectError } = await analyzeInspiration(allImageUrls, source);
+          const { destinations: identified, reading, error: detectError } = await analyzeInspiration(allImageUrls, source);
           if (detectError) toast({ title: "Couldn't identify locations from your media", description: detectError });
-          if (vibe) {
-            setInferredVibe(prev => mergeVibes(prev, vibe));
-            // Photos dropped in are only analyzed here, at generate time, so
-            // this is where their vibe reaches the plan
-            effectivePreferences = { ...effectivePreferences, ...applyInferredVibe(effectivePreferences, vibe, defaultPreferences.adventureLevel) };
-            setPreferences(effectivePreferences);
+          if (reading) {
+            mediaNow = mergeReadings(mediaNow, reading);
+            setMediaReading(mediaNow);
           }
           const newLocations = identified
             .filter(d => d.confidence === 'high' || d.confidence === 'medium')
@@ -1181,6 +1353,17 @@ const Index = () => {
         }
         setIsAnalyzingMedia(false);
       }
+
+      // Whatever was read reaches the plan through the same form fields the
+      // traveler would have set
+      const notesNow = await notesDone;
+      if (isStale()) return;
+      if (notesNow) {
+        effectivePreferences = applyNotePlaces(effectivePreferences, notesNow.places);
+        if (notesNow !== notesReading) setNotesReading({ key: notesKeyNow, ...notesNow });
+      }
+      effectivePreferences = fillForm(effectivePreferences, targetsFor(mediaNow, notesNow?.reading, hintsRef.current));
+      setPreferences(effectivePreferences);
 
       // Themes and the shared research both depend only on the preferences, so
       // they run together: the searches are the slow half and would otherwise
@@ -1255,7 +1438,7 @@ const Index = () => {
         setIsAnalyzingMedia(false);
       }
     }
-  }, [preferences, suggestThemes, researchTrip, enqueueVariant, analyzeInspiration]);
+  }, [preferences, suggestThemes, researchTrip, enqueueVariant, analyzeInspiration, notesReading, readNotes, applyNotePlaces, fillForm, targetsFor]);
 
   const handleEdit = useCallback(async (editRequest: string) => {
     const current = itineraries[activeVariant];
@@ -1510,33 +1693,34 @@ const Index = () => {
             onGenerate={handleGenerate}
             isGenerating={isGenerating}
             isIdentifyingLocations={isIdentifyingLocations}
-            inferredVibe={inferredVibe}
+            isReadingNotes={isReadingNotes}
+            inferred={filledFields}
+            inferredFrom={inferredFrom}
+            inspirationSummary={inspirationSummary}
             destinationHints={destinationHints}
             onStepChange={setInputStep}
-            onFramesReady={async (frameUrls) => {
+            onFramesReady={async (frameUrls, source) => {
               setIsIdentifyingLocations(true);
               try {
-                const { destinations: identified, vibe, error: detectError } = await analyzeInspiration(frameUrls, 'video');
+                const { destinations: identified, reading, error: detectError } = await analyzeInspiration(frameUrls, source);
                 if (detectError) {
                   toast({ title: "Couldn't identify locations", description: detectError });
                   return;
                 }
-                if (vibe) {
-                  setInferredVibe(prev => mergeVibes(prev, vibe));
-                  setPreferences(prev => ({ ...prev, ...applyInferredVibe(prev, vibe, defaultPreferences.adventureLevel) }));
-                }
+                // The form fills from this as it lands (see the effect above)
+                if (reading) setMediaReading(prev => mergeReadings(prev, reading));
+                const overlaps = (cities: string[], loc: string) => cities.some(c =>
+                  c.toLowerCase().includes(loc.toLowerCase()) || loc.toLowerCase().includes(c.toLowerCase()));
                 const newLocations = identified
                   .filter(d => d.confidence === 'high' || d.confidence === 'medium')
                   .map(d => d.location)
                   .filter(loc => !isDismissed(loc))
-                  .filter(loc => !preferences.cities.some(c =>
-                    c.toLowerCase().includes(loc.toLowerCase()) || loc.toLowerCase().includes(c.toLowerCase())
-                  ));
+                  .filter(loc => !overlaps(preferencesRef.current.cities, loc));
                 if (newLocations.length > 0) {
                   // No toast: the places appear in the list right under the input
-                  setPreferences(prev => ({ ...prev, cities: [...prev.cities, ...newLocations] }));
-                } else {
-                  toast({ title: "No locations identified", description: "Try a video with clearer landmarks or add cities manually" });
+                  setPreferences(prev => ({ ...prev, cities: [...prev.cities, ...newLocations.filter(loc => !overlaps(prev.cities, loc))] }));
+                } else if (preferencesRef.current.cities.length === 0) {
+                  toast({ title: "No places spotted", description: "Try a clearer shot of a landmark, or add places yourself" });
                 }
               } finally {
                 setIsIdentifyingLocations(false);

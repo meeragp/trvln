@@ -12,12 +12,17 @@ export interface MediaItem {
   url?: string; // Public URL from storage
   uploading?: boolean;
   frameUrls?: string[]; // Extracted video frames for AI analysis
+  caption?: string; // An imported post's caption, read for timing and length
 }
+
+export type MediaSource = 'image' | 'video' | 'mixed';
 
 interface MediaDropZoneProps {
   media: MediaItem[];
   onMediaChange: (media: MediaItem[]) => void;
-  onFramesReady?: (frameUrls: string[]) => void;
+  /** Called with every image worth reading once new media has uploaded:
+   *  photos as they are, videos as frames. */
+  onFramesReady?: (frameUrls: string[], source: MediaSource) => void;
 }
 
 export interface MediaDropZoneHandle {
@@ -214,7 +219,8 @@ export const MediaDropZone = forwardRef<MediaDropZoneHandle, MediaDropZoneProps 
       // Server returns frames directly — no client-side extraction needed
       const frameUrls: string[] = data.frameUrls || [];
       const thumbnailUrl: string = data.thumbnailUrl || frameUrls[0] || "";
-      return { thumbnailUrl, frameUrls };
+      const caption: string = typeof data.caption === "string" ? data.caption.slice(0, 2000) : "";
+      return { thumbnailUrl, frameUrls, caption };
     }));
 
     // Replace each placeholder with its result; drop the ones that failed
@@ -228,9 +234,13 @@ export const MediaDropZone = forwardRef<MediaDropZoneHandle, MediaDropZoneProps 
         if (!firstError) firstError = result.reason instanceof Error ? result.reason.message : "Please try again";
         return null;
       }
-      const { thumbnailUrl, frameUrls } = result.value;
+      const { thumbnailUrl, frameUrls, caption } = result.value;
       framesPerVideo.push(frameUrls);
-      return { type: 'video' as const, url: thumbnailUrl, preview: thumbnailUrl, uploading: false, frameUrls: frameUrls.length > 0 ? frameUrls : undefined };
+      return {
+        type: 'video' as const, url: thumbnailUrl, preview: thumbnailUrl, uploading: false,
+        frameUrls: frameUrls.length > 0 ? frameUrls : undefined,
+        caption: caption || undefined,
+      };
     });
     onMediaChange(completed.filter((m): m is MediaItem => m !== null));
 
@@ -239,7 +249,7 @@ export const MediaDropZone = forwardRef<MediaDropZoneHandle, MediaDropZoneProps 
     // analyzer's 20-image cap keeps frames from every video instead of
     // spending it all on the first one or two.
     const allFrameUrls = interleave(framesPerVideo);
-    if (allFrameUrls.length > 0) onFramesReady?.(allFrameUrls);
+    if (allFrameUrls.length > 0) onFramesReady?.(allFrameUrls, 'video');
 
     const succeeded = results.filter(r => r.status === 'fulfilled').length;
     const failed = urls.length - succeeded;
@@ -332,7 +342,19 @@ export const MediaDropZone = forwardRef<MediaDropZoneHandle, MediaDropZoneProps 
     });
 
     onMediaChange(finalMedia);
-  }, [media, onMediaChange]);
+
+    // Read the new uploads now, so what they show can fill in the next steps
+    // before the traveler gets there. Interleaved so the analyzer's 20-image
+    // cap keeps some of every photo and video.
+    const uploaded = results.filter(r => r.url);
+    const perItem = uploaded.map(r => r.frameUrls.length > 0 ? r.frameUrls : files[r.index - media.length].type.startsWith('image/') ? [r.url as string] : []);
+    const urls = interleave(perItem);
+    if (urls.length > 0) {
+      const hasPhotos = uploaded.some(r => files[r.index - media.length].type.startsWith('image/'));
+      const hasVideos = uploaded.some(r => r.frameUrls.length > 0);
+      onFramesReady?.(urls, hasPhotos && hasVideos ? 'mixed' : hasVideos ? 'video' : 'image');
+    }
+  }, [media, onMediaChange, onFramesReady]);
 
   useImperativeHandle(ref, () => ({
     processFiles,

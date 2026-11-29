@@ -35,6 +35,13 @@ interface ItineraryOutputProps {
     atmosphere?: string[];
     interests?: string[];
     budgetAccommodation?: number;
+    // Prefill the stay search links. Only fixed dates are used: on flexible
+    // dates the plan may start elsewhere than the form says.
+    dateFlexibility?: string;
+    flexibleDays?: number;
+    startDate?: Date | string;
+    endDate?: Date | string;
+    travelers?: string;
   };
   /** Opens the unlock dialog. Present whenever this trip has locked content. */
   onUnlockRequest?: () => void;

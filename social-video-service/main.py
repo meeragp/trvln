@@ -1,3 +1,5 @@
+import glob
+import json
 import os
 import re
 import subprocess
@@ -207,6 +209,22 @@ def extract_frames(video_path: str, frames_dir: str) -> list[str]:
     return [p for p in results if p]
 
 
+def read_caption(tmpdir: str) -> str:
+    """The post's caption (or title) from the info file yt-dlp wrote next to
+    the video, trimmed. Empty when there is none: it is a bonus, never a
+    reason to fail an import."""
+    for path in glob.glob(os.path.join(tmpdir, "*.info.json")):
+        try:
+            with open(path, encoding="utf-8") as f:
+                info = json.load(f)
+        except (OSError, ValueError):
+            continue
+        text = info.get("description") or info.get("title") or ""
+        if isinstance(text, str) and text.strip():
+            return text.strip()[:2000]
+    return ""
+
+
 @app.get("/health")
 def health():
     # Report the running yt-dlp version so a deploy can be verified from the
@@ -237,6 +255,8 @@ def extract_video(req: ExtractRequest):
             "-f", "b[height<=480]/b[height<=720]/b",
             "--merge-output-format", "mp4",
             "--no-warnings",
+            # The caption rides along: creators put the length and season there
+            "--write-info-json",
             "--user-agent", BROWSER_USER_AGENT,
             "-o", video_path,
         ]
@@ -280,4 +300,4 @@ def extract_video(req: ExtractRequest):
         if not frame_urls:
             raise HTTPException(status_code=500, detail="Failed to upload frames")
 
-        return {"frameUrls": frame_urls, "thumbnailUrl": frame_urls[0]}
+        return {"frameUrls": frame_urls, "thumbnailUrl": frame_urls[0], "caption": read_caption(tmpdir)}

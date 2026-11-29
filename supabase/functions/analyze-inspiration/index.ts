@@ -3,6 +3,7 @@ import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { callGeminiWithFallback, type GeminiFailureKind } from "../_shared/gemini.ts";
 import { sanitizeVibe, VIBE_OPTIONS } from "../_shared/vibe.ts";
+import { mediaLogistics, resolveToday, sanitizeLogistics } from "../_shared/logistics.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -27,6 +28,8 @@ const RequestSchema = z.object({
   // only place that knows which inspiration source the dollars came from, so
   // it is recorded on the cost row. Older clients omit it.
   source: z.enum(["image", "video", "mixed"]).optional(),
+  // The traveler's local date, so a season shown resolves to the next one
+  today: z.string().max(10).optional(),
 });
 
 serve(async (req) => {
@@ -47,6 +50,7 @@ serve(async (req) => {
     }
 
     const { mediaUrls, source } = validationResult.data;
+    const today = resolveToday(validationResult.data.today);
 
     if (mediaUrls.length === 0) {
       return new Response(
@@ -83,6 +87,10 @@ Then, looking at all the images together, read what kind of trip this person is 
 - "foodDrink": any of ${JSON.stringify(VIBE_OPTIONS.foodDrink)}
 - "interests": any of ${JSON.stringify(VIBE_OPTIONS.interests)} ("instagram" means photo spots, "activities" means adventures)
 
+Finally, read any timing the images show, which pre-fills the dates step. Today is ${today}:
+- "month": only when the images show something tied to a time of year (cherry blossoms, autumn foliage, a ski season, northern lights, a named festival) or on-screen text names one. Give the window to go for it, e.g. "Late March – April". Otherwise null.
+- "duration": only when on-screen text gives the trip length, e.g. "3 days in Lisbon" is 3, "a week in Bali" is "1-week". Otherwise null.
+
 Return a JSON object with this exact structure:
 {
   "destinations": [
@@ -98,6 +106,10 @@ Return a JSON object with this exact structure:
     "adventureLevel": null,
     "foodDrink": [],
     "interests": []
+  },
+  "logistics": {
+    "month": null,
+    "duration": null
   }
 }
 
@@ -187,9 +199,11 @@ If no locations can be identified from any images, return an empty "destinations
 
     // Older clients ignore this field; newer ones use it to pre-fill the Vibe step
     const vibe = sanitizeVibe(parsed.vibe);
+    // Only timing survives from footage: the rest describes the creator's trip
+    const logistics = mediaLogistics(sanitizeLogistics(parsed.logistics, today));
 
     return new Response(
-      JSON.stringify({ destinations, vibe, model: result.model }),
+      JSON.stringify({ destinations, vibe, logistics, model: result.model }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   } catch (error) {
