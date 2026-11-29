@@ -4,6 +4,7 @@
 // pre-fills both, so the traveler corrects a guess instead of answering every
 // question from blank.
 import type { TripPreferences } from "@/components/TripInputForm";
+import { flightPosition, stayPosition } from "@/lib/budgetScale";
 
 export interface InferredVibe {
   summary: string;
@@ -22,6 +23,10 @@ export interface InferredLogistics {
   duration: string | number | null;
   stayTier: string | null;
   flightTier: string | null;
+  /** A stated amount in US dollars: per person per night for the stay, per
+   *  person round trip for flights. Wins over the tier when both are given. */
+  stayPerNight?: number | null;
+  flightFare?: number | null;
   noFlight: true | null;
   departureAirport: string | null;
   flightDirectness: string | null;
@@ -61,8 +66,9 @@ export const LOGISTICS_FIELDS = INFERABLE_FIELDS.filter(f => !(VIBE_FIELDS as re
 // "nothing" back in its place would lose that.
 const NO_REVERT: ReadonlySet<InferableField> = new Set(['departureCity']);
 
-// Slider positions for each tier: the form shows 0 and 25 both as Budget
-const TIER_VALUE: Record<string, number> = { budget: 0, moderate: 50, comfortable: 75, luxury: 100 };
+// Slider positions for a tier named in words: the middle of that tier's
+// quarter of the track (Moderate is 25–50, so about $70 a night for a stay)
+const TIER_VALUE: Record<string, number> = { budget: 13, moderate: 38, comfortable: 63, luxury: 88 };
 
 const union = (a: string[], b: string[]) => [...new Set([...a, ...b])];
 
@@ -146,8 +152,10 @@ export function readingTargets(
     }
   }
 
-  if (l?.stayTier && l.stayTier in TIER_VALUE) t.budgetAccommodation = TIER_VALUE[l.stayTier];
-  if (l?.flightTier && l.flightTier in TIER_VALUE) t.budgetFlight = TIER_VALUE[l.flightTier];
+  if (l?.stayPerNight) t.budgetAccommodation = stayPosition(l.stayPerNight);
+  else if (l?.stayTier && l.stayTier in TIER_VALUE) t.budgetAccommodation = TIER_VALUE[l.stayTier];
+  if (l?.flightFare) t.budgetFlight = flightPosition(l.flightFare);
+  else if (l?.flightTier && l.flightTier in TIER_VALUE) t.budgetFlight = TIER_VALUE[l.flightTier];
   if (l?.noFlight) t.noFlight = true;
   if (l?.departureAirport) t.departureCity = l.departureAirport;
   if (l?.flightDirectness) t.flightDirectness = l.flightDirectness as TripPreferences['flightDirectness'];

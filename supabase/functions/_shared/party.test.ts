@@ -29,7 +29,7 @@ Deno.test("group size runs up to 20", () => {
 Deno.test("describeTrip carries the head count into every prompt field", () => {
   const trip = describeTrip(PreferencesSchema.parse({ travelers: "friends", groupSize: 8, budgetAccommodation: 50 }));
   assertEquals(trip.travelersLabel, "A group of 8 friends");
-  assertEquals(trip.budgetInfo.accommodation, "$50-$100 per person per night (about $400-$800/night for all 8)");
+  assertEquals(trip.budgetInfo.accommodation, "$85-$110 per person per night (about $680-$880/night for all 8)");
   assertStringIncludes(trip.budgetInfo.daily, "per person");
   assertStringIncludes(trip.groupNotes, "sleep all 8");
   assertStringIncludes(trip.groupNotes, "van");

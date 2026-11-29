@@ -3,6 +3,7 @@ import {
   changedFields, countInferred, fillFromReading, isInferred, mergeReadings, mergeVibes, readingTargets,
   syncNotePlaces, VIBE_FIELDS, type InferredLogistics, type InferredVibe, type TripReading,
 } from "./inspirationInsights";
+import { flightCost, stayPerNight } from "./budgetScale";
 import type { TripPreferences } from "@/components/TripInputForm";
 
 const defaults: TripPreferences = {
@@ -41,10 +42,23 @@ describe("readingTargets", () => {
       noFlight: true, departureAirport: "JFK", travelers: "couple", guidedPreference: "self-guided",
     }, coastal))).toEqual({
       dateFlexibility: 'month', targetMonth: 'February', durationFlexibility: 'long-weekend',
-      budgetAccommodation: 100, budgetFlight: 0, noFlight: true, departureCity: 'JFK',
+      budgetAccommodation: 88, budgetFlight: 13, noFlight: true, departureCity: 'JFK',
       travelers: 'couple', guidedPreference: 'self-guided',
       atmosphere: ["nature", "off-beaten-path"], adventureLevel: "none", foodDrink: ["local"], interests: ["nature"],
     });
+  });
+
+  it("puts a stated price on the slider, ahead of the tier", () => {
+    const t = readingTargets(notes({ stayTier: "luxury", stayPerNight: 80, flightFare: 500 }));
+    expect(stayPerNight(t.budgetAccommodation!)).toBeGreaterThanOrEqual(75);
+    expect(stayPerNight(t.budgetAccommodation!)).toBeLessThanOrEqual(85);
+    expect(flightCost(t.budgetFlight!)).toBe(500);
+  });
+
+  it("puts a tier named in words in the middle of its band", () => {
+    const t = readingTargets(notes({ stayTier: "moderate" }));
+    expect(stayPerNight(t.budgetAccommodation!)).toBeGreaterThan(50);
+    expect(stayPerNight(t.budgetAccommodation!)).toBeLessThan(100);
   });
 
   it("carries a group's head count", () => {
