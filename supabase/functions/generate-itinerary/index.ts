@@ -482,6 +482,7 @@ STRICT RULES:
 - ONLY recommend restaurants confirmed to be currently open in the grounded research. If the research mentions any closure, "permanently closed", "temporarily closed", or uncertain status for an establishment, do NOT include it. When in doubt, prefer well-established restaurants with multiple recent reviews over newer or less-cited spots.
 - MATCH THE MEAL TO THE PERIOD: Morning dining must be breakfast spots (cafés, bakeries, brunch, or the included hut/hotel breakfast). Afternoon must be lunch spots. Evening must be dinner. Do not put a dinner restaurant in a morning slot.
 - VARY THE PRIMARY PICKS BY DAY where the destination offers a choice: the "isPrimary": true option should feel distinct day-to-day in cuisine and vibe — showcase the destination's range, don't anchor every day to the same kind of place. Range comes from the food, never from sending the traveler across town: each day's picks stay near that day's ground.
+- EVERY PLACE TO STAY IS IN A SAFE AREA. Never recommend a hotel, guesthouse or rental in a neighborhood the research describes as unsafe, high-crime, sketchy after dark, or best avoided — however central, cheap or well-reviewed the property itself is. A good property does not make a bad block safe, and the traveler walks back to it at night. When the research does not say whether an area is safe, choose the established neighborhood visitors usually stay in over an edgier or cheaper one, and never pick an area because it is the cheapest. If the budget only reaches unsafe areas, recommend the safe area anyway at its real price and say in "why" that it costs more for that reason. Where an area next to a recommended stay is one to avoid, say so in "why" in a few words.
 - PLACES TO STAY COVER HOTELS AND VACATION RENTALS. Where a whole apartment or house would suit this trip — a family or a group of friends, three or more nights in one place, a traveler who wants a kitchen or space, or a destination where that is how visitors usually stay — include one accommodation option with "type": "Vacation rental" alongside the hotel picks. Name it by the kind of place and its area ("Whole apartment in Alfama"), never as a specific listing; set "area" to "NEIGHBORHOOD, CITY"; give the typical nightly rate for a whole place there from the research; say in "why" what a rental gives this traveler that the hotel does not; and link it with the Airbnb search pattern. Leave it out where rentals do not fit or barely exist — a hut-to-hut route, a one-night stop, a remote lodge, a city that restricts short lets — rather than forcing one. Give hotels and guesthouses an "area" too.
 - Tags must only be from: transit, cultural, nature, hiking, beach, food, photo-worthy, walking, adventure, relaxation, shopping, nightlife
 - priority must be exactly "high", "medium", or "low"
@@ -1736,7 +1737,7 @@ ${placesDiningContext}
 ${accommodationResearch?.content || 'No accommodation research available.'}
 
 **User's Accommodation Budget:** ${budgetInfo.accommodation}
-**If prices exceed this range, note why and provide a budget alternative.**
+**If prices exceed this range, note why and provide a budget alternative — but never a budget alternative in an area the research above calls unsafe.**
 
 **Citations:**
 ${citeList(accommodationResearch)}

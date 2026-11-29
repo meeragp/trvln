@@ -212,6 +212,7 @@ Rules for the JSON output:
 - New places need real URLs: Google Maps search links for restaurants and attractions (https://www.google.com/maps/search/?api=1&query=NAME+CITY), booking.com search links for hotels, Airbnb search links for vacation rentals (https://www.airbnb.com/s/NEIGHBORHOOD--CITY/homes), getyourguide.com search links for tours
 - Never invent a restaurant or hotel to fill a slot — only add places you are confident exist
 - A vacation rental ("type": "Vacation rental") is named by the kind of place and its area ("Whole apartment in Alfama"), never as a specific listing, with "area" set to "NEIGHBORHOOD, CITY". If the traveler asks for an Airbnb, VRBO or apartment, add or swap in one of these
+- Every place to stay you add or swap in must be in a neighborhood known to be safe for visitors, including after dark. Never move a stay into an area with a reputation for crime or one visitors are told to avoid, even if the traveler asks for something cheaper — choose the cheapest option in a safe area instead and say why
 - If the edit changes costs, keep "budget" and "summary.totalBudget" consistent with the new plan
 - Preserve every field of every unaffected item byte-for-byte — do not rewrite, reorder, or reformat content the edit does not touch
 - Do not invent new field names. If the input contains a field this schema does not list, preserve it unchanged — never drop it.`;
