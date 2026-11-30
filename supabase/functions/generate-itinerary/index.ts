@@ -606,6 +606,18 @@ const WALL_CLOCK_BUDGET_MS = 150_000;
 // trip), so the cutoff moves down by the same margin: a request that arrives
 // late skips the review rather than gambling the days against the 150s kill.
 const REVIEW_BUDGET_CUTOFF_MS = 108_000;
+// Map pin lookups run as each day slice lands, which on a normal request is
+// past 135s (production logs: every slice of every trip): the days are
+// written last and in parallel, so they all land late. A budget counted back from the start of the request (the first
+// version stopped at 135s) skipped every lookup on every real trip. Each
+// slice instead gets a few seconds from when it lands (about a second of
+// lookups per day in practice), and nothing starts or keeps running past
+// GEOCODE_STOP_MS, which leaves the stream's tail and the final save the
+// last few seconds before the kill.
+const GEOCODE_SLICE_BUDGET_MS = 8_000;
+const GEOCODE_STOP_MS = WALL_CLOCK_BUDGET_MS - 5_000;
+const geocodeDeadline = (requestStart: number) =>
+  Math.min(Date.now() + GEOCODE_SLICE_BUDGET_MS, requestStart + GEOCODE_STOP_MS);
 
 type AnthropicJsonResult = {
   data: Record<string, unknown>;
@@ -1167,7 +1179,7 @@ async function handleResume(args: {
           apiKey: Deno.env.get("GOOGLE_PLACES_API_KEY")?.trim(),
           costs,
           phase: "places_geocode_resume",
-          deadline: t0 + WALL_CLOCK_BUDGET_MS - 15_000,
+          deadline: geocodeDeadline(t0),
         });
       }
 
@@ -2487,6 +2499,7 @@ or
         // behind the last one.
         const knownCoords = knownPlaceCoords(placesDining);
         const geocodeCache = new Map();
+        // Called as each slice lands, so the deadline is counted from then.
         const pinSlice = (days: unknown[]) => geocodeDays(
           (days as Record<string, unknown>[]).map(d => {
             const n = (d as { dayNumber?: unknown })?.dayNumber;
@@ -2501,9 +2514,7 @@ or
             costs,
             phase: "places_geocode",
             cache: geocodeCache,
-            // Pins are a nicety; the day itself is not. Stop starting lookups
-            // well before the isolate's kill so the stream can still finish.
-            deadline: t0 + WALL_CLOCK_BUDGET_MS - 15_000,
+            deadline: geocodeDeadline(t0),
           },
         );
         const slicePromises = slices.map(dayNumbers => limit(async () => {
