@@ -46,11 +46,13 @@ function stubPlaces(answers: Record<string, { lat: number; lng: number }>) {
 const at = (day: Json, p: number, kind: "activities" | "dining", i: number) =>
   ((day.periods as Json[])[p][kind] as Json[])[i];
 
-Deno.test("pins mapQuery activities and primary meals, skips place-less activities and paid alternatives", async () => {
+Deno.test("pins every activity and primary meal, but pays for no meal alternatives", async () => {
   const stub = stubPlaces({
     "Livraria Lello, Porto": { lat: 41.1469, lng: -8.6149 },
     "Torre dos Clérigos, Porto": { lat: 41.1456, lng: -8.6146 },
     "Manteigaria, Porto": { lat: 41.1488, lng: -8.6062 },
+    // No mapQuery on this one: searched by its own name in the day's town.
+    "Wander Ribeira, Porto": { lat: 41.1407, lng: -8.6132 },
   });
   try {
     const day = makeDay();
@@ -58,7 +60,7 @@ Deno.test("pins mapQuery activities and primary meals, skips place-less activiti
     await geocodeDays([day], { apiKey: "k", costs });
 
     assertEquals(at(day, 0, "activities", 0).coords, { lat: 41.1469, lng: -8.6149, placeId: "id:Livraria Lello, Porto" });
-    assertEquals(at(day, 0, "activities", 1).coords, undefined);
+    assertEquals(at(day, 0, "activities", 1).coords, { lat: 41.1407, lng: -8.6132, placeId: "id:Wander Ribeira, Porto" });
     assert(at(day, 0, "dining", 0).coords);
     assertEquals(at(day, 0, "dining", 1).coords, undefined);
     // The query already names its town, so the day's location is not appended twice.
@@ -121,4 +123,20 @@ Deno.test("coordinates survive an edit by name and are not sent to the model", (
   (at(edited, 0, "activities", 0) as Json).name = "LIVRARIA LELLO";
   restoreCoords([edited], saved);
   assertEquals(at(edited, 0, "activities", 0).coords, { lat: 1, lng: 2 });
+});
+
+Deno.test("out of time: no lookups start, and the log says why instead of a bare 0", async () => {
+  const stub = stubPlaces({ "Livraria Lello, Porto": { lat: 41.1469, lng: -8.6149 } });
+  const logs: string[] = [];
+  const realLog = console.log;
+  console.log = (...a: unknown[]) => { logs.push(a.join(" ")); };
+  try {
+    const day = makeDay();
+    await geocodeDays([day], { apiKey: "k", deadline: Date.now() - 1 });
+    assertEquals(stub.queries.length, 0);
+    assert(logs.some(l => /0\/5 paid stop\(s\) pinned with 0 request\(s\); 5 skipped: out of time/.test(l)), logs.join("\n"));
+  } finally {
+    console.log = realLog;
+    stub.restore();
+  }
 });

@@ -11,7 +11,7 @@ import { UserMenu } from "@/components/UserMenu";
 import { HomeLink } from "@/components/HomeLink";
 import { SavedTripsList } from "@/components/SavedTripsList";
 import { ShareDialog } from "@/components/ShareDialog";
-import { shareUrlFor } from "@/lib/share";
+import { shareUrlFor, shareableVariants } from "@/lib/share";
 import { supabase, functionHeaders } from "@/lib/supabase";
 import { startCheckout, savePendingCheckout, consumePendingCheckout, clearPendingCheckout, waitForPurchase, type CreditPack } from "@/lib/checkout";
 import { UnlockDialog } from "@/components/UnlockDialog";
@@ -385,6 +385,10 @@ const Index = () => {
   const savedTripIdRef = useRef<string | null>(null);
   // The saved row's share link token, when the trip on screen is shared.
   const [shareToken, setShareToken] = useState<string | null>(null);
+  // What the shared link currently serves, so the sync below only writes when
+  // that changes. Null means "not known yet": the sync takes the screen as its
+  // baseline. Reset wherever the trip on screen or its link changes.
+  const lastSharedRef = useRef<{ json: string; variants: ItineraryVariant[] } | null>(null);
   const [showShareDialog, setShowShareDialog] = useState(false);
   const [authPurpose, setAuthPurpose] = useState<'save' | 'share'>('save');
 
@@ -824,10 +828,17 @@ const Index = () => {
   // even an already-saved trip, so the link holds what's on screen now (a
   // variant opened or an unlock since the last save). Whatever the sharer can
   // see is exactly what a viewer gets: locked content was never delivered to
-  // this browser, so it can't reach the saved row either.
-  const startShare = useCallback(async (currentUser: User, currentItineraries: ItineraryVariant[], currentPrefs: TripPreferences) => {
+  // this browser, so it can't reach the saved row either. Styles still
+  // generating are left out for now; the sync below adds them when they finish.
+  const startShare = useCallback(async (
+    currentUser: User,
+    currentItineraries: ItineraryVariant[],
+    currentPrefs: TripPreferences,
+    loading: Record<string, boolean> = {},
+  ) => {
     setShowShareDialog(true);
-    const tripId = await performSave(currentUser, currentItineraries, currentPrefs, { quiet: true });
+    const variants = shareableVariants(currentItineraries, loading, lastSharedRef.current?.variants);
+    const tripId = await performSave(currentUser, variants, currentPrefs, { quiet: true });
     if (!tripId) { setShowShareDialog(false); return; }
     const { data, error } = await supabase.rpc("share_saved_trip", { p_trip: tripId });
     if (error || !data) {
@@ -835,6 +846,7 @@ const Index = () => {
       toast({ title: "Couldn't create a link", description: "Please try again", variant: "destructive" });
       return;
     }
+    lastSharedRef.current = { json: JSON.stringify(variants), variants };
     setShareToken(data);
   }, [performSave]);
 
@@ -843,6 +855,7 @@ const Index = () => {
     if (!tripId) return;
     const { error } = await supabase.rpc("unshare_saved_trip", { p_trip: tripId });
     if (error) throw error;
+    lastSharedRef.current = null;
     setShareToken(null);
   }, []);
 
@@ -922,7 +935,9 @@ const Index = () => {
       // Sharing needs a saved trip, and saving needs an account: queue the
       // share like a save, flagged so the link opens once sign-in returns.
       try {
-        localStorage.setItem(PENDING_SAVE_KEY, JSON.stringify({ itineraries, preferences, share: true }));
+        // A style mid-stream won't survive the sign-in redirect; queue only finished ones.
+        const finished = shareableVariants(itineraries, loadingVariants, null);
+        localStorage.setItem(PENDING_SAVE_KEY, JSON.stringify({ itineraries: finished, preferences, share: true }));
         localStorage.removeItem(PENDING_SIGNIN_DEST_KEY);
         clearPendingCheckout();
       } catch { /* quota — fall back to manual re-tap */ }
@@ -931,8 +946,8 @@ const Index = () => {
       setShowAuthModal(true);
       return;
     }
-    void startShare(user, itineraries, preferences);
-  }, [user, itineraries, preferences, isSaving, startShare]);
+    void startShare(user, itineraries, preferences, loadingVariants);
+  }, [user, itineraries, preferences, loadingVariants, isSaving, startShare]);
 
   // Open the saved-trips list, prompting sign-in first when logged out. Signing
   // in from here should land on the list — never trigger a save the user may
@@ -967,6 +982,7 @@ const Index = () => {
     setIsGenerating(false);
     setIsReconnecting(false);
     savedTripIdRef.current = tripId ?? null;
+    lastSharedRef.current = null;
     setShareToken(savedShareToken ?? null);
     setItineraries(variants);
     setActiveVariant(0);
@@ -985,6 +1001,7 @@ const Index = () => {
     setLoadingVariants({});
     setIsSaved(false);
     savedTripIdRef.current = null;
+    lastSharedRef.current = null;
     setShareToken(null);
     setView('input');
     // The itinerary that a pending save referred to is gone — drop the queued save.
@@ -1213,29 +1230,30 @@ const Index = () => {
   }, [itineraries, user, preferences]);
 
   // A shared trip's link serves its saved row, so keep that row in step with
-  // the screen: a variant opened, a day edited, or locked days filled in by an
-  // unlock all reach viewers without a re-share. Waits for generation to settle
-  // so viewers never get a half-streamed variant.
-  const lastSharedSnapshotRef = useRef<string | null>(null);
-  const anyVariantLoading = isGenerating || Object.values(loadingVariants).some(Boolean);
-  // A different trip (or a freshly minted link) starts from its own baseline.
-  // Declared before the sync below so it runs first on a token change.
-  useEffect(() => { lastSharedSnapshotRef.current = null; }, [shareToken]);
+  // the screen: a style finishing, a day edited, or locked days filled in by an
+  // unlock all reach viewers without a re-share. Each style goes up as soon as
+  // it settles; one still streaming stays as the link last had it.
   useEffect(() => {
-    if (!shareToken || !user || anyVariantLoading) return;
+    if (!shareToken || !user) return;
     const tripId = savedTripIdRef.current;
-    if (!tripId || itineraries.every(it => !it.content)) return;
-    const snapshot = JSON.stringify(itineraries);
-    if (lastSharedSnapshotRef.current === null) { lastSharedSnapshotRef.current = snapshot; return; }
-    if (snapshot === lastSharedSnapshotRef.current) return;
+    if (!tripId) return;
+    const variants = shareableVariants(itineraries, loadingVariants, lastSharedRef.current?.variants);
+    if (variants.every(v => !v.content)) return;
+    const json = JSON.stringify(variants);
+    if (!lastSharedRef.current) { lastSharedRef.current = { json, variants }; return; }
+    if (json === lastSharedRef.current.json) return;
     const timer = setTimeout(() => {
-      lastSharedSnapshotRef.current = snapshot;
+      lastSharedRef.current = { json, variants };
       void supabase.from('saved_trips').update({
-        variants: itineraries as unknown as Json,
+        variants: variants as unknown as Json,
       }).eq('id', tripId);
     }, 1500);
     return () => clearTimeout(timer);
-  }, [shareToken, user, anyVariantLoading, itineraries]);
+  }, [shareToken, user, itineraries, loadingVariants]);
+
+  // Something is ready to share: at least one style has finished generating.
+  const canShare = itineraries.some(it => it.content && !loadingVariants[it.id]);
+  const styleStillGenerating = itineraries.some(it => loadingVariants[it.id]);
 
   // A locked-content tap on an already-unlocked trip (e.g. the resume failed
   // or the purchase landed on another tab) re-runs the resume instead of
@@ -1415,6 +1433,7 @@ const Index = () => {
     setActiveVariant(0);
     setIsSaved(false);
     savedTripIdRef.current = null; // a fresh trip gets a fresh saved_trips row
+    lastSharedRef.current = null;
     setShareToken(null);
     setView('results');
 
@@ -1695,7 +1714,7 @@ const Index = () => {
                   </button>
                   <button
                     onClick={handleShareTrip}
-                    disabled={isSaving || anyVariantLoading || itineraries.every(it => !it.content)}
+                    disabled={isSaving || !canShare}
                     className="flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors disabled:opacity-40"
                   >
                     <Share2 className="w-4 h-4" />
@@ -1769,6 +1788,7 @@ const Index = () => {
           onOpenChange={setShowShareDialog}
           url={shareToken ? shareUrlFor(shareToken) : null}
           hasLockedContent={itineraries.some(it => it.structuredData?.access)}
+          stillGenerating={styleStillGenerating}
           onStopSharing={handleStopSharing}
         />
         <UnlockDialog

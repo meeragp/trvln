@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isShareToken, normalizeSharedTrip, sanitizeDeep, shareUrlFor } from "./share";
+import { isShareToken, normalizeSharedTrip, sanitizeDeep, shareableVariants, shareUrlFor } from "./share";
 import { makeItinerary } from "@/test/fixtures/itinerary";
 
 describe("shareUrlFor", () => {
@@ -70,5 +70,26 @@ describe("normalizeSharedTrip", () => {
   it("rejects non-objects", () => {
     expect(normalizeSharedTrip(null)).toBeNull();
     expect(normalizeSharedTrip("x")).toBeNull();
+  });
+});
+
+describe("shareableVariants", () => {
+  const done = { id: "a", content: "full A", structuredData: { x: 1 } };
+  const writing = { id: "b", content: "half of B", structuredData: { x: 2 } };
+
+  it("shares finished styles and leaves out one still generating", () => {
+    expect(shareableVariants([done, writing], { b: true }, null)).toEqual([
+      done,
+      { id: "b", content: "", structuredData: undefined },
+    ]);
+  });
+
+  it("keeps what the link already had for a style being regenerated", () => {
+    const sharedB = { id: "b", content: "old B", structuredData: { x: 0 } };
+    expect(shareableVariants([done, writing], { b: true }, [done, sharedB])).toEqual([done, sharedB]);
+  });
+
+  it("passes everything through once generation settles", () => {
+    expect(shareableVariants([done, writing], { b: false }, null)).toEqual([done, writing]);
   });
 });
