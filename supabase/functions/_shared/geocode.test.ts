@@ -124,3 +124,19 @@ Deno.test("coordinates survive an edit by name and are not sent to the model", (
   restoreCoords([edited], saved);
   assertEquals(at(edited, 0, "activities", 0).coords, { lat: 1, lng: 2 });
 });
+
+Deno.test("out of time: no lookups start, and the log says why instead of a bare 0", async () => {
+  const stub = stubPlaces({ "Livraria Lello, Porto": { lat: 41.1469, lng: -8.6149 } });
+  const logs: string[] = [];
+  const realLog = console.log;
+  console.log = (...a: unknown[]) => { logs.push(a.join(" ")); };
+  try {
+    const day = makeDay();
+    await geocodeDays([day], { apiKey: "k", deadline: Date.now() - 1 });
+    assertEquals(stub.queries.length, 0);
+    assert(logs.some(l => /0\/5 paid stop\(s\) pinned with 0 request\(s\); 5 skipped: out of time/.test(l)), logs.join("\n"));
+  } finally {
+    console.log = realLog;
+    stub.restore();
+  }
+});

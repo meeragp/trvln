@@ -170,10 +170,15 @@ export async function geocodeDays(days: Json[], opts: GeocodeOptions): Promise<v
     const deadline = opts.deadline ?? Date.now() + 10_000;
     const queue = [...paid];
     let requests = 0;
+    let skipped = 0;
     const worker = async () => {
       for (let t = queue.shift(); t; t = queue.shift()) {
         const remaining = deadline - Date.now();
-        if (remaining < 500) return;
+        if (remaining < 500) {
+          skipped += 1 + queue.length;
+          queue.length = 0;
+          return;
+        }
         const key = norm(t.query);
         let pending = cache.get(key);
         if (!pending) {
@@ -189,7 +194,8 @@ export async function geocodeDays(days: Json[], opts: GeocodeOptions): Promise<v
     if (requests > 0) opts.costs?.addGooglePlaces(opts.phase ?? "places_geocode", requests);
     finish(days);
     const pinned = paid.filter(t => isCoords(t.holder.coords)).length;
-    console.log(`[geocode] ${pinned}/${paid.length} paid stop(s) pinned with ${requests} request(s)`);
+    console.log(`[geocode] ${pinned}/${paid.length} paid stop(s) pinned with ${requests} request(s)` +
+      (skipped ? `; ${skipped} skipped: out of time` : ""));
   } catch (error) {
     console.error("[geocode] unexpected failure — shipping days without new pins:", error);
   }
