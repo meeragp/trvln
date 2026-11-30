@@ -6,7 +6,6 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { AuthProvider } from "@/components/AuthProvider";
 import { EntitlementsProvider } from "@/components/EntitlementsProvider";
 import Index from "./pages/Index";
-import SharedItinerary from "./pages/SharedItinerary";
 import SharedTrip from "./pages/SharedTrip";
 import NotFound from "./pages/NotFound";
 
@@ -22,7 +21,6 @@ const App = () => (
         <BrowserRouter>
           <Routes>
             <Route path="/" element={<Index />} />
-            <Route path="/itinerary" element={<SharedItinerary />} />
             <Route path="/trip/:token" element={<SharedTrip />} />
             {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
             <Route path="*" element={<NotFound />} />
