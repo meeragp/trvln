@@ -2160,7 +2160,9 @@ Put all of this in the \`emit_trip_details\` tool call. Do not write it out as t
         return callAnthropicJson({
           apiKey: ANTHROPIC_API_KEY,
           system: systemBlocks,
-          userContent: [...researchBlocks, { type: "text", text: buildDetailsInstruction(plan) }],
+          // The inspiration images shape the summary's vibe and highlights,
+          // as they did when the plan call wrote the summary.
+          userContent: [...researchBlocks, ...mediaBlocks, { type: "text", text: buildDetailsInstruction(plan) }],
           toolName: TRIP_DETAILS_TOOL.name,
           maxTokens: 6000,
           label: "trip_details",
