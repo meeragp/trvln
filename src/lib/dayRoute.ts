@@ -78,6 +78,27 @@ export function buildDayStops(
   return stops.map((s, i) => ({ ...s, number: i + 1 }));
 }
 
+/**
+ * The parts of the day's route that can honestly be drawn: runs of
+ * consecutive stops that are all pinned. A stop without a pin breaks the
+ * line, because joining its neighbours would draw a leg nobody walks
+ * (1 → 4 straight past 2 and 3). Runs of a single stop have no line.
+ */
+export function routeSegments(stops: DayStop[]): GeoPoint[][] {
+  const segments: GeoPoint[][] = [];
+  let run: GeoPoint[] = [];
+  for (const stop of stops) {
+    if (stop.coords) {
+      run.push(stop.coords);
+    } else {
+      if (run.length > 1) segments.push(run);
+      run = [];
+    }
+  }
+  if (run.length > 1) segments.push(run);
+  return segments;
+}
+
 const toRad = (d: number) => (d * Math.PI) / 180;
 
 /** Great-circle distance. Streets are longer; see `describeLeg`. */

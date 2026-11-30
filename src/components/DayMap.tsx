@@ -1,10 +1,11 @@
 import { useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { periodTone, type DayStop } from "@/lib/dayRoute";
+import { periodTone, routeSegments, type DayStop } from "@/lib/dayRoute";
 
 // The day's route on a map: numbered pins in visit order, coloured by period,
-// joined by the teal route line. Loaded lazily from the itinerary view so
+// with the teal route line joining consecutive stops that are both pinned (a
+// stop without a pin leaves a gap). Loaded lazily from the itinerary view so
 // Leaflet stays out of the main bundle and out of days with nothing to pin.
 //
 // Plain Leaflet rather than a React wrapper: the map is created once per
@@ -80,8 +81,11 @@ export default function DayMap({ stops, activeKey, onSelect, label }: Props) {
     if (pinned.length === 0) return;
     const points = pinned.map(s => L.latLng(s.coords!.lat, s.coords!.lng));
 
-    if (points.length > 1) {
-      L.polyline(points, { className: "trv-route", weight: 3, interactive: false }).addTo(group);
+    // Only legs between consecutive pinned stops: an unpinned stop leaves a
+    // gap rather than a line drawn straight past it.
+    const segments = routeSegments(stops).map(run => run.map(c => L.latLng(c.lat, c.lng)));
+    if (segments.length > 0) {
+      L.polyline(segments, { className: "trv-route", weight: 3, interactive: false }).addTo(group);
     }
     for (const stop of pinned) {
       const marker = L.marker([stop.coords!.lat, stop.coords!.lng], {
