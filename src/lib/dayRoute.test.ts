@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildDayStops, describeLeg, directionsUrl, formatDistance, regraftCoords } from "./dayRoute";
+import { buildDayStops, describeLeg, directionsUrl, formatDistance, regraftCoords, routeSegments } from "./dayRoute";
 import { makeItinerary } from "@/test/fixtures/itinerary";
 import { mergeEditedItinerary } from "./itineraryEdit";
 
@@ -90,5 +90,43 @@ describe("coordinates through a whole-itinerary edit", () => {
   it("is a no-op for itineraries made before the map", () => {
     const data = makeItinerary();
     expect(regraftCoords(data, makeItinerary())).toBe(data);
+  });
+});
+
+describe("routeSegments", () => {
+  const day = () => makeItinerary().days[0];
+  const pin = (lat: number) => ({ lat, lng: -109.55 });
+
+  it("draws one line when every stop is pinned", () => {
+    const d = day();
+    d.periods.forEach((p, i) => {
+      p.activities[0].coords = pin(38.1 + i);
+      p.dining![0].coords = pin(38.5 + i);
+    });
+    const segs = routeSegments(buildDayStops(d, 0));
+    expect(segs).toHaveLength(1);
+    expect(segs[0]).toHaveLength(6);
+  });
+
+  it("breaks the line at an unpinned stop instead of drawing past it", () => {
+    // Stops in order: 1 diner, 2 arrive, 3 lunch, 4 drive, 5 sunset, 6 dinner.
+    const d = day();
+    d.periods[0].dining![0].coords = pin(38.1);     // 1
+    d.periods[0].activities[0].coords = pin(38.2);  // 2
+    // 3 (lunch) unpinned
+    d.periods[1].activities[0].coords = pin(38.4);  // 4
+    d.periods[2].activities[0].coords = pin(38.5);  // 5
+    d.periods[2].dining![0].coords = pin(38.6);     // 6
+    const segs = routeSegments(buildDayStops(d, 0));
+    expect(segs.map(s => s.map(c => c.lat))).toEqual([[38.1, 38.2], [38.4, 38.5, 38.6]]);
+  });
+
+  it("draws no line between pins that are never adjacent", () => {
+    // Pins on 1, 4 and 6 only: meals pinned, activities between them not.
+    const d = day();
+    d.periods[0].dining![0].coords = pin(38.1);
+    d.periods[1].activities[0].coords = pin(38.4);
+    d.periods[2].dining![0].coords = pin(38.6);
+    expect(routeSegments(buildDayStops(d, 0))).toEqual([]);
   });
 });

@@ -46,11 +46,13 @@ function stubPlaces(answers: Record<string, { lat: number; lng: number }>) {
 const at = (day: Json, p: number, kind: "activities" | "dining", i: number) =>
   ((day.periods as Json[])[p][kind] as Json[])[i];
 
-Deno.test("pins mapQuery activities and primary meals, skips place-less activities and paid alternatives", async () => {
+Deno.test("pins every activity and primary meal, but pays for no meal alternatives", async () => {
   const stub = stubPlaces({
     "Livraria Lello, Porto": { lat: 41.1469, lng: -8.6149 },
     "Torre dos Clérigos, Porto": { lat: 41.1456, lng: -8.6146 },
     "Manteigaria, Porto": { lat: 41.1488, lng: -8.6062 },
+    // No mapQuery on this one: searched by its own name in the day's town.
+    "Wander Ribeira, Porto": { lat: 41.1407, lng: -8.6132 },
   });
   try {
     const day = makeDay();
@@ -58,7 +60,7 @@ Deno.test("pins mapQuery activities and primary meals, skips place-less activiti
     await geocodeDays([day], { apiKey: "k", costs });
 
     assertEquals(at(day, 0, "activities", 0).coords, { lat: 41.1469, lng: -8.6149, placeId: "id:Livraria Lello, Porto" });
-    assertEquals(at(day, 0, "activities", 1).coords, undefined);
+    assertEquals(at(day, 0, "activities", 1).coords, { lat: 41.1407, lng: -8.6132, placeId: "id:Wander Ribeira, Porto" });
     assert(at(day, 0, "dining", 0).coords);
     assertEquals(at(day, 0, "dining", 1).coords, undefined);
     // The query already names its town, so the day's location is not appended twice.

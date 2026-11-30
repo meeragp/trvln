@@ -368,6 +368,7 @@ Use this exact schema. Every field shown is required unless marked optional. All
             },
             {
               "name": "Check in and explore PDL",
+              "mapQuery": "Centro Histórico, Ponta Delgada",
               "description": "Drop bags, grab a coffee, and wander the black-and-white mosaic streets near your hotel.",
               "duration": "1.5 hours",
               "cost": "Free",
@@ -396,6 +397,7 @@ Use this exact schema. Every field shown is required unless marked optional. All
           "activities": [
             {
               "name": "Portas da Cidade and main square",
+              "mapQuery": "Portas da Cidade, Ponta Delgada",
               "description": "Walk through the iconic city gates and admire the baroque church facade on the main square.",
               "duration": "1.5 hours",
               "cost": "Free",
@@ -403,6 +405,7 @@ Use this exact schema. Every field shown is required unless marked optional. All
             },
             {
               "name": "Mercado da Graça market",
+              "mapQuery": "Mercado da Graça, Ponta Delgada",
               "description": "Browse local produce, cheeses, and Azorean crafts at this lively covered market.",
               "duration": "1 hour",
               "cost": "Free",
@@ -431,6 +434,7 @@ Use this exact schema. Every field shown is required unless marked optional. All
           "activities": [
             {
               "name": "Sunset at PDL marina",
+              "mapQuery": "Marina de Ponta Delgada",
               "description": "Watch the sun set over the Atlantic from the marina boardwalk, five minutes from dinner. A slow first evening — the volcano hikes you came for start tomorrow, rested.",
               "duration": "1 hour",
               "cost": "Free",
@@ -473,7 +477,7 @@ STRICT RULES:
 - Hard caps on every trip-level list — these bound how long the plan takes to write, and the whole generation runs against a fixed wall clock: at most 3 flights.options, at most 3 accommodation options per location, at most 6 bookingChecklist items (the ones with real lead times or consequences), at most 2 alternatives. Fewer is always acceptable; choosing the best two beats listing four.
 - Every day must have exactly 3 periods: Morning, Afternoon, Evening
 - Give each period the number of activities the day actually warrants: 1 to 3. Two is common, but a period built around a single real thing — a long walk, a day trip, a lunch that runs into the afternoon — takes exactly one, and padding it to two is the clearest tell that an itinerary was generated rather than planned. A day that is genuinely one big thing may run one activity per period throughout.
-- Give an activity a "mapQuery" when it happens at one findable place: the name a Google Maps search would land on, plus its town ("Gruta do Carvão, Ponta Delgada"). It pins the stop on the day's map. OMIT it when the activity has no single place — a wander, open time, a drive, a long trail — rather than naming a spot the traveler only passes through. Never put a restaurant in an activity's mapQuery; meals are pinned from their dining entry.
+- EVERY activity gets a "mapQuery": the one place a Google Maps search would land on for it, plus its town ("Gruta do Carvão, Ponta Delgada"). It pins the stop on the day's map, and a stop without one is a hole in the traveler's route. Every activity happens somewhere: for a wander or open time, name the neighborhood, square or street it centers on ("Alfama, Lisbon"); for a hike, its trailhead; for a drive, transfer or boat, where it ends; for downtime at the stay, the stay's name; for an arrival, the airport or station. Never put a restaurant in an activity's mapQuery; meals are pinned from their dining entry.
 - The day map reads each period as one route: Morning's breakfast comes before its activities, Afternoon's lunch before its activities, and Evening's dinner after its activities. Order activities so that sequence moves forward through the area.
 - Deliberate open time is a legitimate entry and often the most human thing on the page: an unstructured hour in a named neighborhood, a slow morning after a late arrival, an afternoon left free because the day before was long. Name it as an activity and say what it is for. This is not a way to fill space you could not research — that is a different thing and it reads differently.
 - Include 1 or 2 dining options for every period: Morning (breakfast), Afternoon (lunch), Evening (dinner). The first must have "isPrimary": true (top pick); include a second with "isPrimary": false ONLY when a real, separate alternative exists within reach of where the traveler actually is at that hour. One real option beats two where the second is filler.
@@ -900,6 +904,7 @@ Each element follows the days[] schema in the system prompt exactly.
 - Write the day's "overview" yourself: 1–2 sentences the traveler reads first, explaining how the day fits together — the logic of the order, the distances, the pacing. Not a restatement of the title.
 - Exactly 3 periods — Morning, Afternoon, Evening — each with 1 to 3 activities: the number the day actually warrants, per the system rules. A period built around one real thing takes exactly one, and deliberate open time in a named place is a legitimate activity. Do not pad a period to two.
 - **YOUR DAY'S \`anchors\` ARE ITS ASSIGNED ACTIVITIES**, planned in one pass that saw the whole trip. Build the day from them: every anchor appears as an activity, placed in the period that suits it best, plus at most small connective things near them. Anchors listed on OTHER days belong to those days — never use one, even if it would fit yours better. (A roster entry without anchors leaves the choice to you, under the same rules.)
+- **EVERY ACTIVITY HAS A "mapQuery"** — the findable place it happens at, plus its town. A wander gets its neighborhood, a drive its destination, downtime the stay's name. None may be left out.
 - **STAY IN YOUR DAY'S \`area\` AND ROUTE IT LIKE A LOCAL.** Order the periods' stops so the traveler moves through the area without backtracking or crossing it twice; where two stops are a short walk apart, say so in one of their descriptions. Everything in this day — activities and meals — should sit within the area unless the transitNote says the day moves.
 - **THE DINING IS ALREADY ASSIGNED.** Use exactly the names in your day's roster entry, in the order given: the first is "isPrimary": true, a second is "isPrimary": false. Do not substitute a name, do not add one, do not drop one. Your job is to write each one's description, priceRange and url from the research.
 - **IF A PERIOD HAS NO ASSIGNED NAME**, you may name one real establishment from the research for it — but ONLY a place that appears nowhere in <names_taken> below, and only if the research actually names one near where the traveler is at that hour. The place the traveler is staying that night also counts. Otherwise give that period an empty dining array. Never fill an empty period with a category description like "Trattoria in the village" or "a lakeside ristorante": a search box dressed up as a recommendation is worse than showing nothing.
