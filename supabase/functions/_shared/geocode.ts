@@ -9,10 +9,11 @@ import type { CityDining } from "./research.ts";
 //   1. Restaurants the Places dining backbone already returned. That search
 //      carries each place's location at no extra cost, so a meal assigned from
 //      it is pinned for free.
-//   2. One Places Text Search per remaining stop. An activity is only looked up
-//      when the model gave it a `mapQuery` — the one findable place where it
-//      happens. Open time, a drive or a ridge walk has no single place, and
-//      guessing one would put a confident pin somewhere the traveler never goes.
+//   2. One Places Text Search per remaining stop. An activity is searched by
+//      its `mapQuery` (the place it happens at; the prompt asks for one on
+//      every activity, a wander getting its neighborhood), or by its own name
+//      when the model left that out. Only pinning activities with a mapQuery
+//      left half of real days off the map, which made the route useless.
 //
 // Only the primary meal of each period is paid for: alternatives are options,
 // not stops, and the map does not draw them. They still get a free coordinate
@@ -115,7 +116,14 @@ function collectTargets(day: Json, known: Map<string, Coords>): Target[] {
   for (const period of (Array.isArray(day.periods) ? day.periods : []) as Json[]) {
     for (const act of (Array.isArray(period?.activities) ? period.activities : []) as Json[]) {
       if (!act || isCoords(act.coords)) continue;
-      const q = typeof act.mapQuery === "string" ? act.mapQuery.trim() : "";
+      // The prompt asks for a mapQuery on every activity. When the model
+      // leaves one out anyway, the activity's own name in the day's town is
+      // the next best search: "Wander Alfama" lands in Alfama. A gap in the
+      // route costs the traveler more than an approximate pin, and the
+      // outlier pass below still drops a match in the wrong city.
+      const q = typeof act.mapQuery === "string" && act.mapQuery.trim()
+        ? act.mapQuery.trim()
+        : typeof act.name === "string" ? act.name.trim() : "";
       if (q) targets.push({ holder: act, query: withPlace(q), paid: true });
     }
     const dining = (Array.isArray(period?.dining) ? period.dining : []) as Json[];
