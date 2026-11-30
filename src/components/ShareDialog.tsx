@@ -12,10 +12,12 @@ interface ShareDialogProps {
   url: string | null;
   /** The trip on screen has locked days/bookings — viewers will see them locked too. */
   hasLockedContent: boolean;
+  /** A trip style is still being written — it joins the link when it's done. */
+  stillGenerating?: boolean;
   onStopSharing: () => Promise<void>;
 }
 
-export function ShareDialog({ open, onOpenChange, url, hasLockedContent, onStopSharing }: ShareDialogProps) {
+export function ShareDialog({ open, onOpenChange, url, hasLockedContent, stillGenerating, onStopSharing }: ShareDialogProps) {
   const [copied, setCopied] = useState(false);
   const [stopping, setStopping] = useState(false);
   const canNativeShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
@@ -85,6 +87,13 @@ export function ShareDialog({ open, onOpenChange, url, hasLockedContent, onStopS
               <Share className="w-4 h-4" />
               Send via…
             </Button>
+          )}
+
+          {stillGenerating && (
+            <p className="flex items-start gap-2 text-xs text-muted-foreground leading-relaxed">
+              <Loader2 className="w-3.5 h-3.5 shrink-0 mt-0.5 animate-spin" />
+              A trip style is still being written. It joins this link as soon as it's ready — no need to share again.
+            </p>
           )}
 
           {hasLockedContent && (

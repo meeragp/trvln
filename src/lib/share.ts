@@ -107,3 +107,19 @@ export const normalizeSharedTrip = (raw: unknown): SharedTrip | null => {
     preferences: prefs,
   };
 };
+
+/**
+ * The trip as its link should show it right now. Finished styles go as they
+ * are. A style still generating (first write, edit, or unlock resume) keeps
+ * whatever the link already had for it — nothing, if it's new — so viewers
+ * never get a half-written itinerary, and sharing never has to wait for one.
+ */
+export const shareableVariants = <V extends { id: string; content: string; structuredData?: unknown }>(
+  variants: V[],
+  loading: Record<string, boolean>,
+  alreadyShared: V[] | null | undefined,
+): V[] =>
+  variants.map(v => {
+    if (!loading[v.id]) return v;
+    return alreadyShared?.find(p => p.id === v.id) ?? { ...v, content: "", structuredData: undefined };
+  });
