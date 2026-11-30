@@ -66,8 +66,30 @@ Deno.test("completeTripDetails repairs wrong types and honours noFlight", () => 
   }, { ...FALLBACK, noFlight: true });
   const summary = out.summary as Record<string, unknown>;
   assertEquals(summary.highlights, []);
-  assertEquals(summary.assumptions, []);
+  // An unusable checklist counts as missing; flights are not needed at all.
+  assertEquals(summary.assumptions, [
+    "The booking checklist could not be prepared in time — regenerate this version to fill it in.",
+  ]);
   assertEquals((out.budget as Record<string, unknown>).items, []);
   assertEquals(out.flights, { skip: true, options: [] });
   assertEquals(out.bookingChecklist, []);
+});
+
+Deno.test("completeTripDetails names only the parts that are missing", () => {
+  const out = completeTripDetails({
+    summary: { highlights: ["Surf"], totalBudget: "$9" },
+    budget: { items: [{ category: "Flights" }], total: "$2,000" },
+  }, FALLBACK);
+  const summary = out.summary as Record<string, unknown>;
+  assertEquals(summary.assumptions, [
+    "The flights and booking checklist could not be prepared in time — regenerate this version to fill them in.",
+  ]);
+  strictEqual(summary.totalBudget, "$2,000");
+});
+
+Deno.test("completeTripDetails adds no note when every part arrived", () => {
+  const out = completeTripDetails({
+    summary: { highlights: [] }, budget: { items: [], total: "" }, flights: { options: [] }, bookingChecklist: [],
+  }, FALLBACK);
+  assertEquals((out.summary as Record<string, unknown>).assumptions, []);
 });

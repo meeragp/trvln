@@ -59,7 +59,13 @@ export function completeTripDetails(
   extraAssumptions: string[] = [],
 ): Obj {
   const src = raw ?? {};
-  const missing = raw === null;
+  // Parts of the details pass that did not arrive (failed, or not ready in
+  // time) — named to the traveler so they know to regenerate.
+  const missing = [
+    ...(!isObj(src.budget) ? ["budget"] : []),
+    ...(!isObj(src.flights) && !fallback.noFlight ? ["flights"] : []),
+    ...(!Array.isArray(src.bookingChecklist) ? ["booking checklist"] : []),
+  ];
 
   const summary: Obj = isObj(src.summary) ? { ...src.summary } : {};
   if (typeof summary.destination !== "string" || !summary.destination) summary.destination = fallback.destination;
@@ -69,8 +75,8 @@ export function completeTripDetails(
   summary.highlights = strings(summary.highlights);
   summary.assumptions = [
     ...strings(summary.assumptions),
-    ...(missing
-      ? ["The budget, flights and booking checklist could not be prepared in time — regenerate this version to fill them in."]
+    ...(missing.length
+      ? [`The ${missing.length > 1 ? `${missing.slice(0, -1).join(", ")} and ${missing[missing.length - 1]}` : missing[0]} could not be prepared in time — regenerate this version to fill ${missing.length > 1 ? "them" : "it"} in.`]
       : []),
     ...extraAssumptions,
   ];
@@ -78,6 +84,9 @@ export function completeTripDetails(
   const budget: Obj = isObj(src.budget) ? { ...src.budget } : {};
   budget.items = Array.isArray(budget.items) ? budget.items.filter(isObj) : [];
   if (typeof budget.total !== "string") budget.total = typeof summary.totalBudget === "string" ? summary.totalBudget : "";
+  // The summary and the budget are written by separate calls; the budget's
+  // own total is the one that adds up, so the summary quotes it.
+  if (budget.total) summary.totalBudget = budget.total;
 
   const flights: Obj = isObj(src.flights) ? { ...src.flights } : {};
   if (fallback.noFlight) {

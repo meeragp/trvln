@@ -587,7 +587,7 @@ const TRIP_PLAN_TOOL = {
 const TRIP_DETAILS_TOOL = {
   name: "emit_trip_details",
   description:
-    "Record the trip-level details around an already-planned trip: summary, budget, flights, bookingChecklist and alternatives. Not the days and not the stays.",
+    "Record trip-level details around an already-planned trip — only the fields this call's instruction names, out of summary, budget, flights, bookingChecklist and alternatives. Never the days or the stays.",
   input_schema: {
     type: "object",
     properties: {
@@ -597,7 +597,8 @@ const TRIP_DETAILS_TOOL = {
       bookingChecklist: { type: "array", description: "The bookingChecklist array from the schema." },
       alternatives: { type: "array", description: "The alternatives array from the schema." },
     },
-    required: ["summary", "budget", "flights", "bookingChecklist"],
+    // Each call fills the fields its instruction names (see DETAILS_PARTS).
+    required: [],
   },
 };
 
@@ -1958,14 +1959,29 @@ Put all of this in the \`emit_trip_plan\` tool call. Do not write the itinerary 
 
     // ── Pass 1b: the trip details ──────────────────────────────────────────
     // Started the moment the plan lands and run alongside the review and the
-    // day writers. It sees the finished roster and stays, so the budget prices
-    // the stays actually chosen and the checklist books what the days
-    // actually contain.
-    const buildDetailsInstruction = (plan: { roster: unknown; accommodation: unknown; dayCount: number }) => `${userPrompt}
+    // day writers. Each part sees the finished roster and stays, so the budget
+    // prices the stays actually chosen and the checklist books what the days
+    // actually contain. Three calls rather than one: a single call writing all
+    // of it measured over 65s in production, past the point the days finish,
+    // and output is written serially — three thirds run in parallel.
+    type DetailsPart = "overview" | "costs" | "bookings";
+    const DETAILS_PARTS: DetailsPart[] = ["overview", "costs", "bookings"];
+    const detailsFields = (part: DetailsPart, plan: { dayCount: number }) => {
+      const nights = "for the nights the roster spends in each place";
+      if (part === "overview") return `- **summary** — duration is ${plan.dayCount} day${plan.dayCount === 1 ? "" : "s"}. highlights are the trip's top experiences, taken from the roster above. assumptions holds the constraints the traveler must accept from the research (bookings, conditions, conflicts the research reported). Leave totalBudget out: it is filled in from the budget.
+- **alternatives** — additions that fit around this plan without replacing a day.`;
+      if (part === "costs") return `- **budget** — price the Accommodation line from the stays above ${nights}, and Activities from what the roster actually does.
+- **flights** — ${noFlight ? "no flight is needed: set skip to true and options to []." : "routed to where day 1 begins and home from where the last day ends."}`;
+      return `- **bookingChecklist** — what in THIS plan has a real lead time: the stays above, ${noFlight ? "" : "flights, "}and any anchor or restaurant in the roster that the research says needs booking, a permit or a reservation.`;
+    };
+    const buildDetailsInstruction = (
+      plan: { roster: unknown; accommodation: unknown; dayCount: number },
+      part: DetailsPart,
+    ) => `${userPrompt}
 
 ## THIS CALL: TRIP DETAILS — PASS 1B
 
-This trip is already planned: its ${plan.dayCount} days and its stays are below and are FIXED. Do not re-plan them, and do not write days, a dayPlan or accommodation. This call writes everything around them.
+This trip is already planned: its ${plan.dayCount} days and its stays are below and are FIXED. Do not re-plan them, and do not write days, a dayPlan or accommodation. Other calls write the rest of the trip-level details; this call writes ONLY the fields listed below.
 
 <day_roster>
 ${JSON.stringify(plan.roster)}
@@ -1975,14 +1991,10 @@ ${JSON.stringify(plan.roster)}
 ${JSON.stringify(plan.accommodation ?? [])}
 </accommodation>
 
-Call the \`emit_trip_details\` tool with these fields, each following the schema and the strict rules in the system prompt exactly:
-- **summary** — duration is ${plan.dayCount} day${plan.dayCount === 1 ? "" : "s"}. highlights are the trip's top experiences, taken from the roster above. assumptions holds the constraints the traveler must accept from the research (bookings, conditions, conflicts the research reported).
-- **budget** — price the Accommodation line from the stays above for the nights the roster spends in each place, and Activities from what the roster actually does. budget.total and summary.totalBudget must agree.
-- **flights** — ${noFlight ? "no flight is needed: set skip to true and options to []." : "routed to where day 1 begins and home from where the last day ends."}
-- **bookingChecklist** — what in THIS plan has a real lead time: the stays above, ${noFlight ? "" : "flights, "}and any anchor or restaurant in the roster that the research says needs booking, a permit or a reservation.
-- **alternatives** — additions that fit around this plan without replacing a day.
+Call the \`emit_trip_details\` tool with ONLY these fields, each following the schema and the strict rules in the system prompt exactly:
+${detailsFields(part, plan)}
 
-Put all of this in the \`emit_trip_details\` tool call. Do not write it out as text.`;
+Put this in the \`emit_trip_details\` tool call. Do not write it out as text.`;
 
     type DayPlanEntry = {
       dayNumber?: number;
@@ -2030,6 +2042,11 @@ Put all of this in the \`emit_trip_details\` tool call. Do not write it out as t
         emitted += text;
         await forward(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`);
       };
+
+      // Phase timings as SSE comment lines, which the app's reader and every
+      // proxy skip: they make a request's phases measurable from outside,
+      // without access to the function logs.
+      const beacon = (name: string) => forward(`: t ${name} ${since(t0)}\n\n`);
 
       const modelStart = Date.now();
       const failedDays: number[] = [];
@@ -2152,51 +2169,65 @@ Put all of this in the \`emit_trip_details\` tool call. Do not write it out as t
         return new Set(changes.map(c => c.removed.trim().toLowerCase()));
       };
 
-      // Pass 1b. Never rejects — it is awaited only after the days, and an
-      // unhandled rejection in the meantime would take the isolate down. null
-      // means it failed; the tail then ships a minimal, renderable stand-in.
-      const runDetails = (plan: { roster: unknown; accommodation: unknown; dayCount: number }) => {
-        const start = Date.now();
-        return callAnthropicJson({
-          apiKey: ANTHROPIC_API_KEY,
-          system: systemBlocks,
-          // The inspiration images shape the summary's vibe and highlights,
-          // as they did when the plan call wrote the summary.
-          userContent: [...researchBlocks, ...mediaBlocks, { type: "text", text: buildDetailsInstruction(plan) }],
-          toolName: TRIP_DETAILS_TOOL.name,
-          maxTokens: 6000,
-          label: "trip_details",
-        }).then(result => {
-          timings.trip_details = Date.now() - start;
-          detailsTokens = result.outputTokens;
-          costs.addAnthropic("trip_details", MODEL, result.usage);
-          console.log(`[timing] trip_details: ${timings.trip_details}ms`);
-          return result.data;
-        }, err => {
-          console.error("[split] trip details pass failed — shipping a minimal summary:", err);
-          return null;
+      // Pass 1b, one promise per part. None rejects — they are awaited only
+      // after the days, and an unhandled rejection in the meantime would take
+      // the isolate down. null means that part failed; the tail then ships a
+      // renderable stand-in for it.
+      const runDetails = (plan: { roster: unknown; accommodation: unknown; dayCount: number }) =>
+        DETAILS_PARTS.map(part => {
+          const start = Date.now();
+          const label = `trip_details_${part}`;
+          return callAnthropicJson({
+            apiKey: ANTHROPIC_API_KEY,
+            system: systemBlocks,
+            // The inspiration images shape the summary's vibe and highlights,
+            // as they did when the plan call wrote the summary.
+            userContent: [
+              ...researchBlocks,
+              ...(part === "overview" ? mediaBlocks : []),
+              { type: "text", text: buildDetailsInstruction(plan, part) },
+            ],
+            toolName: TRIP_DETAILS_TOOL.name,
+            maxTokens: 4000,
+            label,
+          }).then(result => {
+            timings[label] = Date.now() - start;
+            detailsTokens += result.outputTokens;
+            costs.addAnthropic(label, MODEL, result.usage);
+            console.log(`[timing] ${label}: ${timings[label]}ms`);
+            void beacon(label);
+            return result.data as Record<string, unknown>;
+          }, err => {
+            console.error(`[split] ${label} failed — shipping a stand-in:`, err);
+            void beacon(`${label}_failed`);
+            return null;
+          });
         });
-      };
 
       // The details as they ship: the pass's answer (or a stand-in when it
       // failed or ran out of time), the plan's stays, the notes collected
       // along the way, and the research sources. Keys in the order the
       // single-call schema writes them.
       const buildFullTail = async (
-        detailsPromise: Promise<Record<string, unknown> | null>,
+        detailsPromises: Promise<Record<string, unknown> | null>[],
         current: Skeleton,
         dayCountForFallback: number,
         extraNotes: string[],
       ): Promise<Record<string, unknown>> => {
-        const settled = await settleBy(detailsPromise, t0 + FINISH_BY_MS);
-        if (!settled.ok && settled.timedOut) {
-          console.error(`[split] trip details not ready by ${Math.round(FINISH_BY_MS / 1000)}s — shipping a minimal summary`);
+        // Each part is taken if it is ready by the deadline; a late or failed
+        // part is replaced on its own rather than costing the others.
+        const settled = await Promise.all(detailsPromises.map(p => settleBy(p, t0 + FINISH_BY_MS)));
+        const late = settled.flatMap((r, i) => !r.ok && r.timedOut ? [DETAILS_PARTS[i]] : []);
+        if (late.length) {
+          console.error(`[split] trip details not ready by ${Math.round(FINISH_BY_MS / 1000)}s: ${late.join(", ")}`);
         }
+        const parts = settled.map(r => r.ok ? r.value : null);
+        const merged = parts.some(Boolean) ? Object.assign({}, ...parts.filter(Boolean)) as Record<string, unknown> : null;
         const planNotes = Array.isArray(current.notes)
           ? current.notes.filter((n): n is string => typeof n === "string" && n.trim().length > 0).slice(0, 4)
           : [];
         const details = completeTripDetails(
-          settled.ok ? settled.value : null,
+          merged,
           {
             destination: resolvedCities.join(", ") || "Your trip",
             dayCount: dayCountForFallback,
@@ -2236,6 +2267,7 @@ Put all of this in the \`emit_trip_details\` tool call. Do not write it out as t
             label: "skeleton",
           });
           timings.skeleton_generation = Date.now() - skeletonStart;
+          void beacon("plan_done");
           skeletonTokens = skeletonResult.outputTokens;
           costs.addAnthropic("skeleton", MODEL, skeletonResult.usage);
           console.log(`[timing] skeleton_generation: ${timings.skeleton_generation}ms`);
@@ -2269,6 +2301,7 @@ Put all of this in the \`emit_trip_details\` tool call. Do not write it out as t
         // proxy in between; this just puts a byte on the wire immediately so
         // nothing idles the connection out during the skeleton call.
         await forward(": generating\n\n");
+        await beacon("research_done");
 
         if (!splitGenerationEnabled) {
           console.log("[split] disabled by ITINERARY_SPLIT_GENERATION=off");
@@ -2309,7 +2342,7 @@ Put all of this in the \`emit_trip_details\` tool call. Do not write it out as t
           const day = (d ?? {}) as Record<string, unknown>;
           return { dayNumber: i + 1, title: day.title, location: day.location, transitNote: day.transitNote };
         });
-        const detailsPromise = runDetails({
+        const detailsPromises = runDetails({
           roster: planForDetails,
           accommodation: skeleton.accommodation,
           dayCount: planForDetails.length,
@@ -2328,7 +2361,7 @@ Put all of this in the \`emit_trip_details\` tool call. Do not write it out as t
               }
             }
           }
-          const fullTail = await buildFullTail(detailsPromise, skeleton, skeletonDays.length, []);
+          const fullTail = await buildFullTail(detailsPromises, skeleton, skeletonDays.length, []);
 
           // Preview tiers: days past the free limit exist here in full, so the
           // real content is persisted privately and only title-level
@@ -2530,6 +2563,7 @@ or
         // Independent of each other — the review reads the day plan, the
         // safety check the stays — so they share the wait.
         const [planFindings, removedStays] = await Promise.all([reviewPlan(skeleton), checkStays(skeleton)]);
+        void beacon("review_done");
 
         const dayPlan = skeleton.dayPlan ?? [];
         dayCount = dayPlan.length;
@@ -2676,6 +2710,7 @@ or
           });
           costs.addAnthropic(`day_slice_${label}`, MODEL, result.usage);
           const parsed = result.data as { days?: unknown[] };
+          void beacon(`${label}_written`);
           return { days: Array.isArray(parsed.days) ? parsed.days : [], tokens: result.outputTokens };
         }).then(
           value => ({ ok: true as const, value }),
@@ -2800,7 +2835,7 @@ or
         // actually ships. Name a failed day where the traveler will actually
         // read it, rather than shipping a blank day with no explanation.
         const plural = failedDays.length > 1;
-        const fullTail = await buildFullTail(detailsPromise, skeleton, roster.length, failedDays.length > 0
+        const fullTail = await buildFullTail(detailsPromises, skeleton, roster.length, failedDays.length > 0
           ? [`Day${plural ? "s" : ""} ${failedDays.join(", ")} could not be generated — regenerate the itinerary to fill ${plural ? "them" : "it"} in.`]
           : []);
 
