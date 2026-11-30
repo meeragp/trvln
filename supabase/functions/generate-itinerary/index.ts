@@ -21,6 +21,7 @@ import {
 import { geocodeDays, knownPlaceCoords } from "../_shared/geocode.ts";
 import { checkStaySafety, describeChanges } from "../_shared/staySafety.ts";
 import { handleCreateCheckoutSession, handleConfirmCheckout, handleStripeWebhook } from "../_shared/stripeHttp.ts";
+import { completeTripDetails, settleBy } from "../_shared/tripDetails.ts";
 // deploy-v3
 
 const corsHeaders = {
@@ -525,11 +526,17 @@ const MODEL = "claude-sonnet-4-6";
 
 // ── Split generation plumbing ───────────────────────────────────────────────
 // A single call writing the whole itinerary is ~9,800 output tokens written
-// serially, which is 92% of the wall clock. The work splits cleanly: one
-// skeleton call decides everything that spans the trip (and, critically, which
-// restaurant goes where), then one call per day writes that day's prose. Days
-// have no dependency on each other once the skeleton has assigned names, so
-// they run in parallel and the wall clock drops to skeleton + slowest day.
+// serially, which is 92% of the wall clock. The work splits cleanly:
+//   1a. the plan: the day roster (which restaurant and anchor goes where) and
+//       the stays — the only things the day writers depend on;
+//   1b. the trip details: summary, budget, flights, booking checklist and
+//       alternatives — which nothing downstream reads, so they are written
+//       alongside the days instead of ahead of them;
+//   2.  one call per day writing that day's prose, in parallel.
+// The wall clock is research + plan + max(review + slowest day, details).
+// Folding 1b into 1a, as this once did, put ~4k output tokens of budget and
+// checklist on the critical path and the plan call alone took ~77s of the
+// 150s budget — so every prompt addition pushed requests into the kill.
 
 // A user-turn content block (text, image, or a text block carrying a cache
 // breakpoint). Shapes are the Anthropic Messages API's, not ours to narrow.
@@ -551,7 +558,7 @@ type ContentBlock = Record<string, unknown>;
 const TRIP_PLAN_TOOL = {
   name: "emit_trip_plan",
   description:
-    "Record the trip-level plan and the per-day roster. This is pass 1: it does NOT contain the written-out days.",
+    "Record the per-day roster and the stays. This is pass 1: it does NOT contain the written-out days, the summary, the budget, flights or the booking checklist.",
   input_schema: {
     type: "object",
     properties: {
@@ -567,14 +574,30 @@ const TRIP_PLAN_TOOL = {
         description:
           "Write this FIRST. One entry per day of the trip: dayNumber, title, location, area (the one neighborhood/zone the day clusters in), anchors (2-4 short named activities from the research that define the day, each with a word on where it sits), optional transitNote, and a dining object mapping Morning/Afternoon/Evening to the assigned restaurant names. Every restaurant name and every anchor across the whole array must be different, except a stay's own dining room.",
       },
+      accommodation: { type: "array", description: "The accommodation array from the schema." },
+      notes: {
+        type: "array",
+        description: "Optional. Short sentences the traveler must accept that come from how the days were planned (e.g. a shortfall of named restaurants somewhere). They are added to summary.assumptions.",
+      },
+    },
+    required: ["dayPlan", "accommodation"],
+  },
+};
+
+const TRIP_DETAILS_TOOL = {
+  name: "emit_trip_details",
+  description:
+    "Record the trip-level details around an already-planned trip: summary, budget, flights, bookingChecklist and alternatives. Not the days and not the stays.",
+  input_schema: {
+    type: "object",
+    properties: {
       summary: { type: "object", description: "The summary object from the schema." },
       budget: { type: "object", description: "The budget object from the schema." },
       flights: { type: "object", description: "The flights object from the schema." },
-      accommodation: { type: "array", description: "The accommodation array from the schema." },
       bookingChecklist: { type: "array", description: "The bookingChecklist array from the schema." },
       alternatives: { type: "array", description: "The alternatives array from the schema." },
     },
-    required: ["dayPlan", "summary"],
+    required: ["summary", "budget", "flights", "bookingChecklist"],
   },
 };
 
@@ -593,18 +616,17 @@ const DAYS_TOOL = {
   },
 };
 
-const ITINERARY_TOOLS = [TRIP_PLAN_TOOL, DAYS_TOOL];
+const ITINERARY_TOOLS = [TRIP_PLAN_TOOL, TRIP_DETAILS_TOOL, DAYS_TOOL];
 
 // Supabase kills the isolate at 150s of wall clock. Everything optional has to
 // know how much of that is already gone, because the failure mode is not a
 // slower itinerary — it is no itinerary at all, mid-stream.
 const WALL_CLOCK_BUDGET_MS = 150_000;
 // The plan review costs ~11s and only earns that back if the days it comments
-// on actually get written. Measured: research ~32s + plan ~77s put a normal
-// request at ~110s here, and the cutoff sat at 115s. The roster now also
-// carries per-day area + anchors (~45 output tokens/day, ≈ +5s on a typical
-// trip), so the cutoff moves down by the same margin: a request that arrives
-// late skips the review rather than gambling the days against the 150s kill.
+// on actually get written. Set when the plan call still carried the budget,
+// flights and checklist (research ~32s + plan ~77s ≈ 110s); with those moved
+// off the critical path a normal request reaches the review well before this,
+// so it now only trips on a request whose research ran very long.
 const REVIEW_BUDGET_CUTOFF_MS = 108_000;
 // Map pin lookups run as each day slice lands, which on a normal request is
 // past 135s (production logs: every slice of every trip): the days are
@@ -618,6 +640,11 @@ const GEOCODE_SLICE_BUDGET_MS = 8_000;
 const GEOCODE_STOP_MS = WALL_CLOCK_BUDGET_MS - 5_000;
 const geocodeDeadline = (requestStart: number) =>
   Math.min(Date.now() + GEOCODE_SLICE_BUDGET_MS, requestStart + GEOCODE_STOP_MS);
+// When the stream must be closed no matter what is still in flight: the
+// itinerary is finished with whatever days exist (the rest marked for
+// regeneration) rather than cut off mid-JSON by the kill. Same moment the map
+// pin lookups stop, so a day whose text is written is never dropped for pins.
+const FINISH_BY_MS = GEOCODE_STOP_MS;
 
 type AnthropicJsonResult = {
   data: Record<string, unknown>;
@@ -1884,7 +1911,7 @@ Create a comprehensive, well-researched travel itinerary based on these preferen
 
 ## THIS CALL: PLAN ONLY — DO NOT WRITE THE DAYS
 
-The itinerary is written in two passes and this is pass 1. A separate pass writes each day's activities and dining prose, so do NOT produce a "days" array here.
+The itinerary is written in passes and this is pass 1: the day roster and the stays. Separate passes write each day's activities and dining prose, and the summary, budget, flights, booking checklist and alternatives — so do NOT produce a "days" array, a summary, a budget, flights, a bookingChecklist or alternatives here.
 
 Call the \`emit_trip_plan\` tool. Its input takes these fields — and **there is NO "days" key**: writing out the days here is the one thing this pass must not do.
 
@@ -1904,15 +1931,11 @@ Call the \`emit_trip_plan\` tool. Its input takes these fields — and **there i
       }
     }
   ],
-  "summary": { ... },
-  "budget": { ... },
-  "flights": { ... },
   "accommodation": [ ... ],
-  "bookingChecklist": [ ... ],
-  "alternatives": [ ... ]
+  "notes": [ ... ]
 }
 
-summary, budget, flights, accommodation, bookingChecklist and alternatives follow the schema and the strict rules in the system prompt exactly.
+accommodation follows the schema and the strict rules in the system prompt exactly. notes is optional: short sentences the traveler must accept that come from how you planned the days.
 
 **dayPlan replaces the "days" array for this pass:**
 - One entry per day of the trip. The number of entries IS the trip length — decide it from the duration constraints above.
@@ -1921,7 +1944,7 @@ summary, budget, flights, accommodation, bookingChecklist and alternatives follo
 - **anchors are the 2-4 activities that define the day** — short names copied from the research, each with a word on where it sits (e.g. "Jerónimos cloisters, Belém"). THIS IS ALSO WHERE ACTIVITY UNIQUENESS IS DECIDED: the day passes cannot see each other's days, so an activity that anchors two days will be written twice. Before finishing, read back over the whole array exactly as with restaurants — no anchor may repeat across days, and every anchor must sit in or near its day's area.
 - **dining holds the ASSIGNED RESTAURANT NAMES for that day's three periods — names only.** No descriptions, no prices, no URLs; pass 2 writes those from the research.
 - **EVERY ENTRY MUST BE A REAL ESTABLISHMENT'S PROPER NAME, copied from the research.** "Ristorante Il Cavatappi", "Osteria del Beccaccino", "Bar Il Molo" are names. "Trattoria in Varenna village", "Dinner at a lakeside ristorante", "a family-run osteria", "Lakefront café" are CATEGORY DESCRIPTIONS, not names. A category description is never acceptable — not as a top pick, not as a second option, not to complete a day. It is the same failure as inventing a restaurant, and it is worse than leaving the slot empty, because the traveler is handed a search box instead of a table.
-- **RUNNING OUT OF NAMES IS AN ACCEPTABLE OUTCOME. PADDING IS NOT.** If the research does not contain enough named establishments to fill every period, leave the extra periods out — give an empty array, or omit the period key. A trip with nine real named restaurants and twelve empty slots is correct. A trip with twenty-one filled slots where half are categories is a failure. Note the shortfall in summary.assumptions.
+- **RUNNING OUT OF NAMES IS AN ACCEPTABLE OUTCOME. PADDING IS NOT.** If the research does not contain enough named establishments to fill every period, leave the extra periods out — give an empty array, or omit the period key. A trip with nine real named restaurants and twelve empty slots is correct. A trip with twenty-one filled slots where half are categories is a failure. Note the shortfall in notes.
 ${hasPlacesDining ? `- **THE RESEARCH INCLUDES A "DINING FROM GOOGLE MAPS" SECTION** with confirmed-operating places grouped by city and meal period. Draw on it directly — its Breakfast lists exist precisely because web articles skip breakfast. For any day spent in a city that section covers, fill every period with a real name from it or from the web research; an empty period there is a shortfall, not caution. Leave a period empty only where the traveler is genuinely out of reach of restaurants — a hut, a boat, a remote trail — or the lists for that place are exhausted.
 - **CHOOSE DINING FOR FIT, NOT FAME.** Each Maps list labels its entries well-known or quieter find. Do not default to the most-reviewed name: match the traveler's food & drink preferences and the trip's character, and where a quieter find or a place from the web research fits as well as the obvious pick, take it — the traveler could have found the famous one in a two-second Maps search; the quieter one is the recommendation they came for. Use the well-known names where reliability is what the day needs: the first meal after landing, a night when everything else is closed, a group that wants safe.` : ''}
 - Give 1 or 2 names per period. The first is the top pick. Add a second ONLY when a real, separate alternative exists within reach of where the traveler actually is at that hour — one real option beats two where the second is filler.
@@ -1933,6 +1956,34 @@ ${hasPlacesDining ? `- **THE RESEARCH INCLUDES A "DINING FROM GOOGLE MAPS" SECTI
 
 Put all of this in the \`emit_trip_plan\` tool call. Do not write the itinerary out as text.`;
 
+    // ── Pass 1b: the trip details ──────────────────────────────────────────
+    // Started the moment the plan lands and run alongside the review and the
+    // day writers. It sees the finished roster and stays, so the budget prices
+    // the stays actually chosen and the checklist books what the days
+    // actually contain.
+    const buildDetailsInstruction = (plan: { roster: unknown; accommodation: unknown; dayCount: number }) => `${userPrompt}
+
+## THIS CALL: TRIP DETAILS — PASS 1B
+
+This trip is already planned: its ${plan.dayCount} days and its stays are below and are FIXED. Do not re-plan them, and do not write days, a dayPlan or accommodation. This call writes everything around them.
+
+<day_roster>
+${JSON.stringify(plan.roster)}
+</day_roster>
+
+<accommodation>
+${JSON.stringify(plan.accommodation ?? [])}
+</accommodation>
+
+Call the \`emit_trip_details\` tool with these fields, each following the schema and the strict rules in the system prompt exactly:
+- **summary** — duration is ${plan.dayCount} day${plan.dayCount === 1 ? "" : "s"}. highlights are the trip's top experiences, taken from the roster above. assumptions holds the constraints the traveler must accept from the research (bookings, conditions, conflicts the research reported).
+- **budget** — price the Accommodation line from the stays above for the nights the roster spends in each place, and Activities from what the roster actually does. budget.total and summary.totalBudget must agree.
+- **flights** — ${noFlight ? "no flight is needed: set skip to true and options to []." : "routed to where day 1 begins and home from where the last day ends."}
+- **bookingChecklist** — what in THIS plan has a real lead time: the stays above, ${noFlight ? "" : "flights, "}and any anchor or restaurant in the roster that the research says needs booking, a permit or a reservation.
+- **alternatives** — additions that fit around this plan without replacing a day.
+
+Put all of this in the \`emit_trip_details\` tool call. Do not write it out as text.`;
+
     type DayPlanEntry = {
       dayNumber?: number;
       title?: string;
@@ -1942,7 +1993,12 @@ Put all of this in the \`emit_trip_plan\` tool call. Do not write the itinerary 
       transitNote?: string;
       dining?: Record<string, string[]>;
     };
-    type Skeleton = Record<string, unknown> & { dayPlan?: DayPlanEntry[]; days?: unknown[] };
+    type Skeleton = Record<string, unknown> & {
+      dayPlan?: DayPlanEntry[];
+      days?: unknown[];
+      accommodation?: unknown;
+      notes?: unknown;
+    };
 
     // ── Stream plumbing ─────────────────────────────────────────────────────
     // The response goes back before any model work starts, so the client's
@@ -1978,6 +2034,7 @@ Put all of this in the \`emit_trip_plan\` tool call. Do not write the itinerary 
       const modelStart = Date.now();
       const failedDays: number[] = [];
       let skeletonTokens = 0;
+      let detailsTokens = 0;
       let sliceTokens = 0;
       let sliceCount = 0;
       let dayCount = 0;
@@ -2071,7 +2128,10 @@ Put all of this in the \`emit_trip_plan\` tool call. Do not write the itinerary 
       // itself, so the day writers and the persisted copy both see the safe
       // version, and the traveler is told which area was steered away from.
       // Returns the names that were removed, so a meal at a hotel that is no
-      // longer in the plan can be taken out too.
+      // longer in the plan can be taken out too. What the traveler is told
+      // about the change goes to stayNotes, which ends up in
+      // summary.assumptions (the summary is written by another pass).
+      const stayNotes: string[] = [];
       const checkStays = async (current: Skeleton): Promise<Set<string>> => {
         const { accommodation, changes } = await checkStaySafety({
           accommodation: current.accommodation,
@@ -2088,10 +2148,72 @@ Put all of this in the \`emit_trip_plan\` tool call. Do not write the itinerary 
         });
         if (changes.length === 0) return new Set();
         current.accommodation = accommodation;
-        const summary = (current.summary ?? {}) as Record<string, unknown>;
-        const existing = Array.isArray(summary.assumptions) ? summary.assumptions : [];
-        current.summary = { ...summary, assumptions: [...existing, ...describeChanges(changes)] };
+        stayNotes.push(...describeChanges(changes));
         return new Set(changes.map(c => c.removed.trim().toLowerCase()));
+      };
+
+      // Pass 1b. Never rejects — it is awaited only after the days, and an
+      // unhandled rejection in the meantime would take the isolate down. null
+      // means it failed; the tail then ships a minimal, renderable stand-in.
+      const runDetails = (plan: { roster: unknown; accommodation: unknown; dayCount: number }) => {
+        const start = Date.now();
+        return callAnthropicJson({
+          apiKey: ANTHROPIC_API_KEY,
+          system: systemBlocks,
+          // The inspiration images shape the summary's vibe and highlights,
+          // as they did when the plan call wrote the summary.
+          userContent: [...researchBlocks, ...mediaBlocks, { type: "text", text: buildDetailsInstruction(plan) }],
+          toolName: TRIP_DETAILS_TOOL.name,
+          maxTokens: 6000,
+          label: "trip_details",
+        }).then(result => {
+          timings.trip_details = Date.now() - start;
+          detailsTokens = result.outputTokens;
+          costs.addAnthropic("trip_details", MODEL, result.usage);
+          console.log(`[timing] trip_details: ${timings.trip_details}ms`);
+          return result.data;
+        }, err => {
+          console.error("[split] trip details pass failed — shipping a minimal summary:", err);
+          return null;
+        });
+      };
+
+      // The details as they ship: the pass's answer (or a stand-in when it
+      // failed or ran out of time), the plan's stays, the notes collected
+      // along the way, and the research sources. Keys in the order the
+      // single-call schema writes them.
+      const buildFullTail = async (
+        detailsPromise: Promise<Record<string, unknown> | null>,
+        current: Skeleton,
+        dayCountForFallback: number,
+        extraNotes: string[],
+      ): Promise<Record<string, unknown>> => {
+        const settled = await settleBy(detailsPromise, t0 + FINISH_BY_MS);
+        if (!settled.ok && settled.timedOut) {
+          console.error(`[split] trip details not ready by ${Math.round(FINISH_BY_MS / 1000)}s — shipping a minimal summary`);
+        }
+        const planNotes = Array.isArray(current.notes)
+          ? current.notes.filter((n): n is string => typeof n === "string" && n.trim().length > 0).slice(0, 4)
+          : [];
+        const details = completeTripDetails(
+          settled.ok ? settled.value : null,
+          {
+            destination: resolvedCities.join(", ") || "Your trip",
+            dayCount: dayCountForFallback,
+            noFlight: !!noFlight,
+          },
+          [...planNotes, ...stayNotes, ...extraNotes],
+        );
+        const fullTail: Record<string, unknown> = {
+          summary: details.summary,
+          budget: details.budget,
+          flights: details.flights,
+          accommodation: Array.isArray(current.accommodation) ? current.accommodation : [],
+          bookingChecklist: details.bookingChecklist,
+        };
+        if (details.alternatives !== undefined) fullTail.alternatives = details.alternatives;
+        if (researchSources.length) fullTail.sources = researchSources;
+        return fullTail;
       };
 
       // Pass 1. Returns null when the plan can't be produced or parsed, which
@@ -2180,10 +2302,21 @@ Put all of this in the \`emit_trip_plan\` tool call. Do not write the itinerary 
           return;
         }
 
-        // The plan pass wrote the finished days rather than a roster. Emit them
-        // and stop — there is nothing left for pass 2 to do, and this costs one
-        // call instead of the two the fallback used to spend.
+        // Pass 1b starts now, on the plan as written, and runs alongside
+        // everything below. It is only awaited when the tail is emitted.
         const skeletonDays = Array.isArray(skeleton.days) ? skeleton.days : [];
+        const planForDetails = (skeleton.dayPlan?.length ?? 0) > 0 ? skeleton.dayPlan! : skeletonDays.map((d, i) => {
+          const day = (d ?? {}) as Record<string, unknown>;
+          return { dayNumber: i + 1, title: day.title, location: day.location, transitNote: day.transitNote };
+        });
+        const detailsPromise = runDetails({
+          roster: planForDetails,
+          accommodation: skeleton.accommodation,
+          dayCount: planForDetails.length,
+        });
+
+        // The plan pass wrote the finished days rather than a roster. Emit them
+        // and stop — there is nothing left for pass 2 to do.
         if ((skeleton.dayPlan?.length ?? 0) === 0 && skeletonDays.length > 0) {
           const removedStays = await checkStays(skeleton);
           if (removedStays.size > 0) {
@@ -2195,11 +2328,7 @@ Put all of this in the \`emit_trip_plan\` tool call. Do not write the itinerary 
               }
             }
           }
-          const fullTail: Record<string, unknown> = {};
-          for (const key of ["summary", "budget", "flights", "accommodation", "bookingChecklist", "alternatives"]) {
-            if (skeleton[key] !== undefined) fullTail[key] = skeleton[key];
-          }
-          if (researchSources.length) fullTail.sources = researchSources;
+          const fullTail = await buildFullTail(detailsPromise, skeleton, skeletonDays.length, []);
 
           // Preview tiers: days past the free limit exist here in full, so the
           // real content is persisted privately and only title-level
@@ -2252,6 +2381,7 @@ Put all of this in the \`emit_trip_plan\` tool call. Do not write the itinerary 
             mode: "skeleton_complete",
             day_count: skeletonDays.length,
             skeleton_output_tokens: skeletonTokens,
+            details_output_tokens: detailsTokens,
             output_chars: emitted.length,
             theme: themeVariant?.id ?? "default",
             grounded: hasGroundedResearch,
@@ -2485,9 +2615,11 @@ or
         // The whole roster goes to every slice: each one needs to know which
         // names belong to other days so it does not reach for them.
         const rosterJson = JSON.stringify(roster);
+        // The summary is being written in parallel by pass 1b, so the day
+        // writers get the stays and the planner's notes.
         const sharedPlanJson = JSON.stringify({
-          summary: skeleton.summary,
           accommodation: skeleton.accommodation,
+          ...(Array.isArray(skeleton.notes) && skeleton.notes.length ? { notes: skeleton.notes } : {}),
         });
 
         // ── Pass 2: the days, in parallel ─────────────────────────────────
@@ -2517,7 +2649,10 @@ or
             deadline: geocodeDeadline(t0),
           },
         );
-        const slicePromises = slices.map(dayNumbers => limit(async () => {
+        // Two promises per slice: the written days, and the same days once
+        // their map pins are looked up. Pins are a nicety; if they are still
+        // running at the deadline the written days ship without them.
+        const writtenPromises = slices.map(dayNumbers => limit(async () => {
           const label = `day${dayNumbers.join("+")}`;
           const sliceInstruction = buildSliceInstruction({
             userPrompt,
@@ -2542,10 +2677,6 @@ or
           costs.addAnthropic(`day_slice_${label}`, MODEL, result.usage);
           const parsed = result.data as { days?: unknown[] };
           return { days: Array.isArray(parsed.days) ? parsed.days : [], tokens: result.outputTokens };
-        }).then(async value => {
-          // Outside the limiter: a slot belongs to a model call, not a lookup.
-          await pinSlice(value.days);
-          return value;
         }).then(
           value => ({ ok: true as const, value }),
           // Settled at creation, not at await. Every slice starts at once but
@@ -2554,6 +2685,13 @@ or
           // surfaces as an unhandled rejection and takes the isolate down.
           (error: unknown) => ({ ok: false as const, error }),
         ));
+        // Outside the limiter: a slot belongs to a model call, not a lookup.
+        const pinnedPromises = writtenPromises.map(written => written.then(async settled => {
+          if (settled.ok) {
+            try { await pinSlice(settled.value.days); } catch (err) { console.error("[geocode] slice pins failed:", err); }
+          }
+          return settled;
+        }));
 
         // ── Assemble and emit in order ────────────────────────────────────
         // Days are awaited in trip order even though they complete out of
@@ -2586,10 +2724,19 @@ or
 
         await emit('{"days":[');
 
-        for (let i = 0; i < slicePromises.length; i++) {
+        for (let i = 0; i < slices.length; i++) {
           const dayNumbers = slices[i];
           let produced: Record<string, unknown>[] = [];
-          const settled = await slicePromises[i];
+          // Bounded by the wall clock: a slice whose text is still being
+          // written at FINISH_BY_MS becomes a placeholder, so the itinerary
+          // closes properly instead of being cut off mid-JSON by the kill. A
+          // slice that is written but still pinning ships as written.
+          let timed = await settleBy(pinnedPromises[i], t0 + FINISH_BY_MS);
+          if (!timed.ok) timed = await settleBy(writtenPromises[i], 0);
+          if (!timed.ok) console.error(`[slice] ${dayNumbers.join("+")} not written by ${Math.round(FINISH_BY_MS / 1000)}s`);
+          const settled = timed.ok
+            ? timed.value
+            : { ok: false as const, error: new Error(`not finished by ${Math.round(FINISH_BY_MS / 1000)}s`) };
           if (settled.ok) {
             sliceTokens += settled.value.tokens;
             produced = settled.value.days as Record<string, unknown>[];
@@ -2647,30 +2794,15 @@ or
           await emit(`${assembledDays.length > 1 ? "," : ""}${JSON.stringify(day)}`);
         }
 
-        // Everything the skeleton produced, written after the days so the
-        // failure note below can go into summary.assumptions directly.
-        // fullTail is the unredacted version, persisted privately for resume;
-        // tail is what actually ships.
-        const fullTail: Record<string, unknown> = {};
-        for (const key of ["summary", "budget", "flights", "accommodation", "bookingChecklist", "alternatives"]) {
-          if (skeleton[key] !== undefined) fullTail[key] = skeleton[key];
-        }
-        if (researchSources.length) fullTail.sources = researchSources;
-
-        // Name the gap where the traveler will actually read it, rather than
-        // shipping a blank day with no explanation.
-        if (failedDays.length > 0) {
-          const summary = (fullTail.summary ?? {}) as Record<string, unknown>;
-          const existing = Array.isArray(summary.assumptions) ? summary.assumptions : [];
-          const plural = failedDays.length > 1;
-          fullTail.summary = {
-            ...summary,
-            assumptions: [
-              ...existing,
-              `Day${plural ? "s" : ""} ${failedDays.join(", ")} could not be generated — regenerate the itinerary to fill ${plural ? "them" : "it"} in.`,
-            ],
-          };
-        }
+        // The trip details, written after the days so the failure note below
+        // can go into summary.assumptions directly. fullTail is the
+        // unredacted version, persisted privately for resume; tail is what
+        // actually ships. Name a failed day where the traveler will actually
+        // read it, rather than shipping a blank day with no explanation.
+        const plural = failedDays.length > 1;
+        const fullTail = await buildFullTail(detailsPromise, skeleton, roster.length, failedDays.length > 0
+          ? [`Day${plural ? "s" : ""} ${failedDays.join(", ")} could not be generated — regenerate the itinerary to fill ${plural ? "them" : "it"} in.`]
+          : []);
 
         const tail: Record<string, unknown> = { ...fullTail };
         if (tier !== "full") {
@@ -2697,8 +2829,9 @@ or
           slice_count: sliceCount,
           day_count: dayCount,
           skeleton_output_tokens: skeletonTokens,
+          details_output_tokens: detailsTokens,
           slice_output_tokens: sliceTokens,
-          output_tokens: skeletonTokens + sliceTokens,
+          output_tokens: skeletonTokens + detailsTokens + sliceTokens,
           output_chars: emitted.length,
           failed_days: failedDays,
           theme: themeVariant?.id ?? "default",
