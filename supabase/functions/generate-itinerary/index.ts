@@ -558,7 +558,7 @@ type ContentBlock = Record<string, unknown>;
 const TRIP_PLAN_TOOL = {
   name: "emit_trip_plan",
   description:
-    "Record the per-day roster and the stays. This is pass 1: it does NOT contain the written-out days, the summary, the budget, flights or the booking checklist.",
+    "Record the per-day roster and where the traveler sleeps. This is pass 1: it does NOT contain the written-out days, the hotel options, the summary, the budget, flights or the booking checklist.",
   input_schema: {
     type: "object",
     properties: {
@@ -574,13 +574,16 @@ const TRIP_PLAN_TOOL = {
         description:
           "Write this FIRST. One entry per day of the trip: dayNumber, title, location, area (the one neighborhood/zone the day clusters in), anchors (2-4 short named activities from the research that define the day, each with a word on where it sits), optional transitNote, and a dining object mapping Morning/Afternoon/Evening to the assigned restaurant names. Every restaurant name and every anchor across the whole array must be different, except a stay's own dining room.",
       },
-      accommodation: { type: "array", description: "The accommodation array from the schema." },
+      stays: {
+        type: "array",
+        description: "Where the traveler sleeps, one entry per base in trip order: location, nights, area (the neighborhood to stay in, chosen to suit the days spent there), and fixedStay — the name of the hut, lodge, camp, boat or hotel — ONLY when the trip must sleep at one specific place (nothing else within reach, or meals included). Nights add up to the trip's nights.",
+      },
       notes: {
         type: "array",
         description: "Optional. Short sentences the traveler must accept that come from how the days were planned (e.g. a shortfall of named restaurants somewhere). They are added to summary.assumptions.",
       },
     },
-    required: ["dayPlan", "accommodation"],
+    required: ["dayPlan", "stays"],
   },
 };
 
@@ -617,7 +620,19 @@ const DAYS_TOOL = {
   },
 };
 
-const ITINERARY_TOOLS = [TRIP_PLAN_TOOL, TRIP_DETAILS_TOOL, DAYS_TOOL];
+const STAYS_TOOL = {
+  name: "emit_stays",
+  description: "Record the places to stay for each base of an already-planned trip.",
+  input_schema: {
+    type: "object",
+    properties: {
+      accommodation: { type: "array", description: "The accommodation array from the schema, one entry per base." },
+    },
+    required: ["accommodation"],
+  },
+};
+
+const ITINERARY_TOOLS = [TRIP_PLAN_TOOL, TRIP_DETAILS_TOOL, DAYS_TOOL, STAYS_TOOL];
 
 // Supabase kills the isolate at 150s of wall clock. Everything optional has to
 // know how much of that is already gone, because the failure mode is not a
@@ -1912,7 +1927,7 @@ Create a comprehensive, well-researched travel itinerary based on these preferen
 
 ## THIS CALL: PLAN ONLY — DO NOT WRITE THE DAYS
 
-The itinerary is written in passes and this is pass 1: the day roster and the stays. Separate passes write each day's activities and dining prose, and the summary, budget, flights, booking checklist and alternatives — so do NOT produce a "days" array, a summary, a budget, flights, a bookingChecklist or alternatives here.
+The itinerary is written in passes and this is pass 1: the day roster and where the traveler sleeps. Separate passes write each day's activities and dining prose, the hotel options for each base, and the summary, budget, flights, booking checklist and alternatives — so do NOT produce a "days" array, hotel options, a summary, a budget, flights, a bookingChecklist or alternatives here.
 
 Call the \`emit_trip_plan\` tool. Its input takes these fields — and **there is NO "days" key**: writing out the days here is the one thing this pass must not do.
 
@@ -1932,11 +1947,13 @@ Call the \`emit_trip_plan\` tool. Its input takes these fields — and **there i
       }
     }
   ],
-  "accommodation": [ ... ],
+  "stays": [
+    { "location": "Ponta Delgada", "nights": 5, "area": "old town near the marina" }
+  ],
   "notes": [ ... ]
 }
 
-accommodation follows the schema and the strict rules in the system prompt exactly. notes is optional: short sentences the traveler must accept that come from how you planned the days.
+**stays decides where the traveler sleeps; a later pass picks the hotels within it.** One entry per base, in trip order, nights adding up to the trip's nights, matching the days' locations. area is the safe, established neighborhood that suits the days spent there — never one the research calls unsafe. Set fixedStay (the establishment's name) only when the trip must sleep at one specific place — a hut, refuge, lodge, camp, boat, or a hotel where meals are included or nothing else is within reach — and use that same name wherever the dayPlan has the traveler eat there. notes is optional: short sentences the traveler must accept that come from how you planned the days.
 
 **dayPlan replaces the "days" array for this pass:**
 - One entry per day of the trip. The number of entries IS the trip length — decide it from the duration constraints above.
@@ -1996,6 +2013,28 @@ ${detailsFields(part, plan)}
 
 Put this in the \`emit_trip_details\` tool call. Do not write it out as text.`;
 
+    // ── Pass 1c: the places to stay ────────────────────────────────────────
+    // The plan decides where the traveler sleeps; this writes the hotel and
+    // rental options for those bases. Off the plan's critical path: it runs
+    // alongside the review and the day writers.
+    const buildStaysInstruction = (plan: { roster: unknown; stays: unknown }) => `${userPrompt}
+
+## THIS CALL: PLACES TO STAY — PASS 1C
+
+This trip is already planned: its days and where the traveler sleeps are below and are FIXED. Do not re-plan them, and do not write days, a summary, a budget, flights or a checklist.
+
+<day_roster>
+${JSON.stringify(plan.roster)}
+</day_roster>
+
+<stays>
+${JSON.stringify(plan.stays ?? [])}
+</stays>
+
+Call the \`emit_stays\` tool with the "accommodation" array: exactly one entry per base above, in the same order, with the same location and nights, following the accommodation schema and every strict rule in the system prompt (safe areas, hotels and vacation rentals, the traveler's budget and group). Choose options in or beside each base's area, close to where its days are spent. Where a base has a fixedStay, that establishment is the primary option.
+
+Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
+
     type DayPlanEntry = {
       dayNumber?: number;
       title?: string;
@@ -2009,6 +2048,7 @@ Put this in the \`emit_trip_details\` tool call. Do not write it out as text.`;
       dayPlan?: DayPlanEntry[];
       days?: unknown[];
       accommodation?: unknown;
+      stays?: unknown;
       notes?: unknown;
     };
 
@@ -2151,7 +2191,7 @@ Put this in the \`emit_trip_details\` tool call. Do not write it out as text.`;
       const stayNotes: string[] = [];
       const checkStays = async (current: Skeleton): Promise<Set<string>> => {
         const { accommodation, changes } = await checkStaySafety({
-          accommodation: current.accommodation,
+          accommodation: current.accommodation, // set by runStays
           destination: resolvedCities.join(", ") || "the destination",
           research: accommodationResearch?.content ?? "",
           travelersLabel,
@@ -2169,12 +2209,58 @@ Put this in the \`emit_trip_details\` tool call. Do not write it out as text.`;
         return new Set(changes.map(c => c.removed.trim().toLowerCase()));
       };
 
+      // Pass 1c. Writes the hotel options for the plan's bases (or keeps the
+      // ones the plan wrote itself), then runs the safety check on them.
+      // Never rejects: resolves to the names the check removed, or null when
+      // no places to stay could be produced. Sets current.accommodation.
+      const removedStayNames = new Set<string>();
+      const runStays = async (current: Skeleton, roster: unknown): Promise<Set<string> | null> => {
+        try {
+          if (!(Array.isArray(current.accommodation) && current.accommodation.length > 0)) {
+            const start = Date.now();
+            const result = await callAnthropicJson({
+              apiKey: ANTHROPIC_API_KEY,
+              system: systemBlocks,
+              userContent: [...researchBlocks, { type: "text", text: buildStaysInstruction({ roster, stays: current.stays }) }],
+              toolName: STAYS_TOOL.name,
+              maxTokens: 6000,
+              label: "stays",
+            });
+            timings.stays = Date.now() - start;
+            costs.addAnthropic("stays", MODEL, result.usage);
+            console.log(`[timing] stays: ${timings.stays}ms`);
+            const acc = (result.data as { accommodation?: unknown }).accommodation;
+            if (!Array.isArray(acc) || acc.length === 0) throw new Error("emit_stays returned no accommodation");
+            current.accommodation = acc;
+          }
+          void beacon("stays_written");
+          const removed = await checkStays(current);
+          for (const n of removed) removedStayNames.add(n);
+          void beacon("stays_checked");
+          return removed;
+        } catch (err) {
+          console.error("[split] places to stay failed — shipping without them:", err);
+          void beacon("stays_failed");
+          return null;
+        }
+      };
+
       // Pass 1b, one promise per part. None rejects — they are awaited only
       // after the days, and an unhandled rejection in the meantime would take
       // the isolate down. null means that part failed; the tail then ships a
       // renderable stand-in for it.
-      const runDetails = (plan: { roster: unknown; accommodation: unknown; dayCount: number }) =>
-        DETAILS_PARTS.map(part => {
+      // The overview needs only the plan; the costs and the bookings price and
+      // book the stays, so they start once the checked hotels exist (or with
+      // the plan's stays outline if the hotels pass failed).
+      const runDetails = (
+        plan: { roster: unknown; stays: unknown; dayCount: number },
+        staysReady: Promise<unknown>,
+        current: Skeleton,
+      ) =>
+        DETAILS_PARTS.map(async part => {
+          if (part !== "overview") await staysReady;
+          const accommodation = Array.isArray(current.accommodation) && current.accommodation.length
+            ? current.accommodation : plan.stays;
           const start = Date.now();
           const label = `trip_details_${part}`;
           return callAnthropicJson({
@@ -2185,7 +2271,7 @@ Put this in the \`emit_trip_details\` tool call. Do not write it out as text.`;
             userContent: [
               ...researchBlocks,
               ...(part === "overview" ? mediaBlocks : []),
-              { type: "text", text: buildDetailsInstruction(plan, part) },
+              { type: "text", text: buildDetailsInstruction({ ...plan, accommodation }, part) },
             ],
             toolName: TRIP_DETAILS_TOOL.name,
             maxTokens: 4000,
@@ -2210,10 +2296,17 @@ Put this in the \`emit_trip_details\` tool call. Do not write it out as text.`;
       // single-call schema writes them.
       const buildFullTail = async (
         detailsPromises: Promise<Record<string, unknown> | null>[],
+        staysPromise: Promise<Set<string> | null>,
         current: Skeleton,
         dayCountForFallback: number,
         extraNotes: string[],
       ): Promise<Record<string, unknown>> => {
+        const stays = await settleBy(staysPromise, t0 + FINISH_BY_MS);
+        const haveStays = stays.ok && stays.value !== null && Array.isArray(current.accommodation);
+        if (!haveStays) {
+          console.error(`[split] places to stay ${stays.ok ? "failed" : "not ready in time"}`);
+          extraNotes = ["The places to stay could not be prepared in time — regenerate this version to fill them in.", ...extraNotes];
+        }
         // Each part is taken if it is ready by the deadline; a late or failed
         // part is replaced on its own rather than costing the others.
         const settled = await Promise.all(detailsPromises.map(p => settleBy(p, t0 + FINISH_BY_MS)));
@@ -2239,7 +2332,7 @@ Put this in the \`emit_trip_details\` tool call. Do not write it out as text.`;
           summary: details.summary,
           budget: details.budget,
           flights: details.flights,
-          accommodation: Array.isArray(current.accommodation) ? current.accommodation : [],
+          accommodation: haveStays ? current.accommodation : [],
           bookingChecklist: details.bookingChecklist,
         };
         if (details.alternatives !== undefined) fullTail.alternatives = details.alternatives;
@@ -2342,16 +2435,17 @@ Put this in the \`emit_trip_details\` tool call. Do not write it out as text.`;
           const day = (d ?? {}) as Record<string, unknown>;
           return { dayNumber: i + 1, title: day.title, location: day.location, transitNote: day.transitNote };
         });
+        const staysPromise = runStays(skeleton, planForDetails);
         const detailsPromises = runDetails({
           roster: planForDetails,
-          accommodation: skeleton.accommodation,
+          stays: skeleton.stays,
           dayCount: planForDetails.length,
-        });
+        }, staysPromise, skeleton);
 
         // The plan pass wrote the finished days rather than a roster. Emit them
         // and stop — there is nothing left for pass 2 to do.
         if ((skeleton.dayPlan?.length ?? 0) === 0 && skeletonDays.length > 0) {
-          const removedStays = await checkStays(skeleton);
+          const removedStays = (await settleBy(staysPromise, t0 + FINISH_BY_MS)).ok ? removedStayNames : new Set<string>();
           if (removedStays.size > 0) {
             for (const day of skeletonDays as { periods?: { dining?: { name?: unknown }[] }[] }[]) {
               for (const period of day?.periods ?? []) {
@@ -2361,7 +2455,7 @@ Put this in the \`emit_trip_details\` tool call. Do not write it out as text.`;
               }
             }
           }
-          const fullTail = await buildFullTail(detailsPromises, skeleton, skeletonDays.length, []);
+          const fullTail = await buildFullTail(detailsPromises, staysPromise, skeleton, skeletonDays.length, []);
 
           // Preview tiers: days past the free limit exist here in full, so the
           // real content is persisted privately and only title-level
@@ -2560,9 +2654,9 @@ or
           }
         };
 
-        // Independent of each other — the review reads the day plan, the
-        // safety check the stays — so they share the wait.
-        const [planFindings, removedStays] = await Promise.all([reviewPlan(skeleton), checkStays(skeleton)]);
+        // The hotels and their safety check run alongside the review and the
+        // day writers (runStays); only the review gates the days.
+        const planFindings = await reviewPlan(skeleton);
         void beacon("review_done");
 
         const dayPlan = skeleton.dayPlan ?? [];
@@ -2582,23 +2676,13 @@ or
           dining: entry.dining && typeof entry.dining === "object" ? entry.dining : {},
         }));
 
-        // A meal at a stay the safety check removed would send the traveler
-        // back to the area it was removed from.
-        if (removedStays.size > 0) {
-          for (const day of roster) {
-            for (const period of Object.keys(day.dining)) {
-              const names = (day.dining as Record<string, unknown>)[period];
-              if (Array.isArray(names)) {
-                (day.dining as Record<string, unknown>)[period] =
-                  names.filter(n => !removedStays.has(String(n ?? "").trim().toLowerCase()));
-              }
-            }
-          }
-        }
-
         // Uniqueness is enforced here, not left to the model — see
-        // dedupeRosterDining. The stay's own dining room is exempt.
+        // dedupeRosterDining. A stay's own dining room is exempt: the plan
+        // names it as fixedStay wherever the traveler eats where they sleep.
         const lodgingNames = new Set<string>();
+        for (const stay of (Array.isArray(skeleton.stays) ? skeleton.stays : []) as { fixedStay?: unknown }[]) {
+          if (typeof stay?.fixedStay === "string" && stay.fixedStay.trim()) lodgingNames.add(stay.fixedStay.trim().toLowerCase());
+        }
         for (const loc of (skeleton.accommodation as { options?: { name?: string }[] }[] | undefined) ?? []) {
           for (const opt of loc?.options ?? []) {
             if (opt?.name) lodgingNames.add(opt.name.trim().toLowerCase());
@@ -2652,7 +2736,7 @@ or
         // The summary is being written in parallel by pass 1b, so the day
         // writers get the stays and the planner's notes.
         const sharedPlanJson = JSON.stringify({
-          accommodation: skeleton.accommodation,
+          stays: skeleton.stays,
           ...(Array.isArray(skeleton.notes) && skeleton.notes.length ? { notes: skeleton.notes } : {}),
         });
 
@@ -2807,6 +2891,16 @@ or
             } else {
               day = placeholderDay(dayNumber);
             }
+            // A meal at a stay the safety check removed would send the
+            // traveler back to the area it was removed from. The check runs
+            // alongside the day writers, so this uses what it has found so far.
+            if (removedStayNames.size > 0) {
+              for (const period of (day.periods as { dining?: { name?: unknown }[] }[] | undefined) ?? []) {
+                if (Array.isArray(period?.dining)) {
+                  period.dining = period.dining.filter(d => !removedStayNames.has(String(d?.name ?? "").trim().toLowerCase()));
+                }
+              }
+            }
             assembledDays.push(day);
             await emit(`${assembledDays.length > 1 ? "," : ""}${JSON.stringify(day)}`);
           }
@@ -2835,7 +2929,7 @@ or
         // actually ships. Name a failed day where the traveler will actually
         // read it, rather than shipping a blank day with no explanation.
         const plural = failedDays.length > 1;
-        const fullTail = await buildFullTail(detailsPromises, skeleton, roster.length, failedDays.length > 0
+        const fullTail = await buildFullTail(detailsPromises, staysPromise, skeleton, roster.length, failedDays.length > 0
           ? [`Day${plural ? "s" : ""} ${failedDays.join(", ")} could not be generated — regenerate the itinerary to fill ${plural ? "them" : "it"} in.`]
           : []);
 
