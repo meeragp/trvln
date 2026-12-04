@@ -61,7 +61,6 @@ interface TripInputFormProps {
    *  rather than one the traveler made. */
   onPreferencesChange: (preferences: TripPreferences, options?: { auto?: boolean }) => void;
   onGenerate: (pendingCity?: string) => void;
-  isGenerating: boolean;
   onFramesReady?: (frameUrls: string[], source: MediaSource) => void;
   isIdentifyingLocations?: boolean;
   /** True while what the traveler typed is being read */
@@ -268,7 +267,7 @@ function Row({ label, hint, htmlFor, children }: {
 }
 
 export function TripInputForm({
-  preferences, onPreferencesChange, onGenerate, isGenerating, onFramesReady,
+  preferences, onPreferencesChange, onGenerate, onFramesReady,
   isIdentifyingLocations, isReadingNotes, isFillingForm, onInspirationSettled, inferred, inferredFrom, inspirationSummary,
   destinationHints, onStepChange,
 }: TripInputFormProps) {
@@ -1061,17 +1060,11 @@ export function TripInputForm({
         <Button
           type="button"
           className="h-[52px] rounded-xl px-6 text-base font-semibold"
+          // Not locked while a trip is generating: the form only shows once the
+          // traveler has left that trip, and planning again supersedes it.
           onClick={() => onGenerate(undefined)}
-          disabled={isGenerating}
         >
-          {isGenerating ? (
-            <>
-              <Loader2 className="animate-spin" />
-              Crafting your trip…
-            </>
-          ) : (
-            <>Plan my trip <ArrowRight aria-hidden="true" /></>
-          )}
+          Plan my trip <ArrowRight aria-hidden="true" />
         </Button>
       </div>
     </div>

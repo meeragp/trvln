@@ -992,6 +992,17 @@ const Index = () => {
   }, [resetReadings]);
 
   const handleNewSearch = useCallback(() => {
+    // Starting over abandons any trip still generating or reconnecting, so it
+    // can't fill the cleared results back in later.
+    runIdRef.current += 1;
+    generationContextRef.current = null;
+    startedVariantsRef.current = new Set();
+    setIsGenerating(false);
+    setIsReconnecting(false);
+    setIsSuggestingThemes(false);
+    setIsAnalyzingMedia(false);
+    setLoadingVariants({});
+    clearPendingBatch();
     setPreferences(defaultPreferences);
     resetReadings();
     dismissedPlacesRef.current = new Set();
@@ -1850,7 +1861,6 @@ const Index = () => {
             preferences={preferences}
             onPreferencesChange={handleFormPreferencesChange}
             onGenerate={handleGenerate}
-            isGenerating={isGenerating}
             isIdentifyingLocations={isIdentifyingLocations}
             isReadingNotes={notesInFlight && notesPending}
             isFillingForm={isFillingForm}
