@@ -673,9 +673,12 @@ const Index = () => {
         : preferences.cities[0] ? `what we know about ${preferences.cities[0]}` : 'your inspiration';
   const inspirationSummary = mediaReading?.vibe?.summary || notesReading?.reading?.vibe?.summary || '';
 
-  const suggestThemes = useCallback(async (prefs: TripPreferences) => {
+  // With no destination in the preferences, the server waits for the one the
+  // batch's research pass picks, so every theme is set where its itinerary
+  // will actually be researched.
+  const suggestThemes = useCallback(async (prefs: TripPreferences, researchId: string) => {
     const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/suggest-themes`, {
-      method: "POST", headers: await getHeaders(), body: JSON.stringify({ preferences: prefs }),
+      method: "POST", headers: await getHeaders(), body: JSON.stringify({ preferences: prefs, researchId }),
     });
     if (!response.ok) { const e = await response.json().catch(() => ({})); throw new Error(e.error || "Failed to suggest themes"); }
     const data = await response.json();
@@ -1502,15 +1505,16 @@ const Index = () => {
       effectivePreferences = fillForm(effectivePreferences, targetsFor(mediaNow, notesNow?.reading, hintsRef.current));
       setPreferences(effectivePreferences);
 
-      // Themes and the shared research both depend only on the preferences, so
-      // they run together: the searches are the slow half and would otherwise
-      // wait on the theme call for nothing.
+      // Themes and the shared research start together: the searches are the
+      // slow half and would otherwise wait on the theme call for nothing. When
+      // no destination was given, the theme call waits only for the research
+      // pass to pick one, so the themes can't name somewhere else.
       const batchId = crypto.randomUUID();
       const researchId = crypto.randomUUID();
       const researchDone = researchTrip(effectivePreferences, batchId, researchId);
 
       setIsSuggestingThemes(true);
-      const themes = await suggestThemes(effectivePreferences);
+      const themes = await suggestThemes(effectivePreferences, researchId);
       if (themes.length === 0) throw new Error("No themes came back for this trip — try adding more detail");
       setIsSuggestingThemes(false);
       setItineraries(themes.map(t => ({ ...t, content: "" })));

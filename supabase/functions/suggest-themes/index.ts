@@ -1,7 +1,9 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { GROUP_SIZE_MAX, travelersLabelFor } from "../_shared/party.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
+import { type DestinationRow, waitForResolvedDestination } from "../_shared/research.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -42,8 +44,41 @@ const PreferencesSchema = z.object({
 
 const RequestSchema = z.object({
   preferences: PreferencesSchema,
+  // The batch's research-trip pass. With no destination in the preferences,
+  // the themes wait for the one it picks so they describe the same trip.
+  researchId: z.string().uuid().optional(),
 });
 
+const supabaseAdmin = createClient(
+  Deno.env.get("SUPABASE_URL") ?? "",
+  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+);
+
+// undefined: no row yet. null: the lookup failed.
+async function lookupDestination(researchId: string): Promise<DestinationRow | null | undefined> {
+  const { data, error } = await supabaseAdmin
+    .from("trip_research")
+    .select("status, created_at, destinations")
+    .eq("id", researchId)
+    .maybeSingle();
+  if (error) {
+    console.error("[themes] reading trip_research failed:", error.message);
+    return null;
+  }
+  return (data as DestinationRow | null) ?? undefined;
+}
+
+
+// All three themes are itineraries of one trip to one place. A theme named for
+// somewhere else ("Patagonian Wilderness Hike" on a trip to Oaxaca) is
+// researched and written for the trip's destination all the same, so its
+// itinerary contradicts its title.
+function destinationRule(destinations: string[] | null): string {
+  if (!destinations || destinations.length === 0) return "";
+  return `
+DESTINATION: This trip goes to ${destinations.join(", ")}. All three themes must be different ways to experience that destination and the places reachable from it on this trip. Never name, evoke, or depend on another country or region — no landmark, landscape, or cuisine from elsewhere in a theme's name or tagline.
+`;
+}
 
 serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -70,7 +105,7 @@ serve(async (req) => {
       );
     }
 
-    const { preferences } = validationResult.data;
+    const { preferences, researchId } = validationResult.data;
     console.log("Suggesting themes for preferences:", JSON.stringify(preferences, null, 2));
 
     const GOOGLE_API_KEY = Deno.env.get("GOOGLE_API_KEY");
@@ -101,6 +136,15 @@ serve(async (req) => {
       travelers,
       groupSize,
     } = preferences;
+
+    // Every variant is researched and written for the batch's one destination,
+    // so a theme set somewhere else produces an itinerary that contradicts its
+    // own title. When the traveler named no place, wait for the one
+    // research-trip chose and keep all three themes there.
+    const chosenDestination = cities.length === 0 && researchId
+      ? await waitForResolvedDestination(() => lookupDestination(researchId))
+      : null;
+    if (chosenDestination) console.log("Themes constrained to resolved destination:", chosenDestination);
 
     // Build budget labels
     const getBudgetLabel = (value: number) => {
@@ -153,7 +197,11 @@ serve(async (req) => {
     // Build context for theme suggestion with ALL user inputs
     const context = `
 ## INSPIRATION (Must-visit destinations)
-Destinations: ${cities?.length > 0 ? cities.join(", ") : "Not specified - suggest destinations"}
+Destinations: ${cities?.length > 0
+  ? cities.join(", ")
+  : chosenDestination
+    ? `${chosenDestination.join(", ")} (chosen for this traveler — the whole trip takes place here)`
+    : "Not specified - suggest destinations"}
 Media/screenshots uploaded: ${media?.length > 0 ? `${media.length} inspiration images/videos` : "None"}
 
 ## LOGISTICS
@@ -192,6 +240,7 @@ Examples of good theme variety:
 Example tagline: "Water, walls, and waterfront villages — the classic Boka Bay loop at an easy pace."
 
 The themes should feel tailored to THIS specific traveler, not generic.
+${destinationRule(chosenDestination)}
 
 Respond with ONLY a JSON array of 3 objects, each with "id" (snake_case), "name", "emoji", and "tagline" fields. No other text.`;
 

@@ -4,12 +4,16 @@ import {
   buildQuerySpecs,
   parseSharedResearch,
   parseTripReading,
+  readTrip,
   runResearch,
   THEME_SPECIFIC_KEY,
+  type DestinationRow,
+  type DestinationWaitLimits,
   type ResearchWaitLimits,
   type TimePhase,
   type TripReading,
   type TripResearchRow,
+  waitForResolvedDestination,
   waitForTripReading,
   waitForTripResearch,
 } from "./research.ts";
@@ -184,4 +188,69 @@ Deno.test("a variant waits for the shared searches and falls back if they never 
   assertEquals(await waitForTripResearch(sequence(row({ status: "reading", reading }), row({ status: "error" })), fast), null);
   assertEquals(await waitForTripResearch(sequence(row({ status: "reading", reading })), fast), null);
   assertEquals(await waitForTripResearch(sequence(undefined), fast), null);
+});
+
+const fastDestination: DestinationWaitLimits = { pollMs: 5, startGraceMs: 30, timeoutMs: 120, maxAgeMs: 60_000 };
+const destRow = (over: Partial<DestinationRow>): DestinationRow => ({
+  status: "pending", created_at: new Date().toISOString(), destinations: [], ...over,
+});
+const destSequence = (...rows: (DestinationRow | null | undefined)[]) => {
+  let i = 0;
+  return () => Promise.resolve(rows[Math.min(i++, rows.length - 1)]);
+};
+
+Deno.test("themes pick up the destination while the research row is still pending", async () => {
+  const lookup = destSequence(undefined, destRow({}), destRow({ destinations: ["Oaxaca, Mexico"] }));
+  assertEquals(await waitForResolvedDestination(lookup, fastDestination), ["Oaxaca, Mexico"]);
+});
+
+Deno.test("themes stop waiting for a destination that won't come", async () => {
+  // research-trip failed
+  assertEquals(await waitForResolvedDestination(destSequence(destRow({ status: "error" })), fastDestination), null);
+  // resolution failed: the reading was stored without a destination
+  assertEquals(await waitForResolvedDestination(destSequence(destRow({ status: "reading" })), fastDestination), null);
+  // research-trip never started
+  const start = Date.now();
+  assertEquals(await waitForResolvedDestination(destSequence(undefined), fastDestination), null);
+  assert(Date.now() - start < fastDestination.timeoutMs, "gave up at the start grace, not the full timeout");
+  // stuck in pending
+  assertEquals(await waitForResolvedDestination(destSequence(destRow({})), fastDestination), null);
+  // lookup failed
+  assertEquals(await waitForResolvedDestination(destSequence(null), fastDestination), null);
+  // stale
+  const old = new Date(Date.now() - 2 * fastDestination.maxAgeMs).toISOString();
+  assertEquals(await waitForResolvedDestination(destSequence(destRow({ destinations: ["Lima"], created_at: old })), fastDestination), null);
+});
+
+Deno.test("readTrip reports the resolved destination before the request reading finishes", async () => {
+  const realFetch = globalThis.fetch;
+  let releaseReading!: () => void;
+  const readingHeld = new Promise<void>(r => { releaseReading = r; });
+  const reported: string[][] = [];
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    const prompt = JSON.parse(String(init?.body)).messages[0].content as string;
+    if (prompt.startsWith("You are a travel destination expert")) {
+      return new Response(JSON.stringify({ content: [{ text: '["Oaxaca, Mexico"]' }], usage: {} }));
+    }
+    await readingHeld;
+    return new Response(JSON.stringify({ content: [{ text: "{}" }], usage: {} }));
+  }) as typeof fetch;
+  try {
+    const done = readTrip({
+      preferences: { ...preferences, cities: [] },
+      trip,
+      anthropicKey: "test",
+      costs: new CostTracker(),
+      timePhase: passThrough,
+      onDestination: async (cities) => { reported.push(cities); },
+    });
+    for (let i = 0; i < 50 && reported.length === 0; i++) await new Promise(r => setTimeout(r, 2));
+    assertEquals(reported, [["Oaxaca, Mexico"]], "reported while the reading was still held");
+    releaseReading();
+    const result = await done;
+    assertEquals(result.resolvedCities, ["Oaxaca, Mexico"]);
+    assert(result.destinationWasResolved);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

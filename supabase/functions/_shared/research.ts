@@ -364,6 +364,10 @@ export async function readTrip(args: {
   anthropicKey: string;
   costs: CostTracker;
   timePhase: TimePhase;
+  // Told the destination as soon as it is settled, before the request reading
+  // finishes: suggest-themes waits on it so the themes name the place the
+  // research is about. Its failures are logged, never raised.
+  onDestination?: (resolvedCities: string[], destinationWasResolved: boolean) => Promise<void>;
 }): Promise<TripReading> {
   const {
     cities, noFlight, departureCity, atmosphere, adventureLevel, foodDrink, interests, additionalNotes,
@@ -549,6 +553,14 @@ No explanation. Just the JSON array.`;
         }
       } catch (err) {
         console.error("Destination resolution failed — proceeding without explicit cities:", err);
+      }
+    }
+
+    if (args.onDestination) {
+      try {
+        await args.onDestination(resolvedCities, destinationWasResolved);
+      } catch (err) {
+        console.error("Reporting the resolved destination failed:", err);
       }
     }
 
@@ -893,5 +905,61 @@ export async function waitForTripResearch(
     await sleep(limits.pollMs);
   }
   console.warn(`[research] shared research not ready after ${limits.readyTimeoutMs}ms`);
+  return null;
+}
+
+// ============================================================================
+// WAITING FOR THE BATCH'S DESTINATION (suggest-themes)
+//
+// When the traveler names no destination, research-trip picks one and every
+// variant of the batch is researched there. suggest-themes runs alongside it
+// and used to invent themes with no idea where the trip was going, so a theme
+// could name a different country ("Patagonian Wilderness Hike") from the one
+// all the research was about (Oaxaca) and its itinerary came out wrong. It now
+// waits for the chosen destination and writes the themes for that place.
+//
+// research-trip stores `destinations` the moment the destination is resolved,
+// while the row is still `pending`, so this waits on one Haiku call rather
+// than the whole request reading. Every way out returns null and the themes
+// are suggested without a destination, as before.
+// ============================================================================
+export type DestinationRow = {
+  status: string;
+  created_at: string;
+  destinations: string[] | null;
+};
+
+export type DestinationLookup = () => Promise<DestinationRow | null | undefined>;
+
+export const DESTINATION_WAIT = {
+  pollMs: 300,
+  startGraceMs: 5_000,
+  timeoutMs: 15_000,
+  maxAgeMs: RESEARCH_WAIT.maxAgeMs,
+};
+export type DestinationWaitLimits = typeof DESTINATION_WAIT;
+
+export async function waitForResolvedDestination(
+  lookup: DestinationLookup,
+  limits: DestinationWaitLimits = DESTINATION_WAIT,
+): Promise<string[] | null> {
+  const start = Date.now();
+  while (Date.now() - start < limits.timeoutMs) {
+    const row = await lookup();
+    if (row === null) return null;
+    if (row === undefined) {
+      if (Date.now() - start > limits.startGraceMs) return null;
+    } else {
+      if (row.status === "error") return null;
+      if (Date.now() - new Date(row.created_at).getTime() > limits.maxAgeMs) return null;
+      const destinations = (row.destinations ?? []).filter(d => typeof d === "string" && d.trim());
+      if (destinations.length > 0) return destinations;
+      // Past `pending` with nothing stored: resolution failed, and the
+      // variants will resolve their own destinations from their themes.
+      if (row.status === "reading" || row.status === "ready") return null;
+    }
+    await sleep(limits.pollMs);
+  }
+  console.warn(`[research] no destination after ${limits.timeoutMs}ms — suggesting themes without one`);
   return null;
 }

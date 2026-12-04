@@ -20,7 +20,10 @@ import {
 // Each variant used to do all of this itself, so the same searches ran once
 // per theme and the variants of one trip could each resolve a different
 // destination. The client starts this alongside suggest-themes, so the
-// searches no longer wait on the theme call either.
+// searches no longer wait on the theme call either. The destination is stored
+// the moment it is resolved, ahead of the rest of the reading, because
+// suggest-themes waits on it when the traveler named none: themes invented
+// without it could name a different place from the one researched here.
 //
 // The row is written in stages (pending → reading → ready, or error) because
 // a variant can start its own activities query as soon as the destination is
@@ -105,7 +108,19 @@ serve(async (req) => {
     const GOOGLE_PLACES_API_KEY = Deno.env.get("GOOGLE_PLACES_API_KEY")?.trim();
 
     const trip = describeTrip(preferences);
-    const reading = await readTrip({ preferences, trip, anthropicKey: ANTHROPIC_API_KEY, costs, timePhase });
+    const claimedId = researchId;
+    const reading = await readTrip({
+      preferences, trip, anthropicKey: ANTHROPIC_API_KEY, costs, timePhase,
+      // suggest-themes is waiting on this to write themes for the same place.
+      onDestination: async (destinations, wasResolved) => {
+        const { error } = await supabaseAdmin.from("trip_research").update({
+          destinations,
+          destination_was_resolved: wasResolved,
+          updated_at: new Date().toISOString(),
+        }).eq("id", claimedId);
+        if (error) console.error("Could not store the resolved destination:", error.message);
+      },
+    });
 
     const { error: readingError } = await supabaseAdmin.from("trip_research").update({
       status: "reading",
