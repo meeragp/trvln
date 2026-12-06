@@ -983,6 +983,13 @@ Write the day so this is no longer true. If it says the day is too packed, give 
 Put the day(s) in the \`emit_days\` tool call. Do not write them out as text.`;
 }
 
+// How many day-writing calls run at once. planDaySlices groups any trip of up
+// to 30 days into at most 10 calls, so those all start together instead of
+// the last ones waiting ~20s for a free slot — which pushed a full 10-day trip
+// to the edge of the wall clock. Longer trips still queue, keeping the burst
+// against the API's rate limit bounded (callAnthropicJson retries a 429).
+const DAY_CALL_CONCURRENCY = 10;
+
 // Bounds how many slice calls are in flight at once. All the promises are
 // created up front so the caller can await them in order, but the work itself
 // is gated here.
@@ -1140,7 +1147,7 @@ async function handleResume(args: {
         const rosterJson = JSON.stringify(roster);
         const takenList = rs?.takenList ?? [];
         const planFindings = rs?.planFindings ?? [];
-        const limit = makeLimiter(8);
+        const limit = makeLimiter(DAY_CALL_CONCURRENCY);
         const slices = chunkDayNumbers(missing, roster.length);
         console.log(`[resume] writing ${missing.length} day(s) across ${slices.length} call(s) for job ${jobId}`);
 
@@ -2774,7 +2781,7 @@ or
         });
 
         // ── Pass 2: the days, in parallel ─────────────────────────────────
-        const limit = makeLimiter(8);
+        const limit = makeLimiter(DAY_CALL_CONCURRENCY);
         const slicesStart = Date.now();
         // Map pins. Meals assigned from the dining backbone already carry
         // their location; the rest are looked up as each slice lands, so the
