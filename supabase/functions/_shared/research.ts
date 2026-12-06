@@ -361,6 +361,10 @@ export async function readTrip(args: {
   preferences: TripPreferences;
   trip: TripContext;
   themeName?: string;
+  // The destination this itinerary's theme was written for, when the traveler
+  // named none. Used as given: the theme's name and tagline describe it, so
+  // resolving afresh could land somewhere the title contradicts.
+  themeDestination?: string[];
   anthropicKey: string;
   costs: CostTracker;
   timePhase: TimePhase;
@@ -492,7 +496,12 @@ No explanation. Just the JSON object.`;
     let resolvedCities: string[] = [...(cities ?? [])];
     let destinationWasResolved = false;
 
-    if (resolvedCities.length === 0) {
+    const themeDestination = (args.themeDestination ?? []).filter(d => d.trim());
+    if (resolvedCities.length === 0 && themeDestination.length > 0) {
+      resolvedCities = themeDestination;
+      destinationWasResolved = true;
+      console.log("Using the theme's destination:", resolvedCities);
+    } else if (resolvedCities.length === 0) {
       console.log("No explicit cities — resolving destination from preferences...");
       try {
         const resolutionPrompt = `You are a travel destination expert. Based on the traveler's preferences below, choose 1-2 destinations that best fit. Be decisive and concrete — a place a traveler can actually plan around, never a continent or a vague area like "Southeast Asia".
@@ -501,7 +510,9 @@ Pick the unit that matches how the trip actually moves:
 - A trip based in one place is a city: "Chiang Mai, Thailand".
 - A trip that moves through an area — a road trip, a thru-hike, a hut-to-hut trek, island hopping, a wine route — is the region plus the anchor towns that bound it: "Dolomites, Italy (Cortina d'Ampezzo to Ortisei)". Naming only the gateway city would send the research to the wrong place, because the trip happens between the towns, not in one of them.
 
-Preferences:
+${themeVariant?.name ? `This itinerary's theme is "${themeVariant.name}". The destination must be one that theme describes — if the theme names or evokes a place, choose that place.
+
+` : ""}Preferences:
 - What they described: ${additionalNotes || "Not specified"}
 - Traveling as: ${travelersLabel}
 - Atmosphere: ${atmosphere?.join(", ") || "no preference"}
@@ -911,12 +922,12 @@ export async function waitForTripResearch(
 // ============================================================================
 // WAITING FOR THE BATCH'S DESTINATION (suggest-themes)
 //
-// When the traveler names no destination, research-trip picks one and every
-// variant of the batch is researched there. suggest-themes runs alongside it
-// and used to invent themes with no idea where the trip was going, so a theme
-// could name a different country ("Patagonian Wilderness Hike") from the one
-// all the research was about (Oaxaca) and its itinerary came out wrong. It now
-// waits for the chosen destination and writes the themes for that place.
+// When the traveler names no destination, each theme is set in its own place
+// (see _shared/themes.ts). suggest-themes runs alongside research-trip and
+// waits for the destination it resolves, so the first theme can be set there
+// and its itinerary, generated up front, reuses the batch's research. Before
+// this, themes were invented with no idea where the research was going, and
+// a "Patagonian Wilderness Hike" came out as an itinerary of Oaxaca.
 //
 // research-trip stores `destinations` the moment the destination is resolved,
 // while the row is still `pending`, so this waits on one Haiku call rather
@@ -962,4 +973,12 @@ export async function waitForResolvedDestination(
   }
   console.warn(`[research] no destination after ${limits.timeoutMs}ms — suggesting themes without one`);
   return null;
+}
+
+// Whether two destination lists name the same trip. suggest-themes copies the
+// batch's resolved destination into the theme set there verbatim, so this is
+// a guard against mismatches rather than fuzzy matching.
+export function sameDestination(a: string[], b: string[]): boolean {
+  const norm = (xs: string[]) => xs.map(x => x.trim().toLowerCase()).filter(Boolean).join("|");
+  return norm(a) === norm(b);
 }

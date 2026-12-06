@@ -6,6 +6,7 @@ import {
   parseTripReading,
   readTrip,
   runResearch,
+  sameDestination,
   THEME_SPECIFIC_KEY,
   type DestinationRow,
   type DestinationWaitLimits,
@@ -253,4 +254,57 @@ Deno.test("readTrip reports the resolved destination before the request reading 
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+Deno.test("readTrip uses the theme's destination instead of resolving one", async () => {
+  const realFetch = globalThis.fetch;
+  const prompts: string[] = [];
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    prompts.push(JSON.parse(String(init?.body)).messages[0].content as string);
+    return new Response(JSON.stringify({ content: [{ text: "{}" }], usage: {} }));
+  }) as typeof fetch;
+  try {
+    const result = await readTrip({
+      preferences: { ...preferences, cities: [] },
+      trip,
+      themeName: "Patagonian Wilderness Hike",
+      themeDestination: ["Torres del Paine, Chile"],
+      anthropicKey: "test",
+      costs: new CostTracker(),
+      timePhase: passThrough,
+    });
+    assertEquals(result.resolvedCities, ["Torres del Paine, Chile"]);
+    assert(result.destinationWasResolved);
+    assert(!prompts.some(p => p.startsWith("You are a travel destination expert")), "no resolution call");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+Deno.test("resolving a destination for one theme tells the resolver the theme", async () => {
+  const realFetch = globalThis.fetch;
+  let resolution = "";
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    const prompt = JSON.parse(String(init?.body)).messages[0].content as string;
+    if (prompt.startsWith("You are a travel destination expert")) {
+      resolution = prompt;
+      return new Response(JSON.stringify({ content: [{ text: '["Torres del Paine, Chile"]' }], usage: {} }));
+    }
+    return new Response(JSON.stringify({ content: [{ text: "{}" }], usage: {} }));
+  }) as typeof fetch;
+  try {
+    await readTrip({
+      preferences: { ...preferences, cities: [] }, trip, themeName: "Patagonian Wilderness Hike",
+      anthropicKey: "test", costs: new CostTracker(), timePhase: passThrough,
+    });
+    assert(resolution.includes('"Patagonian Wilderness Hike"'));
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+Deno.test("destinations compare by place, not by spacing or case", () => {
+  assert(sameDestination(["Oaxaca, Mexico"], [" oaxaca, mexico"]));
+  assert(!sameDestination(["Oaxaca, Mexico"], ["Torres del Paine, Chile"]));
+  assert(!sameDestination(["Oaxaca, Mexico"], ["Oaxaca, Mexico", "Mexico City, Mexico"]));
 });

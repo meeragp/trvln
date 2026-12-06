@@ -4,6 +4,7 @@ import { GROUP_SIZE_MAX, travelersLabelFor } from "../_shared/party.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { type DestinationRow, waitForResolvedDestination } from "../_shared/research.ts";
+import { destinationInstructions, finalizeThemes, responseFormat } from "../_shared/themes.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -69,17 +70,6 @@ async function lookupDestination(researchId: string): Promise<DestinationRow | n
 }
 
 
-// All three themes are itineraries of one trip to one place. A theme named for
-// somewhere else ("Patagonian Wilderness Hike" on a trip to Oaxaca) is
-// researched and written for the trip's destination all the same, so its
-// itinerary contradicts its title.
-function destinationRule(destinations: string[] | null): string {
-  if (!destinations || destinations.length === 0) return "";
-  return `
-DESTINATION: This trip goes to ${destinations.join(", ")}. All three themes must be different ways to experience that destination and the places reachable from it on this trip. Never name, evoke, or depend on another country or region — no landmark, landscape, or cuisine from elsewhere in a theme's name or tagline.
-`;
-}
-
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -137,14 +127,15 @@ serve(async (req) => {
       groupSize,
     } = preferences;
 
-    // Every variant is researched and written for the batch's one destination,
-    // so a theme set somewhere else produces an itinerary that contradicts its
-    // own title. When the traveler named no place, wait for the one
-    // research-trip chose and keep all three themes there.
-    const chosenDestination = cities.length === 0 && researchId
+    // With no destination from the traveler, each theme is its own trip to
+    // its own place, and says where (see _shared/themes.ts). The first is set
+    // where research-trip resolved, so the variant generated up front keeps
+    // reusing the batch's research; waiting for that is one Haiku call.
+    const pickDestinations = cities.length === 0;
+    const chosenDestination = pickDestinations && researchId
       ? await waitForResolvedDestination(() => lookupDestination(researchId))
       : null;
-    if (chosenDestination) console.log("Themes constrained to resolved destination:", chosenDestination);
+    if (chosenDestination) console.log("First theme set in the batch's destination:", chosenDestination);
 
     // Build budget labels
     const getBudgetLabel = (value: number) => {
@@ -197,11 +188,7 @@ serve(async (req) => {
     // Build context for theme suggestion with ALL user inputs
     const context = `
 ## INSPIRATION (Must-visit destinations)
-Destinations: ${cities?.length > 0
-  ? cities.join(", ")
-  : chosenDestination
-    ? `${chosenDestination.join(", ")} (chosen for this traveler — the whole trip takes place here)`
-    : "Not specified - suggest destinations"}
+Destinations: ${cities?.length > 0 ? cities.join(", ") : "Not specified - suggest destinations"}
 Media/screenshots uploaded: ${media?.length > 0 ? `${media.length} inspiration images/videos` : "None"}
 
 ## LOGISTICS
@@ -240,9 +227,8 @@ Examples of good theme variety:
 Example tagline: "Water, walls, and waterfront villages — the classic Boka Bay loop at an easy pace."
 
 The themes should feel tailored to THIS specific traveler, not generic.
-${destinationRule(chosenDestination)}
-
-Respond with ONLY a JSON array of 3 objects, each with "id" (snake_case), "name", "emoji", and "tagline" fields. No other text.`;
+${destinationInstructions(pickDestinations, chosenDestination)}
+${responseFormat(pickDestinations)}`;
 
     const response = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
       method: "POST",
@@ -291,31 +277,18 @@ Respond with ONLY a JSON array of 3 objects, each with "id" (snake_case), "name"
     console.log("Raw theme response:", content);
 
     // Parse JSON from response (handle markdown code blocks)
-    let themes;
+    let parsedThemes: unknown[] | null = null;
     try {
       const jsonMatch = content.match(/\[[\s\S]*\]/);
-      if (jsonMatch) {
-        themes = JSON.parse(jsonMatch[0]);
-      } else {
-        throw new Error("No JSON array found in response");
-      }
+      if (!jsonMatch) throw new Error("No JSON array found in response");
+      const parsed = JSON.parse(jsonMatch[0]);
+      if (Array.isArray(parsed)) parsedThemes = parsed;
     } catch (parseError) {
       console.error("Failed to parse themes:", parseError);
-      // Fallback themes based on interests
-      themes = [
-        { id: "immersive_culture", name: "Deep Cultural Dive", emoji: "🎭", tagline: "Museums, neighborhoods, and local traditions at a thoughtful, unhurried pace." },
-        { id: "adventure_nature", name: "Active Explorer", emoji: "🏔️", tagline: "Trails, viewpoints, and the outdoors — an energetic loop through the region." },
-        { id: "local_flavors", name: "Local Food & Vibes", emoji: "🍜", tagline: "Markets, family kitchens, and the best local tables, one bite at a time." },
-      ];
     }
 
-    // Ensure we have exactly 3 themes with required fields
-    const validThemes = themes.slice(0, 3).map((t: any, i: number) => ({
-      id: t.id || `theme_${i + 1}`,
-      name: t.name || `Theme ${i + 1}`,
-      emoji: t.emoji || ["🌟", "✨", "🎯"][i],
-      tagline: t.tagline || "",
-    }));
+    // Exactly 3 themes with every field, falling back to generic ones.
+    const validThemes = finalizeThemes(parsedThemes, { pickDestinations, chosen: chosenDestination });
 
     console.log("Suggested themes:", validThemes);
 

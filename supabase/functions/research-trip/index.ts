@@ -22,8 +22,9 @@ import {
 // destination. The client starts this alongside suggest-themes, so the
 // searches no longer wait on the theme call either. The destination is stored
 // the moment it is resolved, ahead of the rest of the reading, because
-// suggest-themes waits on it when the traveler named none: themes invented
-// without it could name a different place from the one researched here.
+// suggest-themes waits on it when the traveler named none: the first theme is
+// set there so its itinerary can use this research. Themes set elsewhere
+// research their own destinations in generate-itinerary.
 //
 // The row is written in stages (pending → reading → ready, or error) because
 // a variant can start its own activities query as soon as the destination is
