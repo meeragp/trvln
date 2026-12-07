@@ -15,6 +15,7 @@ import {
   THEME_SPECIFIC_KEY,
   type TripReading,
   type TripResearchRow,
+  sameDestination,
   waitForTripReading,
   waitForTripResearch,
 } from "../_shared/research.ts";
@@ -57,6 +58,9 @@ const ThemeVariantSchema = z.object({
   id: z.string().max(100),
   name: z.string().max(200),
   emoji: z.string().max(10),
+  // Set by suggest-themes when the traveler named no destination: each theme
+  // is its own trip somewhere, and this is where.
+  destination: z.array(z.string().max(200)).max(3).optional(),
 }).optional();
 
 const RequestSchema = z.object({
@@ -1531,12 +1535,26 @@ This itinerary MUST embody the "${themeVariant.name}" theme throughout.
     // only this theme's activities question is asked here. Without one — an
     // older client, a reload, or a research-trip that never started — this
     // request reads and researches the trip itself, exactly as before.
-    const sharedReading = researchId
+    //
+    // With no destination from the traveler, each theme is its own trip
+    // somewhere (themeVariant.destination). Only the theme set where
+    // research-trip resolved can use the batch's research; any other is
+    // researched here, for its own destination.
+    const themeDestination = (cities?.length ?? 0) === 0 && themeVariant?.destination?.length
+      ? themeVariant.destination
+      : undefined;
+    const batchReading = researchId
       ? await timePhase("shared_reading_wait", () =>
         waitForTripReading(() => lookupTripResearch(researchId), batchId ?? null))
       : null;
+    const sharedReading = batchReading && themeDestination && !sameDestination(batchReading.resolvedCities, themeDestination)
+      ? null
+      : batchReading;
+    if (batchReading && !sharedReading) {
+      console.log(`[research] batch researched ${batchReading.resolvedCities.join(", ")}; this theme goes to ${themeDestination!.join(", ")} — researching it directly`);
+    }
     const reading: TripReading = sharedReading ?? await readTrip({
-      preferences, trip, themeName: themeVariant?.name, anthropicKey: ANTHROPIC_API_KEY, costs, timePhase,
+      preferences, trip, themeName: themeVariant?.name, themeDestination, anthropicKey: ANTHROPIC_API_KEY, costs, timePhase,
     });
     const { resolvedCities, destinationWasResolved, sourcePlan } = reading;
 
@@ -1567,7 +1585,9 @@ ${departureCity ? `- Departing from: ${departureCity}` : ""}`;
 
     const userInputsBlock = `
 **INSPIRATION (destinations)**: ${inspirationContext || "No specific destinations — use preferences to guide choice"}
-${destinationWasResolved
+${themeDestination
+  ? "**Note: Destination was chosen for this itinerary's theme, whose name and tagline describe it. Keep the trip there — do not move it somewhere else.**"
+  : destinationWasResolved
   ? "**Note: Destination was AI-suggested from the user's preferences. You may refine or replace it if a better fit exists, but stay consistent with the spirit of the request.**"
   : "**Note: The destinations listed above MUST be included in the itinerary. You may also suggest additional nearby destinations if appropriate for the trip duration and interests.**"
 }

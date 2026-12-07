@@ -361,9 +361,17 @@ export async function readTrip(args: {
   preferences: TripPreferences;
   trip: TripContext;
   themeName?: string;
+  // The destination this itinerary's theme was written for, when the traveler
+  // named none. Used as given: the theme's name and tagline describe it, so
+  // resolving afresh could land somewhere the title contradicts.
+  themeDestination?: string[];
   anthropicKey: string;
   costs: CostTracker;
   timePhase: TimePhase;
+  // Told the destination as soon as it is settled, before the request reading
+  // finishes: suggest-themes waits on it so the themes name the place the
+  // research is about. Its failures are logged, never raised.
+  onDestination?: (resolvedCities: string[], destinationWasResolved: boolean) => Promise<void>;
 }): Promise<TripReading> {
   const {
     cities, noFlight, departureCity, atmosphere, adventureLevel, foodDrink, interests, additionalNotes,
@@ -488,7 +496,12 @@ No explanation. Just the JSON object.`;
     let resolvedCities: string[] = [...(cities ?? [])];
     let destinationWasResolved = false;
 
-    if (resolvedCities.length === 0) {
+    const themeDestination = (args.themeDestination ?? []).filter(d => d.trim());
+    if (resolvedCities.length === 0 && themeDestination.length > 0) {
+      resolvedCities = themeDestination;
+      destinationWasResolved = true;
+      console.log("Using the theme's destination:", resolvedCities);
+    } else if (resolvedCities.length === 0) {
       console.log("No explicit cities — resolving destination from preferences...");
       try {
         const resolutionPrompt = `You are a travel destination expert. Based on the traveler's preferences below, choose 1-2 destinations that best fit. Be decisive and concrete — a place a traveler can actually plan around, never a continent or a vague area like "Southeast Asia".
@@ -497,7 +510,9 @@ Pick the unit that matches how the trip actually moves:
 - A trip based in one place is a city: "Chiang Mai, Thailand".
 - A trip that moves through an area — a road trip, a thru-hike, a hut-to-hut trek, island hopping, a wine route — is the region plus the anchor towns that bound it: "Dolomites, Italy (Cortina d'Ampezzo to Ortisei)". Naming only the gateway city would send the research to the wrong place, because the trip happens between the towns, not in one of them.
 
-Preferences:
+${themeVariant?.name ? `This itinerary's theme is "${themeVariant.name}". The destination must be one that theme describes — if the theme names or evokes a place, choose that place.
+
+` : ""}Preferences:
 - What they described: ${additionalNotes || "Not specified"}
 - Traveling as: ${travelersLabel}
 - Atmosphere: ${atmosphere?.join(", ") || "no preference"}
@@ -549,6 +564,14 @@ No explanation. Just the JSON array.`;
         }
       } catch (err) {
         console.error("Destination resolution failed — proceeding without explicit cities:", err);
+      }
+    }
+
+    if (args.onDestination) {
+      try {
+        await args.onDestination(resolvedCities, destinationWasResolved);
+      } catch (err) {
+        console.error("Reporting the resolved destination failed:", err);
       }
     }
 
@@ -894,4 +917,68 @@ export async function waitForTripResearch(
   }
   console.warn(`[research] shared research not ready after ${limits.readyTimeoutMs}ms`);
   return null;
+}
+
+// ============================================================================
+// WAITING FOR THE BATCH'S DESTINATION (suggest-themes)
+//
+// When the traveler names no destination, each theme is set in its own place
+// (see _shared/themes.ts). suggest-themes runs alongside research-trip and
+// waits for the destination it resolves, so the first theme can be set there
+// and its itinerary, generated up front, reuses the batch's research. Before
+// this, themes were invented with no idea where the research was going, and
+// a "Patagonian Wilderness Hike" came out as an itinerary of Oaxaca.
+//
+// research-trip stores `destinations` the moment the destination is resolved,
+// while the row is still `pending`, so this waits on one Haiku call rather
+// than the whole request reading. Every way out returns null and the themes
+// are suggested without a destination, as before.
+// ============================================================================
+export type DestinationRow = {
+  status: string;
+  created_at: string;
+  destinations: string[] | null;
+};
+
+export type DestinationLookup = () => Promise<DestinationRow | null | undefined>;
+
+export const DESTINATION_WAIT = {
+  pollMs: 300,
+  startGraceMs: 5_000,
+  timeoutMs: 15_000,
+  maxAgeMs: RESEARCH_WAIT.maxAgeMs,
+};
+export type DestinationWaitLimits = typeof DESTINATION_WAIT;
+
+export async function waitForResolvedDestination(
+  lookup: DestinationLookup,
+  limits: DestinationWaitLimits = DESTINATION_WAIT,
+): Promise<string[] | null> {
+  const start = Date.now();
+  while (Date.now() - start < limits.timeoutMs) {
+    const row = await lookup();
+    if (row === null) return null;
+    if (row === undefined) {
+      if (Date.now() - start > limits.startGraceMs) return null;
+    } else {
+      if (row.status === "error") return null;
+      if (Date.now() - new Date(row.created_at).getTime() > limits.maxAgeMs) return null;
+      const destinations = (row.destinations ?? []).filter(d => typeof d === "string" && d.trim());
+      if (destinations.length > 0) return destinations;
+      // Past `pending` with nothing stored: resolution failed, and the
+      // variants will resolve their own destinations from their themes.
+      if (row.status === "reading" || row.status === "ready") return null;
+    }
+    await sleep(limits.pollMs);
+  }
+  console.warn(`[research] no destination after ${limits.timeoutMs}ms — suggesting themes without one`);
+  return null;
+}
+
+// Whether two destination lists name the same trip. suggest-themes copies the
+// batch's resolved destination into the theme set there verbatim, so this is
+// a guard against mismatches rather than fuzzy matching.
+export function sameDestination(a: string[], b: string[]): boolean {
+  const norm = (xs: string[]) => xs.map(x => x.trim().toLowerCase()).filter(Boolean).join("|");
+  return norm(a) === norm(b);
 }

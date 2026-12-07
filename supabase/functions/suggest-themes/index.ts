@@ -1,7 +1,10 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { GROUP_SIZE_MAX, travelersLabelFor } from "../_shared/party.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
+import { type DestinationRow, waitForResolvedDestination } from "../_shared/research.ts";
+import { destinationInstructions, finalizeThemes, responseFormat } from "../_shared/themes.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -42,7 +45,29 @@ const PreferencesSchema = z.object({
 
 const RequestSchema = z.object({
   preferences: PreferencesSchema,
+  // The batch's research-trip pass. With no destination in the preferences,
+  // the themes wait for the one it picks so they describe the same trip.
+  researchId: z.string().uuid().optional(),
 });
+
+const supabaseAdmin = createClient(
+  Deno.env.get("SUPABASE_URL") ?? "",
+  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+);
+
+// undefined: no row yet. null: the lookup failed.
+async function lookupDestination(researchId: string): Promise<DestinationRow | null | undefined> {
+  const { data, error } = await supabaseAdmin
+    .from("trip_research")
+    .select("status, created_at, destinations")
+    .eq("id", researchId)
+    .maybeSingle();
+  if (error) {
+    console.error("[themes] reading trip_research failed:", error.message);
+    return null;
+  }
+  return (data as DestinationRow | null) ?? undefined;
+}
 
 
 serve(async (req) => {
@@ -70,7 +95,7 @@ serve(async (req) => {
       );
     }
 
-    const { preferences } = validationResult.data;
+    const { preferences, researchId } = validationResult.data;
     console.log("Suggesting themes for preferences:", JSON.stringify(preferences, null, 2));
 
     const GOOGLE_API_KEY = Deno.env.get("GOOGLE_API_KEY");
@@ -101,6 +126,16 @@ serve(async (req) => {
       travelers,
       groupSize,
     } = preferences;
+
+    // With no destination from the traveler, each theme is its own trip to
+    // its own place, and says where (see _shared/themes.ts). The first is set
+    // where research-trip resolved, so the variant generated up front keeps
+    // reusing the batch's research; waiting for that is one Haiku call.
+    const pickDestinations = cities.length === 0;
+    const chosenDestination = pickDestinations && researchId
+      ? await waitForResolvedDestination(() => lookupDestination(researchId))
+      : null;
+    if (chosenDestination) console.log("First theme set in the batch's destination:", chosenDestination);
 
     // Build budget labels
     const getBudgetLabel = (value: number) => {
@@ -192,8 +227,8 @@ Examples of good theme variety:
 Example tagline: "Water, walls, and waterfront villages — the classic Boka Bay loop at an easy pace."
 
 The themes should feel tailored to THIS specific traveler, not generic.
-
-Respond with ONLY a JSON array of 3 objects, each with "id" (snake_case), "name", "emoji", and "tagline" fields. No other text.`;
+${destinationInstructions(pickDestinations, chosenDestination)}
+${responseFormat(pickDestinations)}`;
 
     const response = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
       method: "POST",
@@ -242,31 +277,18 @@ Respond with ONLY a JSON array of 3 objects, each with "id" (snake_case), "name"
     console.log("Raw theme response:", content);
 
     // Parse JSON from response (handle markdown code blocks)
-    let themes;
+    let parsedThemes: unknown[] | null = null;
     try {
       const jsonMatch = content.match(/\[[\s\S]*\]/);
-      if (jsonMatch) {
-        themes = JSON.parse(jsonMatch[0]);
-      } else {
-        throw new Error("No JSON array found in response");
-      }
+      if (!jsonMatch) throw new Error("No JSON array found in response");
+      const parsed = JSON.parse(jsonMatch[0]);
+      if (Array.isArray(parsed)) parsedThemes = parsed;
     } catch (parseError) {
       console.error("Failed to parse themes:", parseError);
-      // Fallback themes based on interests
-      themes = [
-        { id: "immersive_culture", name: "Deep Cultural Dive", emoji: "🎭", tagline: "Museums, neighborhoods, and local traditions at a thoughtful, unhurried pace." },
-        { id: "adventure_nature", name: "Active Explorer", emoji: "🏔️", tagline: "Trails, viewpoints, and the outdoors — an energetic loop through the region." },
-        { id: "local_flavors", name: "Local Food & Vibes", emoji: "🍜", tagline: "Markets, family kitchens, and the best local tables, one bite at a time." },
-      ];
     }
 
-    // Ensure we have exactly 3 themes with required fields
-    const validThemes = themes.slice(0, 3).map((t: any, i: number) => ({
-      id: t.id || `theme_${i + 1}`,
-      name: t.name || `Theme ${i + 1}`,
-      emoji: t.emoji || ["🌟", "✨", "🎯"][i],
-      tagline: t.tagline || "",
-    }));
+    // Exactly 3 themes with every field, falling back to generic ones.
+    const validThemes = finalizeThemes(parsedThemes, { pickDestinations, chosen: chosenDestination });
 
     console.log("Suggested themes:", validThemes);
 

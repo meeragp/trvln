@@ -60,6 +60,12 @@ export type ItineraryVariant = {
   name: string;
   emoji: string;
   tagline?: string;
+  // Where this theme's trip goes, when the traveler named no destination and
+  // each theme was set somewhere different. Kept with the variant so opening,
+  // rebuilding or regenerating it after a reload researches the same place.
+  destination?: string[];
+  // Set in the place the batch's shared research covers, so it reuses that.
+  sharesResearch?: boolean;
   content: string;
   structuredData?: ItineraryData;
   // The generation batch this variant belongs to and the job that produced it.
@@ -135,7 +141,10 @@ const buildSessionSnapshot = (
 const PENDING_BATCH_KEY = 'trvln:pendingBatch:v1';
 const PENDING_BATCH_TTL_MS = 60 * 60 * 1000;
 
-type PendingJob = { jobId: string; themeId: string; name: string; emoji: string };
+// What generating a theme needs to know about it.
+type ThemeRef = { id: string; name: string; emoji: string; destination?: string[]; sharesResearch?: boolean };
+
+type PendingJob = { jobId: string; themeId: string; name: string; emoji: string; destination?: string[] };
 type PendingBatch = { batchId: string; jobs: PendingJob[] };
 type PersistedPendingBatch = PendingBatch & { savedAt?: number };
 
@@ -440,7 +449,7 @@ const Index = () => {
     // tab died before that persisted, rebuild from the batch metadata).
     setItineraries(prev => prev.length > 0
       ? prev
-      : pending.jobs.map(j => ({ id: j.themeId, name: j.name, emoji: j.emoji, content: "" })));
+      : pending.jobs.map(j => ({ id: j.themeId, name: j.name, emoji: j.emoji, destination: j.destination, content: "" })));
     setLoadingVariants(prev => {
       const next = { ...prev };
       for (const j of pending.jobs) next[j.themeId] = true;
@@ -464,7 +473,7 @@ const Index = () => {
           it.id === job.themeId ? { ...it, content: displayContent, structuredData } : it));
         notifyVariantReady(
           { id: job.themeId, name: job.name, emoji: job.emoji },
-          destinationRef.current,
+          job.destination?.[0] ?? destinationRef.current,
         );
       }
       setLoadingVariants(prev => ({ ...prev, [job.themeId]: false }));
@@ -673,13 +682,16 @@ const Index = () => {
         : preferences.cities[0] ? `what we know about ${preferences.cities[0]}` : 'your inspiration';
   const inspirationSummary = mediaReading?.vibe?.summary || notesReading?.reading?.vibe?.summary || '';
 
-  const suggestThemes = useCallback(async (prefs: TripPreferences) => {
+  // With no destination in the preferences, each theme comes back set in its
+  // own destination; the first is where the batch's research pass resolved,
+  // which the server waits for so that variant can reuse the research.
+  const suggestThemes = useCallback(async (prefs: TripPreferences, researchId: string) => {
     const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/suggest-themes`, {
-      method: "POST", headers: await getHeaders(), body: JSON.stringify({ preferences: prefs }),
+      method: "POST", headers: await getHeaders(), body: JSON.stringify({ preferences: prefs, researchId }),
     });
     if (!response.ok) { const e = await response.json().catch(() => ({})); throw new Error(e.error || "Failed to suggest themes"); }
     const data = await response.json();
-    return data.themes as { id: string; name: string; emoji: string; tagline?: string }[];
+    return data.themes as (ThemeRef & { tagline?: string })[];
   }, [getHeaders]);
 
   // Runs the research every variant shares — reading the request, resolving
@@ -704,7 +716,7 @@ const Index = () => {
 
   const generateSingleItinerary = useCallback(async (
     prefs: TripPreferences,
-    themeVariant: { id: string; name: string; emoji: string },
+    themeVariant: ThemeRef,
     onUpdate: (content: string) => void,
     jobIds?: { jobId: string; batchId: string; researchId?: string },
     // Resume-on-unlock sends a different request body but reads the same
@@ -713,7 +725,18 @@ const Index = () => {
   ) => {
     const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/generate-itinerary`, {
       method: "POST", headers: await getHeaders(),
-      body: JSON.stringify(bodyOverride ?? { preferences: prefs, themeVariant, ...jobIds }),
+      // Only the theme's own fields: callers often hold the whole variant,
+      // content and all.
+      body: JSON.stringify(bodyOverride ?? {
+        preferences: prefs,
+        themeVariant: {
+          id: themeVariant.id,
+          name: themeVariant.name,
+          emoji: themeVariant.emoji,
+          ...(themeVariant.destination?.length ? { destination: themeVariant.destination } : {}),
+        },
+        ...jobIds,
+      }),
     });
     if (!response.ok) {
       const e = await response.json().catch(() => ({}));
@@ -1012,7 +1035,7 @@ const Index = () => {
   // server is still working, poll the job it left behind. Used both for the
   // variant generated up front and for the ones generated when opened.
   const runVariant = useCallback(async (
-    theme: { id: string; name: string; emoji: string },
+    theme: ThemeRef,
     ctx: GenerationContext,
     // When set, this run resumes an unlocked preview (writes only the locked
     // days server-side) instead of generating from scratch.
@@ -1023,7 +1046,7 @@ const Index = () => {
 
     const jobId = ctx.jobIdByTheme[theme.id] ?? crypto.randomUUID();
     ctx.jobIdByTheme[theme.id] = jobId;
-    addPendingJob(ctx.batchId, { jobId, themeId: theme.id, name: theme.name, emoji: theme.emoji });
+    addPendingJob(ctx.batchId, { jobId, themeId: theme.id, name: theme.name, emoji: theme.emoji, destination: theme.destination });
 
     // Stamp the batch/job identity onto the variant up front — the unlock flow
     // needs it even if this run later fails or the tab reloads.
@@ -1047,7 +1070,9 @@ const Index = () => {
         const displayContent = stripPlanningSection(updatedContent);
         setItineraries(prev => prev.map(it =>
           it.id === theme.id ? { ...it, content: displayContent } : it));
-      }, { jobId, batchId: ctx.batchId, ...(ctx.researchId ? { researchId: ctx.researchId } : {}) },
+      // A theme set somewhere the batch's research didn't cover researches
+      // its own destination.
+      }, { jobId, batchId: ctx.batchId, ...(ctx.researchId && (!theme.destination || theme.sharesResearch) ? { researchId: ctx.researchId } : {}) },
       resumeBatchId ? { completeBatchId: resumeBatchId, jobId } : undefined);
 
       // A stream cut short leaves nothing to show — often literally nothing.
@@ -1104,7 +1129,7 @@ const Index = () => {
   // queued.
   const generationChainRef = useRef<Promise<unknown>>(Promise.resolve());
   const enqueueVariant = useCallback((
-    theme: { id: string; name: string; emoji: string },
+    theme: ThemeRef,
     ctx: GenerationContext,
     resumeBatchId?: string,
   ): Promise<{ ok: boolean; stillPending: boolean; error?: unknown }> => {
@@ -1178,7 +1203,10 @@ const Index = () => {
       if (loadingVariants[variant.id]) continue;
       if (!opts?.force && autoResumeAttemptedRef.current.has(variant.jobId)) continue;
       autoResumeAttemptedRef.current.add(variant.jobId);
-      const theme = { id: variant.id, name: variant.name, emoji: variant.emoji };
+      const theme: ThemeRef = {
+        id: variant.id, name: variant.name, emoji: variant.emoji,
+        destination: variant.destination, sharesResearch: variant.sharesResearch,
+      };
       void enqueueVariant(theme, ctx, variant.batchId).then(result => {
         if (result.ok || runIdRef.current !== ctx.runId) return;
         const message = result.error instanceof Error ? result.error.message : "";
@@ -1366,7 +1394,7 @@ const Index = () => {
 
     void enqueueVariant(theme, ctx).then(result => {
       if (result.ok) {
-        notifyVariantReady(theme, destinationRef.current);
+        notifyVariantReady(theme, theme.destination?.[0] ?? destinationRef.current);
       } else if (runIdRef.current === ctx.runId) {
         toast({
           title: `Couldn't rebuild ${theme.name}`,
@@ -1389,7 +1417,7 @@ const Index = () => {
 
     void enqueueVariant(theme, ctx).then(result => {
       if (result.ok) {
-        notifyVariantReady(theme, destinationRef.current);
+        notifyVariantReady(theme, theme.destination?.[0] ?? destinationRef.current);
         return;
       }
       if (runIdRef.current !== ctx.runId) return;
@@ -1502,15 +1530,16 @@ const Index = () => {
       effectivePreferences = fillForm(effectivePreferences, targetsFor(mediaNow, notesNow?.reading, hintsRef.current));
       setPreferences(effectivePreferences);
 
-      // Themes and the shared research both depend only on the preferences, so
-      // they run together: the searches are the slow half and would otherwise
-      // wait on the theme call for nothing.
+      // Themes and the shared research start together: the searches are the
+      // slow half and would otherwise wait on the theme call for nothing. When
+      // no destination was given, the theme call waits only for the research
+      // pass to pick one, and sets the first theme there.
       const batchId = crypto.randomUUID();
       const researchId = crypto.randomUUID();
       const researchDone = researchTrip(effectivePreferences, batchId, researchId);
 
       setIsSuggestingThemes(true);
-      const themes = await suggestThemes(effectivePreferences);
+      const themes = await suggestThemes(effectivePreferences, researchId);
       if (themes.length === 0) throw new Error("No themes came back for this trip — try adding more detail");
       setIsSuggestingThemes(false);
       setItineraries(themes.map(t => ({ ...t, content: "" })));
@@ -1540,7 +1569,7 @@ const Index = () => {
       if (isStale()) return; // a newer generation took over while we streamed
 
       if (result.ok) {
-        notifyVariantReady(themes[0], destinationRef.current);
+        notifyVariantReady(themes[0], themes[0].destination?.[0] ?? destinationRef.current);
         toast({
           title: `${themes[0].emoji} ${themes[0].name} is ready!`,
           description: themes.length > 1
