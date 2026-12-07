@@ -23,6 +23,7 @@ import { geocodeDays, knownPlaceCoords } from "../_shared/geocode.ts";
 import { checkStaySafety, describeChanges } from "../_shared/staySafety.ts";
 import { handleCreateCheckoutSession, handleConfirmCheckout, handleStripeWebhook } from "../_shared/stripeHttp.ts";
 import { completeTripDetails, settleBy } from "../_shared/tripDetails.ts";
+import { dedupeAnchors, reconcileStayNights, type PlanStay } from "../_shared/planChecks.ts";
 // deploy-v3
 
 const corsHeaders = {
@@ -959,10 +960,10 @@ Call the \`emit_days\` tool with exactly ${dayNumbers.length} element(s) in its 
 Each element follows the days[] schema in the system prompt exactly.
 
 **Rules for this pass:**
-- dayNumber, title, location and transitNote come from the day_roster entry for your day. Keep them as written.
+- dayNumber, title, location and transitNote come from the day_roster entry for your day. Keep them as written — except the title, where a finding below tells you to change it.
 - Write the day's "overview" yourself: 1–2 sentences the traveler reads first, explaining how the day fits together — the logic of the order, the distances, the pacing. Not a restatement of the title.
 - Exactly 3 periods — Morning, Afternoon, Evening — each with 1 to 3 activities: the number the day actually warrants, per the system rules. A period built around one real thing takes exactly one, and deliberate open time in a named place is a legitimate activity. Do not pad a period to two.
-- **YOUR DAY'S \`anchors\` ARE ITS ASSIGNED ACTIVITIES**, planned in one pass that saw the whole trip. Build the day from them: every anchor appears as an activity, placed in the period that suits it best, plus at most small connective things near them. Anchors listed on OTHER days belong to those days — never use one, even if it would fit yours better. (A roster entry without anchors leaves the choice to you, under the same rules.)
+- **YOUR DAY'S \`anchors\` ARE ITS ASSIGNED ACTIVITIES**, planned in one pass that saw the whole trip. Build the day from them: every anchor appears as an activity, placed in the period that suits it best, plus at most small connective things near them. Anchors listed on OTHER days belong to those days — never use one, even if it would fit yours better. If one of YOUR anchors is the same activity as an earlier day's, however it is worded, the earlier day keeps it: leave yours out and give the time to something new nearby. (A roster entry without anchors leaves the choice to you, under the same rules.)
 - **EVERY ACTIVITY HAS A "mapQuery"** — the findable place it happens at, plus its town. A wander gets its neighborhood, a drive its destination, downtime the stay's name. None may be left out.
 - **STAY IN YOUR DAY'S \`area\` AND ROUTE IT LIKE A LOCAL.** Order the periods' stops so the traveler moves through the area without backtracking or crossing it twice; where two stops are a short walk apart, say so in one of their descriptions. Everything in this day — activities and meals — should sit within the area unless the transitNote says the day moves.
 - **THE DINING IS ALREADY ASSIGNED.** Use exactly the names in your day's roster entry, in the order given: the first is "isPrimary": true, a second is "isPrimary": false. Do not substitute a name, do not add one, do not drop one. Your job is to write each one's description, priceRange and url from the research.
@@ -2487,6 +2488,24 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
           return;
         }
 
+        // Two plan slips the later passes cannot see, fixed before any of them
+        // starts: an activity anchoring two days (each day writer sees only
+        // its own, so it would be written twice), and stays whose nights miss
+        // part of the trip (the hotel and budget passes write exactly the
+        // bases they are given).
+        const anchorFindings: string[] = [];
+        if (Array.isArray(skeleton.dayPlan) && skeleton.dayPlan.length > 0) {
+          anchorFindings.push(...dedupeAnchors(skeleton.dayPlan));
+          if (anchorFindings.length) console.log("[plan-check] repeated anchors: " + JSON.stringify(anchorFindings));
+          const stays = Array.isArray(skeleton.stays) ? skeleton.stays as PlanStay[] : [];
+          const fixedStays = stays.length ? reconcileStayNights(skeleton.dayPlan, stays) : null;
+          if (fixedStays) {
+            const show = (list: PlanStay[]) => list.map(st => `${st.location}:${st.nights}`).join(", ");
+            console.log(`[plan-check] stay nights repaired for ${skeleton.dayPlan.length} days: ${show(stays)} → ${show(fixedStays)}`);
+            skeleton.stays = fixedStays;
+          }
+        }
+
         // Pass 1b starts now, on the plan as written, and runs alongside
         // everything below. It is only awaited when the tail is emitted.
         const skeletonDays = Array.isArray(skeleton.days) ? skeleton.days : [];
@@ -2716,7 +2735,7 @@ or
 
         // The hotels and their safety check run alongside the review and the
         // day writers (runStays); only the review gates the days.
-        const planFindings = await reviewPlan(skeleton);
+        const planFindings = [...anchorFindings, ...await reviewPlan(skeleton)];
         void beacon("review_done");
 
         const dayPlan = skeleton.dayPlan ?? [];
