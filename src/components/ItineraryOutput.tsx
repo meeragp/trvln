@@ -35,10 +35,11 @@ interface ItineraryOutputProps {
     atmosphere?: string[];
     interests?: string[];
     budgetAccommodation?: number;
-    // Prefill the stay search links. Only fixed dates are used: on flexible
-    // dates the plan may start elsewhere than the form says.
+    // Prefill the stay search links: the trip's own dates when it has them,
+    // else example dates in its month.
     dateFlexibility?: string;
     flexibleDays?: number;
+    targetMonth?: string;
     startDate?: Date | string;
     endDate?: Date | string;
     travelers?: string;

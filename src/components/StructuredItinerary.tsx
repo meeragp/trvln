@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { functionHeaders } from "@/lib/supabase";
 import { toast } from "@/hooks/use-toast";
 import { LockedPanel } from "./LockedPanel";
-import { adultsFor, buildStayLinks, isVacationRental, perRoomFor, stayDates } from "@/lib/stayLinks";
+import { adultsFor, buildStayLinks, isVacationRental, monthStart, perRoomFor, stayCardUrl, stayDates } from "@/lib/stayLinks";
 import {
   activityKey, diningKey, buildDayStops, describeLeg, mealComesFirst, periodTone, primaryDiningIdx,
   type DayStop,
@@ -91,10 +91,11 @@ interface Props {
     atmosphere?: string[];
     interests?: string[];
     budgetAccommodation?: number;
-    // Prefill the stay search links. Only fixed dates are used: on flexible
-    // dates the plan may start elsewhere than the form says.
+    // Prefill the stay search links: the trip's own dates when it has them,
+    // else example dates in its month.
     dateFlexibility?: string;
     flexibleDays?: number;
+    targetMonth?: string;
     startDate?: Date | string;
     endDate?: Date | string;
     travelers?: string;
@@ -112,6 +113,12 @@ interface Props {
   readOnly?: boolean;
 }
 
+// "2027-02-01" → "Feb 1", read as a calendar date (not UTC midnight).
+const shortDate = (iso: string) => {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+};
+
 export function StructuredItinerary({ data, rawItinerary, tripPreferences, editButton, editPanel, onUnlockRequest, lockedLabel, readOnly }: Props) {
   const [activeTab, setActiveTab] = useState<Tab>('overview');
   const [activeDayIdx, setActiveDayIdx] = useState(0);
@@ -122,15 +129,27 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
 
   const activeDay = data.days[activeDayIdx];
 
-  // Stay search links carry each stop's own dates, but only when the trip's
-  // dates are fixed — a flexible trip may not start on the form's start date.
-  const fixedDates = tripPreferences?.dateFlexibility === 'strict' && !tripPreferences?.flexibleDays;
-  const stayDatesByLocation = useMemo(
-    () => fixedDates
-      ? stayDates(data.accommodation, tripPreferences?.startDate, tripPreferences?.endDate)
-      : data.accommodation.map(() => undefined),
-    [data.accommodation, fixedDates, tripPreferences?.startDate, tripPreferences?.endDate],
-  );
+  // Stay search links carry each stop's own dates. A trip on fixed dates
+  // uses them (± a few flexible days still centres on them). Any other trip
+  // gets example dates in its month — the one picked, else the one the plan
+  // recommends — because a link without dates lets the booking site pick its
+  // own, which is usually next weekend rather than the trip.
+  const hasFormDates = tripPreferences?.dateFlexibility === 'strict' && !!tripPreferences?.startDate;
+  const recommendedDates = data.summary.recommendedDates;
+  const { stayDatesByLocation, exampleDates } = useMemo(() => {
+    if (hasFormDates) {
+      return {
+        stayDatesByLocation: stayDates(data.accommodation, tripPreferences?.startDate, tripPreferences?.endDate),
+        exampleDates: !!tripPreferences?.flexibleDays,
+      };
+    }
+    const start = (tripPreferences?.dateFlexibility === 'month' ? monthStart(tripPreferences?.targetMonth) : undefined)
+      ?? monthStart(recommendedDates);
+    return { stayDatesByLocation: stayDates(data.accommodation, start), exampleDates: !!start };
+  }, [data.accommodation, hasFormDates, recommendedDates, tripPreferences?.dateFlexibility, tripPreferences?.targetMonth,
+      tripPreferences?.startDate, tripPreferences?.endDate, tripPreferences?.flexibleDays]);
+  const firstStay = stayDatesByLocation.find(Boolean);
+  const lastStay = [...stayDatesByLocation].reverse().find(Boolean);
   const stayAdults = adultsFor(tripPreferences?.travelers, tripPreferences?.groupSize);
   const stayPerRoom = perRoomFor(tripPreferences?.travelers, tripPreferences?.groupSize);
 
@@ -847,6 +866,11 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                 <Hotel className="w-4 h-4 text-foreground" />
                 Accommodation
               </h4>
+              {exampleDates && firstStay && lastStay && (
+                <p className="-mt-2 mb-4 text-xs text-muted-foreground">
+                  Booking links open on example dates, {shortDate(firstStay.checkin)} – {shortDate(lastStay.checkout)}. Change them on the site to match your trip.
+                </p>
+              )}
               <div className="space-y-4">
                 {data.accommodation.map((loc, i) => (
                   <div key={i}>
@@ -857,13 +881,15 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                       </span>
                     </div>
                     <div className="space-y-2">
-                      {loc.options.map((opt, j) => (
+                      {loc.options.map((opt, j) => {
+                        const links = buildStayLinks(opt, loc.location, { ...stayDatesByLocation[i], adults: stayAdults, perRoom: stayPerRoom });
+                        return (
                         <div
                           key={j}
                           className="rounded-xl border border-border overflow-hidden"
                         >
                         <a
-                          href={opt.url}
+                          href={stayCardUrl(opt.url, links)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="block p-4 hover:bg-muted/30 transition-colors group"
@@ -900,7 +926,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                           <span className="text-[11px] text-muted-foreground">
                             {isVacationRental(opt) ? 'Search rentals here on' : 'Compare on'}
                           </span>
-                          {buildStayLinks(opt, loc.location, { ...stayDatesByLocation[i], adults: stayAdults, perRoom: stayPerRoom }).map(link => (
+                          {links.map(link => (
                             <a
                               key={link.provider}
                               href={link.url}
@@ -913,7 +939,8 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                           ))}
                         </div>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 ))}

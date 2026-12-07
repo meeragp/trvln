@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adultsFor, buildStayLinks, isVacationRental, perRoomFor, stayDates } from "./stayLinks";
+import { adultsFor, buildStayLinks, isVacationRental, monthStart, perRoomFor, stayCardUrl, stayDates } from "./stayLinks";
 
 describe("isVacationRental", () => {
   it("recognises rental types and leaves hotels alone", () => {
@@ -109,5 +109,54 @@ describe("perRoomFor", () => {
     expect(perRoomFor("friends", 2)).toBeUndefined();
     expect(perRoomFor("couple")).toBeUndefined();
     expect(perRoomFor("family", 6)).toBeUndefined();
+  });
+});
+
+describe("monthStart", () => {
+  const today = new Date(2026, 11, 7); // Dec 7, 2026
+  const iso = (d: Date | undefined) => d && `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+
+  it("puts a month trip in the next such month", () => {
+    expect(iso(monthStart("February (dry season high season)", today))).toBe("2027-2-1");
+    expect(iso(monthStart("Feb", today))).toBe("2027-2-1");
+    expect(iso(monthStart("Late March to early April", today))).toBe("2027-3-20");
+    expect(iso(monthStart("mid-June", today))).toBe("2027-6-10");
+  });
+
+  it("uses a named day or year", () => {
+    expect(iso(monthStart("February 14–21", today))).toBe("2027-2-14");
+    expect(iso(monthStart("Feb 2028", today))).toBe("2028-2-1");
+    expect(monthStart("February 2025", today)).toBeUndefined();
+  });
+
+  it("takes the rest of the current month from tomorrow", () => {
+    expect(iso(monthStart("December", today))).toBe("2026-12-8");
+  });
+
+  it("finds no month in text without one", () => {
+    expect(monthStart("Anytime — you may want shoulder season", today)).toBeUndefined();
+    expect(monthStart(undefined, today)).toBeUndefined();
+  });
+
+  it("chains each stop's dates from the example start", () => {
+    expect(stayDates([{ nights: 3 }, { nights: 4 }], monthStart("February", today))).toEqual([
+      { checkin: "2027-02-01", checkout: "2027-02-04" },
+      { checkin: "2027-02-04", checkout: "2027-02-08" },
+    ]);
+  });
+});
+
+describe("stayCardUrl", () => {
+  const links = [{ provider: "Booking.com", url: "https://www.booking.com/searchresults.html?ss=X&checkin=2027-02-04" }];
+
+  it("swaps a booking-site search for the dated built link", () => {
+    expect(stayCardUrl("https://www.booking.com/searchresults.html?ss=Hotel+El+Bosque+Monteverde", links)).toBe(links[0].url);
+    expect(stayCardUrl("https://www.airbnb.com/s/Santa-Elena--Monteverde/homes", links)).toBe(links[0].url);
+    expect(stayCardUrl(undefined, links)).toBe(links[0].url);
+  });
+
+  it("keeps a link to the property itself", () => {
+    expect(stayCardUrl("https://www.hotelelbosque.com/", links)).toBe("https://www.hotelelbosque.com/");
+    expect(stayCardUrl("https://www.booking.com/hotel/cr/el-bosque.html", links)).toBe("https://www.booking.com/hotel/cr/el-bosque.html");
   });
 });
