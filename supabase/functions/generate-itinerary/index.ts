@@ -24,6 +24,7 @@ import { checkStaySafety, describeChanges } from "../_shared/staySafety.ts";
 import { handleCreateCheckoutSession, handleConfirmCheckout, handleStripeWebhook } from "../_shared/stripeHttp.ts";
 import { completeTripDetails, settleBy } from "../_shared/tripDetails.ts";
 import { dedupeAnchors, reconcileStayNights, type PlanStay } from "../_shared/planChecks.ts";
+import { readAnthropicStream } from "../_shared/anthropicStream.ts";
 // deploy-v3
 
 const corsHeaders = {
@@ -674,9 +675,13 @@ type AnthropicJsonResult = {
   cacheRead: number;
   cacheWrite: number;
   usage: Record<string, number>;
+  /** Epoch ms of the successful attempt: request sent, first token, done. */
+  timing: { sentAt: number; firstTokenAt: number | null; doneAt: number; attempts: number };
 };
 
-// Non-streaming, and the shape is forced with tool_choice rather than asked for
+// Non-streaming unless asked (stream: true reads the same answer back as it is
+// written, so the wait before the first token can be told apart from the
+// writing), and the shape is forced with tool_choice rather than asked for
 // in prose: the result is a parsed object straight off the tool call, so there
 // is no JSON to extract and no code fence to survive.
 async function callAnthropicJson(params: {
@@ -686,8 +691,9 @@ async function callAnthropicJson(params: {
   toolName: string;
   maxTokens: number;
   label: string;
+  stream?: boolean;
 }): Promise<AnthropicJsonResult> {
-  const { apiKey, system, userContent, toolName, maxTokens, label } = params;
+  const { apiKey, system, userContent, toolName, maxTokens, label, stream = false } = params;
   // Two attempts. Splitting one call into N multiplies the failure surface, and
   // several slices firing at once is exactly what provokes a 429.
   const maxAttempts = 2;
@@ -702,6 +708,7 @@ async function callAnthropicJson(params: {
     }
 
     try {
+      const sentAt = Date.now();
       const response = await fetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
         headers: {
@@ -716,6 +723,7 @@ async function callAnthropicJson(params: {
           tools: ITINERARY_TOOLS,
           tool_choice: { type: "tool", name: toolName },
           max_tokens: maxTokens,
+          ...(stream ? { stream: true } : {}),
         }),
       });
 
@@ -729,7 +737,9 @@ async function callAnthropicJson(params: {
         continue;
       }
 
-      const data = await response.json();
+      const data = stream && response.body
+        ? await readAnthropicStream(response.body)
+        : { ...await response.json(), firstTokenAt: null };
       const usage = data.usage ?? {};
       const blocks: { type?: string; name?: string; input?: unknown; text?: string }[] =
         Array.isArray(data.content) ? data.content : [];
@@ -758,6 +768,7 @@ async function callAnthropicJson(params: {
         cacheRead: usage.cache_read_input_tokens ?? 0,
         cacheWrite: usage.cache_creation_input_tokens ?? 0,
         usage,
+        timing: { sentAt, firstTokenAt: data.firstTokenAt ?? null, doneAt: Date.now(), attempts: attempt },
       };
       console.log(
         `[timing] cache ${label}: read=${result.cacheRead} write=${result.cacheWrite} ` +
@@ -2418,10 +2429,35 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
             // a cap a long trip can reach would truncate the plan mid-tool-call.
             maxTokens: 9000,
             label: "skeleton",
+            // Streamed only to time it: how long the model spends before its
+            // first token (reading the research, or queueing) against how long
+            // it spends writing the plan.
+            stream: true,
           });
           timings.skeleton_generation = Date.now() - skeletonStart;
           void beacon("plan_done");
           skeletonTokens = skeletonResult.outputTokens;
+          {
+            const { sentAt, firstTokenAt, doneAt, attempts } = skeletonResult.timing;
+            const u = skeletonResult.usage;
+            const planDays = Array.isArray((skeletonResult.data as Skeleton).dayPlan) ? (skeletonResult.data as Skeleton).dayPlan!.length : 0;
+            const writeMs = firstTokenAt ? doneAt - firstTokenAt : null;
+            const planStats = {
+              attempts,
+              wait_ms: firstTokenAt ? firstTokenAt - sentAt : null,
+              write_ms: writeMs,
+              output_tokens: u.output_tokens ?? 0,
+              tokens_per_s: writeMs ? Math.round((u.output_tokens ?? 0) / (writeMs / 1000)) : null,
+              input_uncached: u.input_tokens ?? 0,
+              cache_read: u.cache_read_input_tokens ?? 0,
+              cache_write: u.cache_creation_input_tokens ?? 0,
+              days: planDays,
+              stop: skeletonResult.stopReason,
+            };
+            console.log("[timing] plan " + JSON.stringify(planStats));
+            // A comment line, ignored by the client like the phase beacons.
+            void forward(`: u plan ${JSON.stringify(planStats)}\n\n`);
+          }
           costs.addAnthropic("skeleton", MODEL, skeletonResult.usage);
           console.log(`[timing] skeleton_generation: ${timings.skeleton_generation}ms`);
 
