@@ -533,13 +533,13 @@ ${themeVariant?.name ? `This itinerary's theme is "${themeVariant.name}". The de
 - Travel timing: ${dateContext}
 - Duration: ${durationContext}
 
+${ADVISORY_RULE}
+
 Respond with ONLY a JSON array of 1-2 destination strings. Examples:
 ["Lisbon, Portugal"]
 ["Chiang Mai, Thailand", "Bangkok, Thailand"]
 ["Dolomites, Italy (Cortina d'Ampezzo to Ortisei)"]
 ["Kii Peninsula, Japan (Kumano Kodo, Tanabe to Nachi)"]
-
-${ADVISORY_RULE}
 
 No explanation. Just the JSON array.`;
 
@@ -570,10 +570,14 @@ You already suggested ${refused.join(" and ")}, which is under a government do-n
           const resolutionData = await resolutionResponse.json();
           costs.addAnthropic("destination_resolution", "claude-haiku-4-5", resolutionData.usage);
           const resolutionText = resolutionData.content?.[0]?.text?.trim() ?? "";
-          // Strip any accidental code fences
-          const cleaned = resolutionText.replace(/```[a-z]*\n?/gi, "").trim();
-          const parsed = JSON.parse(cleaned);
-          if (!Array.isArray(parsed)) break;
+          // The array is read out of whatever surrounds it: a sentence about
+          // the places it avoided, or code fences, used to fail the parse and
+          // leave the trip with no destination.
+          const parsed = parseDestinationList(resolutionText);
+          if (!parsed) {
+            console.warn("[resolve] no destination list in the answer:", resolutionText.slice(0, 300));
+            break;
+          }
           const picked = parsed.filter((d: unknown): d is string => typeof d === "string");
           const blocked = picked.filter(d => advisoryCountries([d]).length > 0);
           const allowed = picked.filter(d => !blocked.includes(d));
@@ -1006,4 +1010,18 @@ export async function waitForResolvedDestination(
 export function sameDestination(a: string[], b: string[]): boolean {
   const norm = (xs: string[]) => xs.map(x => x.trim().toLowerCase()).filter(Boolean).join("|");
   return norm(a) === norm(b);
+}
+
+// The first JSON array of strings in a model's answer, or null.
+export function parseDestinationList(text: string): string[] | null {
+  for (const match of text.matchAll(/\[[^\[\]]*\]/g)) {
+    try {
+      const parsed = JSON.parse(match[0]);
+      if (Array.isArray(parsed)) {
+        const list = parsed.filter((d: unknown): d is string => typeof d === "string" && d.trim().length > 0);
+        if (list.length > 0) return list;
+      }
+    } catch { /* not this one */ }
+  }
+  return null;
 }

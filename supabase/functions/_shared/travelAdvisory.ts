@@ -70,5 +70,7 @@ export function advisoryCountries(destinations: string[]): string[] {
   return [...new Set(destinations.map(advisoryCountry).filter((c): c is string => !!c))];
 }
 
-// For prompts that choose a destination.
-export const ADVISORY_RULE = `Never choose a destination under a government "do not travel" advisory or in an active conflict zone, nor one where official advice is to reconsider travel because of crime, kidnapping, terrorism or unrest. That rules out, among others: ${DO_NOT_TRAVEL.map(d => d.country).join(", ")}. Within an otherwise safe country, avoid regions with their own do-not-travel warnings.`;
+// For prompts that choose a destination: one short line. The list above is
+// the real check, applied in code to every pick, so the prompt doesn't carry
+// it — a long rule crowded the format instructions it sits next to.
+export const ADVISORY_RULE = `Never choose a place under a government "do not travel" advisory.`;

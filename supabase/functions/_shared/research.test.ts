@@ -4,6 +4,7 @@ import {
   buildQuerySpecs,
   parseSharedResearch,
   parseTripReading,
+  parseDestinationList,
   readTrip,
   runResearch,
   sameDestination,
@@ -372,4 +373,35 @@ Deno.test("a theme destination in a do-not-travel country is ignored and resolve
   try {
     assertEquals((await resolve(["Kamchatka, Russia"])).resolvedCities, ["Hokkaido, Japan"]);
   } finally { fake.restore(); }
+});
+
+Deno.test("the destination list is read out of an answer with words around it", () => {
+  assertEquals(parseDestinationList('["Lisbon, Portugal"]'), ["Lisbon, Portugal"]);
+  assertEquals(parseDestinationList('```json\n["Quito, Ecuador"]\n```'), ["Quito, Ecuador"]);
+  assertEquals(
+    parseDestinationList('Avoiding Russia [Level 4], I suggest:\n["Hokkaido, Japan (Sapporo to Niseko)"]'),
+    ["Hokkaido, Japan (Sapporo to Niseko)"],
+  );
+  assertEquals(parseDestinationList("I cannot pick one."), null);
+  assertEquals(parseDestinationList("[]"), null);
+});
+
+Deno.test("a chatty resolver answer still resolves", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    const prompt = JSON.parse(String(init?.body)).messages[0].content as string;
+    const text = prompt.startsWith("You are a travel destination expert")
+      ? 'Steering clear of advisory countries, here is my pick:\n["Quito, Ecuador"]'
+      : "{}";
+    return new Response(JSON.stringify({ content: [{ text }], usage: {} }));
+  }) as typeof fetch;
+  try {
+    const result = await readTrip({
+      preferences: { ...preferences, cities: [] }, trip,
+      anthropicKey: "test", costs: new CostTracker(), timePhase: passThrough,
+    });
+    assertEquals(result.resolvedCities, ["Quito, Ecuador"]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

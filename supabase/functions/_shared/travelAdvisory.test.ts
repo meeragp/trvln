@@ -25,5 +25,7 @@ Deno.test("safe destinations pass, including ones that share a word with a liste
 
 Deno.test("lists and the prompt rule", () => {
   assertEquals(advisoryCountries(["Kamchatka, Russia", "Moscow, Russia", "Lisbon, Portugal"]), ["Russia"]);
-  assert(ADVISORY_RULE.includes("Russia"));
+  // The check lives in code; the prompt line stays short.
+  assert(ADVISORY_RULE.includes("do not travel"));
+  assert(ADVISORY_RULE.length < 100);
 });
