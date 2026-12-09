@@ -152,3 +152,27 @@ describe("mergeEditedItinerary", () => {
     expect(merged!.days).toHaveLength(2);
   });
 });
+
+describe("hotel pages through an edit", () => {
+  const withPages = () => {
+    const data = makeItinerary();
+    const opt = data.accommodation[0].options[0];
+    opt.pages = { for: opt.name, booking: "https://www.booking.com/hotel/us/desert-lodge.html" };
+    return data;
+  };
+
+  it("never sends the pages to the edit model", () => {
+    expect(buildEditableItinerary({ content: "", structuredData: withPages() })).not.toContain("booking.com/hotel/");
+  });
+
+  it("re-attaches them to a hotel the edit kept, and not to one it renamed", () => {
+    const previous = withPages();
+    const kept = makeItinerary();
+    expect(mergeEditedItinerary(JSON.stringify(kept), previous)?.accommodation[0].options[0].pages)
+      .toEqual(previous.accommodation[0].options[0].pages);
+
+    const renamed = makeItinerary();
+    renamed.accommodation[0].options[0].name = "Another Lodge";
+    expect(mergeEditedItinerary(JSON.stringify(renamed), previous)?.accommodation[0].options[0].pages).toBeUndefined();
+  });
+});

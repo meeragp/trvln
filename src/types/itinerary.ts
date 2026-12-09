@@ -68,6 +68,18 @@ export interface AccommodationOption {
   why?: string;
   url: string;
   isPrimary: boolean;
+  // The hotel's own pages, looked up after generation (see
+  // supabase/functions/_shared/stayPages.ts). Used only while `for` still
+  // matches the name. Absent on rentals, on hotels the lookup could not place,
+  // and on trips generated before the lookup existed.
+  pages?: StayPages;
+}
+
+export interface StayPages {
+  for: string;
+  booking?: string;
+  expedia?: string;
+  website?: string;
 }
 
 export interface AccommodationLocation {

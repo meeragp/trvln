@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adultsFor, buildStayLinks, isVacationRental, monthStart, perRoomFor, stayCardUrl, stayDates } from "./stayLinks";
+import { adultsFor, buildStayLinks, hotelPages, isVacationRental, monthStart, perRoomFor, stayCardUrl, stayDates } from "./stayLinks";
 
 describe("isVacationRental", () => {
   it("recognises rental types and leaves hotels alone", () => {
@@ -158,5 +158,38 @@ describe("stayCardUrl", () => {
   it("keeps a link to the property itself", () => {
     expect(stayCardUrl("https://www.hotelelbosque.com/", links)).toBe("https://www.hotelelbosque.com/");
     expect(stayCardUrl("https://www.booking.com/hotel/cr/el-bosque.html", links)).toBe("https://www.booking.com/hotel/cr/el-bosque.html");
+  });
+});
+
+describe("hotel property pages", () => {
+  const pages = {
+    for: "Hotel El Bosque",
+    booking: "https://www.booking.com/hotel/cr/el-bosque.html",
+    expedia: "https://www.expedia.com/Monteverde-Hotels-Hotel-El-Bosque.h1234567.Hotel-Information",
+    website: "https://www.hotelelbosque.com/",
+  };
+  const opt = { name: "Hotel El Bosque", type: "Hotel", area: "Santa Elena, Monteverde", pages };
+  const search = { checkin: "2027-02-04", checkout: "2027-02-08", adults: 2 };
+
+  it("links the hotel's own pages, dated, plus its website", () => {
+    const links = buildStayLinks(opt, "Monteverde", search);
+    expect(links.map(l => l.provider)).toEqual(["Booking.com", "Expedia", "Hotel site", "Airbnb", "VRBO"]);
+    expect(links[0].url).toBe(
+      "https://www.booking.com/hotel/cr/el-bosque.html?checkin=2027-02-04&checkout=2027-02-08&group_adults=2&no_rooms=1&group_children=0",
+    );
+    expect(links[1].url).toBe(
+      "https://www.expedia.com/Monteverde-Hotels-Hotel-El-Bosque.h1234567.Hotel-Information?chkin=2027-02-04&chkout=2027-02-08&rm1=a2",
+    );
+    expect(links[2].url).toBe("https://www.hotelelbosque.com/");
+    expect(stayCardUrl("https://www.booking.com/searchresults.html?ss=x", links)).toBe(links[0].url);
+    expect(stayCardUrl("https://www.hotelelbosque.com/", links)).toBe(links[0].url);
+  });
+
+  it("ignores pages found for another name, or of the wrong shape", () => {
+    expect(hotelPages({ name: "Hotel Belmar", pages })).toEqual({});
+    expect(hotelPages({ name: "Hotel El Bosque", pages: { ...pages, booking: "https://www.booking.com/searchresults.html?ss=x", expedia: "https://evil.example/h1.Hotel-Information", website: "javascript:alert(1)" } }))
+      .toEqual({ booking: undefined, expedia: undefined, website: undefined });
+    const [booking] = buildStayLinks({ ...opt, name: "Hotel Belmar" }, "Monteverde", search);
+    expect(booking.url).toContain("searchresults.html?ss=Hotel%20Belmar");
   });
 });
