@@ -308,3 +308,68 @@ Deno.test("destinations compare by place, not by spacing or case", () => {
   assert(!sameDestination(["Oaxaca, Mexico"], ["Torres del Paine, Chile"]));
   assert(!sameDestination(["Oaxaca, Mexico"], ["Oaxaca, Mexico", "Mexico City, Mexico"]));
 });
+
+// Answers the destination resolver with each of `picks` in turn.
+function fakeResolver(picks: string[][]) {
+  const prompts: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    const prompt = JSON.parse(String(init?.body)).messages[0].content as string;
+    if (prompt.startsWith("You are a travel destination expert")) {
+      const pick = picks[Math.min(prompts.length, picks.length - 1)];
+      prompts.push(prompt);
+      return new Response(JSON.stringify({ content: [{ text: JSON.stringify(pick) }], usage: {} }));
+    }
+    return new Response(JSON.stringify({ content: [{ text: "{}" }], usage: {} }));
+  }) as typeof fetch;
+  return { prompts, restore: () => { globalThis.fetch = realFetch; } };
+}
+
+const resolve = (themeDestination?: string[]) => readTrip({
+  preferences: { ...preferences, cities: [] }, trip, themeDestination,
+  anthropicKey: "test", costs: new CostTracker(), timePhase: passThrough,
+});
+
+Deno.test("the resolver is told about travel advisories", async () => {
+  const fake = fakeResolver([["Lisbon, Portugal"]]);
+  try {
+    assertEquals((await resolve()).resolvedCities, ["Lisbon, Portugal"]);
+    assertEquals(fake.prompts.length, 1);
+    assert(fake.prompts[0].includes("do not travel"));
+  } finally { fake.restore(); }
+});
+
+Deno.test("a resolved destination in a do-not-travel country is refused and asked for again", async () => {
+  const fake = fakeResolver([["Kamchatka, Russia (Petropavlovsk-Kamchatsky to Avacha Volcano)"], ["Hokkaido, Japan"]]);
+  try {
+    const result = await resolve();
+    assertEquals(result.resolvedCities, ["Hokkaido, Japan"]);
+    assert(result.destinationWasResolved);
+    assert(fake.prompts[1].includes("You already suggested Kamchatka, Russia"));
+  } finally { fake.restore(); }
+});
+
+Deno.test("an allowed half of a two-place pick is kept without asking again", async () => {
+  const fake = fakeResolver([["Moscow, Russia", "Tbilisi, Georgia"]]);
+  try {
+    assertEquals((await resolve()).resolvedCities, ["Tbilisi, Georgia"]);
+    assertEquals(fake.prompts.length, 1);
+  } finally { fake.restore(); }
+});
+
+Deno.test("two refused picks leave the destination unresolved rather than unsafe", async () => {
+  const fake = fakeResolver([["Kamchatka, Russia"], ["Caracas, Venezuela"]]);
+  try {
+    const result = await resolve();
+    assertEquals(result.resolvedCities, []);
+    assert(!result.destinationWasResolved);
+    assertEquals(fake.prompts.length, 2);
+  } finally { fake.restore(); }
+});
+
+Deno.test("a theme destination in a do-not-travel country is ignored and resolved afresh", async () => {
+  const fake = fakeResolver([["Hokkaido, Japan"]]);
+  try {
+    assertEquals((await resolve(["Kamchatka, Russia"])).resolvedCities, ["Hokkaido, Japan"]);
+  } finally { fake.restore(); }
+});

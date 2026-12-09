@@ -4,7 +4,8 @@ import { GROUP_SIZE_MAX, travelersLabelFor } from "../_shared/party.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { type DestinationRow, waitForResolvedDestination } from "../_shared/research.ts";
-import { destinationInstructions, finalizeThemes, responseFormat } from "../_shared/themes.ts";
+import { destinationInstructions, finalizeThemes, responseFormat, type Theme } from "../_shared/themes.ts";
+import { advisoryCountries } from "../_shared/travelAdvisory.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -230,65 +231,86 @@ The themes should feel tailored to THIS specific traveler, not generic.
 ${destinationInstructions(pickDestinations, chosenDestination)}
 ${responseFormat(pickDestinations)}`;
 
-    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${GOOGLE_API_KEY}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "models/gemini-2.5-flash",
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: context },
-        ],
-      }),
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error("Google AI error:", response.status, errorText);
-      
-      if (response.status === 429) {
-        return new Response(
-          JSON.stringify({ error: "Rate limit exceeded. Please try again in a moment." }),
-          { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-      
-      if (response.status === 402) {
-        return new Response(
-          JSON.stringify({ error: "AI credits exhausted. Please add more credits to continue." }),
-          { status: 402, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-      
-      throw new Error("Failed to suggest themes");
-    }
-
-    const data = await response.json();
-    // OpenAI-compat endpoint, so usage arrives in OpenAI shape.
     const costs = new CostTracker();
-    costs.addGeminiOpenAI("suggest_themes", "models/gemini-2.5-flash", data.usage);
-    console.log("[cost] summary " + JSON.stringify(costs.summary()));
-    void persistCost(costs, { function_name: "suggest-themes" });
-    const content = data.choices?.[0]?.message?.content || "";
-    
-    console.log("Raw theme response:", content);
+    // One ask of the model, parsed. A Response is an error to return as is.
+    const askForThemes = async (extraNote: string): Promise<unknown[] | null | Response> => {
+      const response = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${GOOGLE_API_KEY}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: "models/gemini-2.5-flash",
+          messages: [
+            { role: "system", content: systemPrompt + extraNote },
+            { role: "user", content: context },
+          ],
+        }),
+      });
 
-    // Parse JSON from response (handle markdown code blocks)
-    let parsedThemes: unknown[] | null = null;
-    try {
-      const jsonMatch = content.match(/\[[\s\S]*\]/);
-      if (!jsonMatch) throw new Error("No JSON array found in response");
-      const parsed = JSON.parse(jsonMatch[0]);
-      if (Array.isArray(parsed)) parsedThemes = parsed;
-    } catch (parseError) {
-      console.error("Failed to parse themes:", parseError);
-    }
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error("Google AI error:", response.status, errorText);
+        if (response.status === 429) {
+          return new Response(
+            JSON.stringify({ error: "Rate limit exceeded. Please try again in a moment." }),
+            { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          );
+        }
+        if (response.status === 402) {
+          return new Response(
+            JSON.stringify({ error: "AI credits exhausted. Please add more credits to continue." }),
+            { status: 402, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          );
+        }
+        throw new Error("Failed to suggest themes");
+      }
+
+      const data = await response.json();
+      // OpenAI-compat endpoint, so usage arrives in OpenAI shape.
+      costs.addGeminiOpenAI("suggest_themes", "models/gemini-2.5-flash", data.usage);
+      const content = data.choices?.[0]?.message?.content || "";
+      console.log("Raw theme response:", content);
+
+      // Parse JSON from response (handle markdown code blocks)
+      try {
+        const jsonMatch = content.match(/\[[\s\S]*\]/);
+        if (!jsonMatch) throw new Error("No JSON array found in response");
+        const parsed = JSON.parse(jsonMatch[0]);
+        return Array.isArray(parsed) ? parsed : null;
+      } catch (parseError) {
+        console.error("Failed to parse themes:", parseError);
+        return null;
+      }
+    };
+
+    const blockedIn = (themes: Theme[]) => advisoryCountries(themes.flatMap(t => t.destination ?? []));
 
     // Exactly 3 themes with every field, falling back to generic ones.
-    const validThemes = finalizeThemes(parsedThemes, { pickDestinations, chosen: chosenDestination });
+    const first = await askForThemes("");
+    if (first instanceof Response) return first;
+    let validThemes = finalizeThemes(first, { pickDestinations, chosen: chosenDestination });
+
+    // A theme set in a do-not-travel country is refused: ask once more,
+    // naming it, and keep whichever answer has fewer such themes.
+    const refused = blockedIn(validThemes);
+    if (refused.length > 0) {
+      console.warn("[advisory] themes set in do-not-travel countries:", refused);
+      const second = await askForThemes(`
+
+IMPORTANT: Do not set any theme in ${refused.join(", ")} — under a government do-not-travel advisory.`);
+      if (!(second instanceof Response)) {
+        const retried = finalizeThemes(second, { pickDestinations, chosen: chosenDestination });
+        if (blockedIn(retried).length < refused.length) validThemes = retried;
+      }
+    }
+    // Whatever is still set in one is dropped rather than offered.
+    validThemes = validThemes.filter(t => blockedIn([t]).length === 0);
+    if (validThemes.length === 0) validThemes = finalizeThemes(null, { pickDestinations, chosen: chosenDestination });
+
+    console.log("[cost] summary " + JSON.stringify(costs.summary()));
+    void persistCost(costs, { function_name: "suggest-themes" });
 
     console.log("Suggested themes:", validThemes);
 
