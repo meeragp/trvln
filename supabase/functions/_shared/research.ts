@@ -13,6 +13,7 @@
 import type { CostTracker } from "./costs.ts";
 import type { TripContext, TripPreferences } from "./tripPreferences.ts";
 import { partyFor } from "./party.ts";
+import { ADVISORY_RULE, advisoryCountries } from "./travelAdvisory.ts";
 
 export type TimePhase = <T>(name: string, fn: () => Promise<T>) => Promise<T>;
 
@@ -496,7 +497,14 @@ No explanation. Just the JSON object.`;
     let resolvedCities: string[] = [...(cities ?? [])];
     let destinationWasResolved = false;
 
-    const themeDestination = (args.themeDestination ?? []).filter(d => d.trim());
+    // A theme's destination was AI-picked too: one in an advisory country
+    // (from an old client, or one that slipped past suggest-themes) is
+    // dropped, and the destination is resolved afresh below.
+    let themeDestination = (args.themeDestination ?? []).filter(d => d.trim());
+    if (advisoryCountries(themeDestination).length > 0) {
+      console.warn("[advisory] ignoring theme destination under a do-not-travel advisory:", themeDestination);
+      themeDestination = [];
+    }
     if (resolvedCities.length === 0 && themeDestination.length > 0) {
       resolvedCities = themeDestination;
       destinationWasResolved = true;
@@ -525,6 +533,8 @@ ${themeVariant?.name ? `This itinerary's theme is "${themeVariant.name}". The de
 - Travel timing: ${dateContext}
 - Duration: ${durationContext}
 
+${ADVISORY_RULE}
+
 Respond with ONLY a JSON array of 1-2 destination strings. Examples:
 ["Lisbon, Portugal"]
 ["Chiang Mai, Thailand", "Bangkok, Thailand"]
@@ -533,31 +543,50 @@ Respond with ONLY a JSON array of 1-2 destination strings. Examples:
 
 No explanation. Just the JSON array.`;
 
-        const resolutionResponse = await timePhase("destination_resolution", () =>
-          fetch("https://api.anthropic.com/v1/messages", {
-            method: "POST",
-            headers: {
-              "x-api-key": ANTHROPIC_API_KEY,
-              "anthropic-version": "2023-06-01",
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              model: "claude-haiku-4-5",
-              messages: [{ role: "user", content: resolutionPrompt }],
-              // Region answers carry their anchor towns, so they run longer than a bare city name.
-              max_tokens: 200,
-            }),
-          }));
+        // At most two asks: a pick in a do-not-travel country is refused,
+        // named back to the model, and asked for again.
+        let refused: string[] = [];
+        for (let attempt = 0; attempt < 2 && !destinationWasResolved; attempt++) {
+          const prompt = refused.length === 0 ? resolutionPrompt : `${resolutionPrompt}
 
-        if (resolutionResponse.ok) {
+You already suggested ${refused.join(" and ")}, which is under a government do-not-travel advisory. Choose somewhere else.`;
+          const resolutionResponse = await timePhase(attempt === 0 ? "destination_resolution" : "destination_resolution_retry", () =>
+            fetch("https://api.anthropic.com/v1/messages", {
+              method: "POST",
+              headers: {
+                "x-api-key": ANTHROPIC_API_KEY,
+                "anthropic-version": "2023-06-01",
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                model: "claude-haiku-4-5",
+                messages: [{ role: "user", content: prompt }],
+                // Region answers carry their anchor towns, so they run longer than a bare city name.
+                max_tokens: 200,
+              }),
+            }));
+          if (!resolutionResponse.ok) break;
+
           const resolutionData = await resolutionResponse.json();
           costs.addAnthropic("destination_resolution", "claude-haiku-4-5", resolutionData.usage);
           const resolutionText = resolutionData.content?.[0]?.text?.trim() ?? "";
-          // Strip any accidental code fences
-          const cleaned = resolutionText.replace(/```[a-z]*\n?/gi, "").trim();
-          const parsed = JSON.parse(cleaned);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            resolvedCities = parsed.filter((d: unknown) => typeof d === "string");
+          // The array is read out of whatever surrounds it: a sentence about
+          // the places it avoided, or code fences, used to fail the parse and
+          // leave the trip with no destination.
+          const parsed = parseDestinationList(resolutionText);
+          if (!parsed) {
+            console.warn("[resolve] no destination list in the answer:", resolutionText.slice(0, 300));
+            break;
+          }
+          const picked = parsed.filter((d: unknown): d is string => typeof d === "string");
+          const blocked = picked.filter(d => advisoryCountries([d]).length > 0);
+          const allowed = picked.filter(d => !blocked.includes(d));
+          if (blocked.length > 0) {
+            console.warn("[advisory] refused resolved destination(s):", blocked);
+            refused = [...refused, ...blocked];
+          }
+          if (allowed.length > 0) {
+            resolvedCities = allowed;
             destinationWasResolved = true;
             console.log("Resolved destinations:", resolvedCities);
           }
@@ -981,4 +1010,18 @@ export async function waitForResolvedDestination(
 export function sameDestination(a: string[], b: string[]): boolean {
   const norm = (xs: string[]) => xs.map(x => x.trim().toLowerCase()).filter(Boolean).join("|");
   return norm(a) === norm(b);
+}
+
+// The first JSON array of strings in a model's answer, or null.
+export function parseDestinationList(text: string): string[] | null {
+  for (const match of text.matchAll(/\[[^\[\]]*\]/g)) {
+    try {
+      const parsed = JSON.parse(match[0]);
+      if (Array.isArray(parsed)) {
+        const list = parsed.filter((d: unknown): d is string => typeof d === "string" && d.trim().length > 0);
+        if (list.length > 0) return list;
+      }
+    } catch { /* not this one */ }
+  }
+  return null;
 }

@@ -44,4 +44,5 @@ Deno.test("a destination the traveler named means no per-theme destinations", ()
   assert(!responseFormat(false).includes("destination"));
   assert(responseFormat(true).includes("destination"));
   assert(destinationInstructions(true, ["Oaxaca, Mexico"]).includes("Theme 1 MUST be set in Oaxaca, Mexico"));
+  assert(destinationInstructions(true, null).includes("do not travel"));
 });
