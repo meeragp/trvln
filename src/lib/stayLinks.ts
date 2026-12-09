@@ -59,6 +59,41 @@ function toDate(value: Date | string | undefined): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+// Where a trip has no fixed dates it still usually has a month: the one the
+// traveler picked ("February", "Late Feb – Mar") or the one the plan
+// recommends ("February (dry season high season)"). Without any dates the
+// booking sites fill in their own — often next weekend — so a month trip's
+// links open on example dates in its month instead: the day it names, else
+// the 1st, 10th or 20th for early, mid or late, in the next such month that
+// hasn't passed. Returns undefined when the text names no month.
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// Capitalized only, so "you may" is not May.
+const MONTH_RE = /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b\.?(?:\s+(\d{1,2})(?!\d))?(?:[^\d]{0,12}?\b(20\d\d)\b)?/;
+
+export function monthStart(text: string | undefined, today: Date = new Date()): Date | undefined {
+  if (!text) return undefined;
+  const m = MONTH_RE.exec(text);
+  if (!m) return undefined;
+  const month = MONTHS.indexOf(m[1].slice(0, 3));
+  const before = text.slice(Math.max(0, m.index - 12), m.index).toLowerCase();
+  const named = m[2] ? Number(m[2]) : undefined;
+  const day = named && named >= 1 && named <= 28 ? named
+    : /\b(late|end of)\s*$/.test(before) ? 20
+    : /\bmid-?\s*$/.test(before) ? 10
+    : 1;
+  const midnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  if (m[3]) {
+    const d = new Date(Number(m[3]), month, day);
+    return d >= midnight ? d : undefined;
+  }
+  const d = new Date(today.getFullYear(), month, day);
+  if (d >= midnight) return d;
+  // This month, already under way: the rest of it, from tomorrow
+  if (month === today.getMonth()) return new Date(midnight.getFullYear(), month, midnight.getDate() + 1);
+  d.setFullYear(d.getFullYear() + 1);
+  return d;
+}
+
 // Each stop's own check-in and check-out: the trip's start date plus the
 // nights of the stops before it. Dates are dropped when the stays run past the
 // trip's end — the nights no longer describe the dates, and a wrong date
@@ -128,12 +163,47 @@ const vrbo = (term: string, s: StaySearch) =>
     destination: term, startDate: s.checkin, endDate: s.checkout, adults: s.adults,
   });
 
+// A hotel's own pages, when generation found them (see
+// supabase/functions/_shared/stayPages.ts) and they still belong to this
+// option: an edit that renamed it leaves pages for the old hotel. Each URL is
+// checked for the shape of a property page before it is trusted.
+const BOOKING_PAGE = /^https:\/\/www\.booking\.com\/hotel\/[a-z]{2}\/[a-z0-9-]+\.html$/;
+const EXPEDIA_PAGE = /^https:\/\/www\.expedia\.com\/[^?#\s]*h\d+\.Hotel-Information$/;
+
+export function hotelPages(option: Pick<AccommodationOption, "name" | "pages">): {
+  booking?: string; expedia?: string; website?: string;
+} {
+  const p = option.pages;
+  if (!p || p.for !== option.name) return {};
+  let website: string | undefined;
+  try {
+    if (p.website && /^https?:$/.test(new URL(p.website).protocol)) website = p.website;
+  } catch { /* not a URL */ }
+  return {
+    booking: p.booking && BOOKING_PAGE.test(p.booking) ? p.booking : undefined,
+    expedia: p.expedia && EXPEDIA_PAGE.test(p.expedia) ? p.expedia : undefined,
+    website,
+  };
+}
+
+// Property pages take the stay's dates in their own parameters.
+const bookingHotel = (page: string, s: StaySearch) =>
+  withParams(page, {
+    checkin: s.checkin, checkout: s.checkout, group_adults: s.adults,
+    no_rooms: s.adults ? 1 : undefined, group_children: s.adults ? 0 : undefined,
+  });
+
+const expediaHotel = (page: string, s: StaySearch) =>
+  withParams(page, { chkin: s.checkin, chkout: s.checkout, rm1: s.adults ? `a${s.adults}` : undefined });
+
 // A hotel is searched by name on the hotel sites, plus the area on the rental
-// sites so the traveler can see what a whole place nearby costs. A rental is
+// sites so the traveler can see what a whole place nearby costs. Where its own
+// Booking.com or Expedia page is known, that page is linked instead of the
+// search, and its own website is added. A rental is
 // searched by its area everywhere — Booking.com and Expedia list apartments
 // too — with the rental sites first.
 export function buildStayLinks(
-  option: Pick<AccommodationOption, "name" | "type" | "area">,
+  option: Pick<AccommodationOption, "name" | "type" | "area" | "pages">,
   location: string,
   search: StaySearch = {},
 ): StayLink[] {
@@ -150,10 +220,26 @@ export function buildStayLinks(
   // A hotel is searched for one ordinary room; a group books several
   const oneRoom: StaySearch = { ...search, adults: search.perRoom ?? search.adults };
   const property = searchTerm(option.name, location);
+  const pages = hotelPages(option);
   return [
-    { provider: "Booking.com", url: booking(property, oneRoom) },
-    { provider: "Expedia", url: expedia(property, oneRoom) },
+    { provider: "Booking.com", url: pages.booking ? bookingHotel(pages.booking, oneRoom) : booking(property, oneRoom) },
+    { provider: "Expedia", url: pages.expedia ? expediaHotel(pages.expedia, oneRoom) : expedia(property, oneRoom) },
+    ...(pages.website ? [{ provider: "Hotel site", url: pages.website }] : []),
     { provider: "Airbnb", url: airbnb(area, search) },
     { provider: "VRBO", url: vrbo(area, search) },
   ];
+}
+
+// The stay card's own link. The plan's link is either a page it found for the
+// property — kept, it is the exact place — or a search it wrote on a booking
+// site, which carries the trip's first dates at best (wrong for every later
+// stop) and none on a month trip. A search is swapped for the first built
+// link, which has this stop's own dates.
+const BOOKING_SEARCH = /^https?:\/\/(www\.)?(booking\.com\/searchresults|airbnb\.[a-z.]+\/s\/|expedia\.[a-z.]+\/Hotel-Search|vrbo\.com\/search)/i;
+
+export function stayCardUrl(url: string | undefined, links: StayLink[]): string | undefined {
+  // The hotel's own Booking.com page, once found, beats anything the plan wrote.
+  if (links[0]?.url.startsWith("https://www.booking.com/hotel/")) return links[0].url;
+  if (!url || BOOKING_SEARCH.test(url)) return links[0]?.url ?? url;
+  return url;
 }

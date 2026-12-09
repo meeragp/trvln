@@ -1,4 +1,4 @@
-import type { ItineraryData } from "@/types/itinerary";
+import type { ItineraryData, StayPages } from "@/types/itinerary";
 import { regraftCoords } from "@/lib/dayRoute";
 
 // Helpers for the whole-itinerary edit flow: what gets sent to the
@@ -60,7 +60,13 @@ export const buildEditableItinerary = (variant: {
 }): string => {
   if (!variant.structuredData) return variant.content;
   const { sources: _sources, access: _access, ...editable } = variant.structuredData;
-  return JSON.stringify(editable);
+  // A hotel's looked-up pages are re-attached by name after the edit, never
+  // passed through the model, which could change a URL it cannot check.
+  const accommodation = editable.accommodation?.map(loc => ({
+    ...loc,
+    options: loc.options.map(({ pages: _pages, ...opt }) => opt),
+  }));
+  return JSON.stringify({ ...editable, accommodation });
 };
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
@@ -102,5 +108,28 @@ export const mergeEditedItinerary = (
 ): ItineraryData | null => {
   const parsed = parseStructuredItinerary(displayContent);
   if (!isRenderableItinerary(parsed)) return null;
-  return { ...regraftCoords(parsed, previous), sources: previous.sources, access: previous.access };
+  return { ...regraftStayPages(regraftCoords(parsed, previous), previous), sources: previous.sources, access: previous.access };
+};
+
+// A hotel kept through an edit keeps its looked-up pages; one the edit added
+// or renamed has none and is linked by search.
+export const regraftStayPages = (next: ItineraryData, previous: ItineraryData): ItineraryData => {
+  const pagesByName = new Map<string, StayPages>();
+  for (const loc of previous.accommodation ?? []) {
+    for (const opt of loc.options ?? []) {
+      if (opt.pages && opt.pages.for === opt.name) pagesByName.set(opt.name, opt.pages);
+    }
+  }
+  if (pagesByName.size === 0) return next;
+  return {
+    ...next,
+    accommodation: next.accommodation.map(loc => ({
+      ...loc,
+      options: loc.options.map(opt => {
+        const { pages: _ignored, ...rest } = opt;
+        const pages = pagesByName.get(opt.name);
+        return pages ? { ...rest, pages } : rest;
+      }),
+    })),
+  };
 };
