@@ -8,6 +8,7 @@
 // are researched for their own destinations when opened.
 
 import { sameDestination } from "./research.ts";
+import { ADVISORY_RULE } from "./travelAdvisory.ts";
 
 export type Theme = {
   id: string;
@@ -46,6 +47,7 @@ export function destinationInstructions(pickDestinations: boolean, chosen: strin
   return `
 DESTINATIONS: The traveler named no destination, so each theme is a separate trip to a separate place. ${placement}
 - Every destination must fit the traveler's logistics: their departure city and flight budget, the trip length, and the season they travel in.
+- ${ADVISORY_RULE}
 - A theme's name and tagline describe its own destination only — never another theme's.
 - Name each destination concretely, the way the trip moves. A trip based in one place is a city: "Chiang Mai, Thailand". A trip that moves through an area (a trek, a road trip, island hopping) is the region plus the anchor towns that bound it: "Torres del Paine, Chile (Puerto Natales to Refugio Grey)". Never a continent or a vague area.
 `;
