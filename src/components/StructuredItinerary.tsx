@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { functionHeaders } from "@/lib/supabase";
 import { toast } from "@/hooks/use-toast";
 import { LockedPanel } from "./LockedPanel";
-import { adultsFor, buildStayLinks, isVacationRental, monthStart, perRoomFor, stayDates } from "@/lib/stayLinks";
+import { adultsFor, buildStayLinks, isVacationRental, hotelPages, monthStart, perRoomFor, stayCardUrl, stayDates } from "@/lib/stayLinks";
 import {
   activityKey, diningKey, buildDayStops, describeLeg, mealComesFirst, periodTone, primaryDiningIdx,
   type DayStop,
@@ -111,6 +111,8 @@ interface Props {
   /** Hides the per-item feedback controls, which regenerate items — a shared
    *  trip is view-only. */
   readOnly?: boolean;
+  /** Each hotel's own pages are being looked up; its links are searches until then. */
+  stayPagesLoading?: boolean;
 }
 
 // "2027-02-01" → "Feb 1", read as a calendar date (not UTC midnight).
@@ -119,7 +121,7 @@ const shortDate = (iso: string) => {
   return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 };
 
-export function StructuredItinerary({ data, rawItinerary, tripPreferences, editButton, editPanel, onUnlockRequest, lockedLabel, readOnly }: Props) {
+export function StructuredItinerary({ data, rawItinerary, tripPreferences, editButton, editPanel, onUnlockRequest, lockedLabel, readOnly, stayPagesLoading }: Props) {
   const [activeTab, setActiveTab] = useState<Tab>('overview');
   const [activeDayIdx, setActiveDayIdx] = useState(0);
   const [activeStopKey, setActiveStopKey] = useState<ActivityKey | null>(null);
@@ -889,10 +891,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                           className="rounded-xl border border-border overflow-hidden"
                         >
                         <a
-                          // The first compare link, never the plan's own URL: that one is
-                          // unchecked, and can be a town or directory page shared by every
-                          // hotel on the stop.
-                          href={links[0]?.url ?? opt.url}
+                          href={stayCardUrl(opt, links) ?? opt.url}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="block p-4 hover:bg-muted/30 transition-colors group"
@@ -940,6 +939,12 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                               {link.provider}
                             </a>
                           ))}
+                          {stayPagesLoading && !isVacationRental(opt) && !hotelPages(opt).looked && (
+                            <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground" role="status">
+                              <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                              Finding this hotel's own pages…
+                            </span>
+                          )}
                         </div>
                         </div>
                         );

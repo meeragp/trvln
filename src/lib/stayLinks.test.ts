@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adultsFor, buildStayLinks, hotelPages, isVacationRental, monthStart, perRoomFor, stayDates } from "./stayLinks";
+import { adultsFor, buildStayLinks, hotelPages, isVacationRental, monthStart, perRoomFor, stayCardUrl, stayDates } from "./stayLinks";
 
 describe("isVacationRental", () => {
   it("recognises rental types and leaves hotels alone", () => {
@@ -171,8 +171,33 @@ describe("hotel property pages", () => {
   it("ignores pages found for another name, or of the wrong shape", () => {
     expect(hotelPages({ name: "Hotel Belmar", pages })).toEqual({});
     expect(hotelPages({ name: "Hotel El Bosque", pages: { ...pages, booking: "https://www.booking.com/searchresults.html?ss=x", expedia: "https://evil.example/h1.Hotel-Information", website: "javascript:alert(1)" } }))
-      .toEqual({ booking: undefined, expedia: undefined, website: undefined });
+      .toEqual({ booking: undefined, expedia: undefined, website: undefined, looked: true });
     const [booking] = buildStayLinks({ ...opt, name: "Hotel Belmar" }, "Monteverde", search);
     expect(booking.url).toContain("searchresults.html?ss=Hotel%20Belmar");
+  });
+});
+
+describe("after the lookup", () => {
+  const search = { checkin: "2027-06-01", checkout: "2027-06-04", adults: 2 };
+
+  it("searches the area, not the name, on a site where the hotel was not found", () => {
+    const opt = { name: "Tahoe City Inn", type: "Hotel", area: "Tahoe City, Lake Tahoe", pages: { for: "Tahoe City Inn" } };
+    const [booking, expedia] = buildStayLinks(opt, "Tahoe City", search);
+    expect(booking.url).toContain("ss=Tahoe%20City%2C%20Lake%20Tahoe&");
+    expect(expedia.url).toContain("destination=Tahoe%20City%2C%20Lake%20Tahoe&");
+    // Before the lookup has answered, the name is searched
+    const [before] = buildStayLinks({ ...opt, pages: undefined }, "Tahoe City", search);
+    expect(before.url).toContain("ss=Tahoe%20City%20Inn&");
+  });
+
+  it("opens the card on the hotel's Booking.com page, else its website, else the first link", () => {
+    const base = { name: "Pepper Tree Inn", type: "Hotel", area: "Tahoe City" };
+    const withPage = { ...base, pages: { for: "Pepper Tree Inn", booking: "https://www.booking.com/hotel/us/pepper-tree-inn.html", website: "https://peppertreetahoe.com/" } };
+    expect(stayCardUrl(withPage, buildStayLinks(withPage, "Tahoe City", search)))
+      .toBe("https://www.booking.com/hotel/us/pepper-tree-inn.html?checkin=2027-06-01&checkout=2027-06-04&group_adults=2&no_rooms=1&group_children=0");
+    const siteOnly = { ...base, pages: { for: "Pepper Tree Inn", website: "https://peppertreetahoe.com/" } };
+    expect(stayCardUrl(siteOnly, buildStayLinks(siteOnly, "Tahoe City", search))).toBe("https://peppertreetahoe.com/");
+    const links = buildStayLinks(base, "Tahoe City", search);
+    expect(stayCardUrl(base, links)).toBe(links[0].url);
   });
 });

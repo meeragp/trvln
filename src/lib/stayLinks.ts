@@ -172,6 +172,8 @@ const EXPEDIA_PAGE = /^https:\/\/www\.expedia\.com\/[^?#\s]*h\d+\.Hotel-Informat
 
 export function hotelPages(option: Pick<AccommodationOption, "name" | "pages">): {
   booking?: string; expedia?: string; website?: string;
+  /** The lookup has answered for this name, found pages or not. */
+  looked?: boolean;
 } {
   const p = option.pages;
   if (!p || p.for !== option.name) return {};
@@ -183,6 +185,7 @@ export function hotelPages(option: Pick<AccommodationOption, "name" | "pages">):
     booking: p.booking && BOOKING_PAGE.test(p.booking) ? p.booking : undefined,
     expedia: p.expedia && EXPEDIA_PAGE.test(p.expedia) ? p.expedia : undefined,
     website,
+    looked: true,
   };
 }
 
@@ -221,11 +224,27 @@ export function buildStayLinks(
   const oneRoom: StaySearch = { ...search, adults: search.perRoom ?? search.adults };
   const property = searchTerm(option.name, location);
   const pages = hotelPages(option);
+  // Once the lookup has found no page on a site, the hotel is most likely not
+  // listed there, and a search by its name lands on whatever the site thinks
+  // is closest — "Tahoe City Inn" opened Pepper Tree Inn Tahoe City. The area
+  // is searched instead, so the traveler sees what is there rather than the
+  // wrong hotel.
+  const missing = pages.looked ? area : property;
   return [
-    { provider: "Booking.com", url: pages.booking ? bookingHotel(pages.booking, oneRoom) : booking(property, oneRoom) },
-    { provider: "Expedia", url: pages.expedia ? expediaHotel(pages.expedia, oneRoom) : expedia(property, oneRoom) },
+    { provider: "Booking.com", url: pages.booking ? bookingHotel(pages.booking, oneRoom) : booking(missing, oneRoom) },
+    { provider: "Expedia", url: pages.expedia ? expediaHotel(pages.expedia, oneRoom) : expedia(missing, oneRoom) },
     ...(pages.website ? [{ provider: "Hotel site", url: pages.website }] : []),
     { provider: "Airbnb", url: airbnb(area, search) },
     { provider: "VRBO", url: vrbo(area, search) },
   ];
+}
+
+// Where the hotel card itself opens: the hotel's own Booking.com page, else its
+// own website, else the first compare link. Never the plan's own URL, which is
+// unchecked and can be one page shared by every hotel on the stop.
+export function stayCardUrl(option: Pick<AccommodationOption, "name" | "type" | "pages">, links: StayLink[]): string | undefined {
+  if (isVacationRental(option)) return links[0]?.url;
+  const pages = hotelPages(option);
+  if (pages.booking) return links.find(l => l.provider === "Booking.com")?.url;
+  return pages.website ?? links[0]?.url;
 }

@@ -1,5 +1,6 @@
 import { deepStrictEqual as assertEquals, ok as assert } from "node:assert/strict";
 import {
+  sameHotel,
   bookingPage,
   expediaPage,
   findStayPages,
@@ -101,4 +102,66 @@ Deno.test("findStayPages ships without pages when the lookups fail", async () =>
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+Deno.test("findStayPages records a hotel no lookup found, so it is not paid for again", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = ((input: string | URL | Request) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.includes("perplexity")) {
+      return Promise.resolve(new Response(JSON.stringify({
+        search_results: [{ url: "https://www.booking.com/hotel/us/pepper-tree-inn.html", title: "Pepper Tree Inn Tahoe City" }],
+        usage: {},
+      })));
+    }
+    return Promise.resolve(new Response(JSON.stringify({ places: [] })));
+  }) as typeof fetch;
+  try {
+    const acc = [{ location: "Tahoe City", options: [{ name: "Tahoe City Inn", type: "Hotel" } as Record<string, unknown>] }];
+    await findStayPages(acc, { perplexityKey: "k", placesKey: "k", deadline: Date.now() + 5_000 });
+    // Pepper Tree's page is not Tahoe City Inn's
+    assertEquals(acc[0].options[0].pages, { for: "Tahoe City Inn" });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+Deno.test("findStayPages leaves a hotel unrecorded when a lookup failed, to try again", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = ((input: string | URL | Request) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.includes("perplexity")) return Promise.resolve(new Response("rate limited", { status: 429 }));
+    return Promise.resolve(new Response(JSON.stringify({ places: [] })));
+  }) as typeof fetch;
+  try {
+    const acc = [{ location: "Tahoe City", options: [{ name: "Tahoe City Inn", type: "Hotel" } as Record<string, unknown>] }];
+    await findStayPages(acc, { perplexityKey: "k", placesKey: "k", deadline: Date.now() + 5_000 });
+    assertEquals(acc[0].options[0].pages, undefined);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+Deno.test("sameHotel does not take another hotel that shares the town's name", () => {
+  assert(sameHotel("Pepper Tree Inn", "Pepper Tree Inn Tahoe City", "Tahoe City"));
+  assert(!sameHotel("Tahoe City Inn", "Pepper Tree Inn Tahoe City", "Tahoe City"));
+  assert(sameHotel("Tahoe City Inn", "Tahoe City Inn", "Tahoe City"));
+  assert(!sameHotel("Tahoe City Inn", "Tahoe City Lodge", "Tahoe City"));
+  assert(sameHotel("Hotel El Bosque", "el bosque", "Monteverde"));
+  assert(sameHotel("Hotel El Bosque", "Hotel El Bosque in Monteverde", "Monteverde"));
+});
+
+Deno.test("pickPages reads the listing's name from a title or a page address", () => {
+  const tahoe = [
+    { url: "https://www.booking.com/hotel/us/pepper-tree-inn.html", title: "Pepper Tree Inn Tahoe City, Tahoe City – Updated 2027 Prices" },
+    { url: "https://www.expedia.com/Tahoe-City-Hotels-Pepper-Tree-Inn.h111.Hotel-Information" },
+    { url: "https://www.expedia.com/Tahoe-City-Hotels-Tahoe-City-Inn.h222.Hotel-Information" },
+  ];
+  assertEquals(pickPages("Pepper Tree Inn", tahoe, "Tahoe City"), {
+    booking: "https://www.booking.com/hotel/us/pepper-tree-inn.html",
+    expedia: "https://www.expedia.com/Tahoe-City-Hotels-Pepper-Tree-Inn.h111.Hotel-Information",
+  });
+  assertEquals(pickPages("Tahoe City Inn", tahoe, "Tahoe City"), {
+    expedia: "https://www.expedia.com/Tahoe-City-Hotels-Tahoe-City-Inn.h222.Hotel-Information",
+  });
 });

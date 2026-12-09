@@ -46,3 +46,6 @@ verify_jwt = false
 # Authenticated by the Stripe webhook signature, never by a user JWT.
 [functions.stripe-webhook]
 verify_jwt = false
+
+[functions.find-stay-pages]
+verify_jwt = false
