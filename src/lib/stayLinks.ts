@@ -229,17 +229,3 @@ export function buildStayLinks(
     { provider: "VRBO", url: vrbo(area, search) },
   ];
 }
-
-// The stay card's own link. The plan's link is either a page it found for the
-// property — kept, it is the exact place — or a search it wrote on a booking
-// site, which carries the trip's first dates at best (wrong for every later
-// stop) and none on a month trip. A search is swapped for the first built
-// link, which has this stop's own dates.
-const BOOKING_SEARCH = /^https?:\/\/(www\.)?(booking\.com\/searchresults|airbnb\.[a-z.]+\/s\/|expedia\.[a-z.]+\/Hotel-Search|vrbo\.com\/search)/i;
-
-export function stayCardUrl(url: string | undefined, links: StayLink[]): string | undefined {
-  // The hotel's own Booking.com page, once found, beats anything the plan wrote.
-  if (links[0]?.url.startsWith("https://www.booking.com/hotel/")) return links[0].url;
-  if (!url || BOOKING_SEARCH.test(url)) return links[0]?.url ?? url;
-  return url;
-}

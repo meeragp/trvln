@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adultsFor, buildStayLinks, hotelPages, isVacationRental, monthStart, perRoomFor, stayCardUrl, stayDates } from "./stayLinks";
+import { adultsFor, buildStayLinks, hotelPages, isVacationRental, monthStart, perRoomFor, stayDates } from "./stayLinks";
 
 describe("isVacationRental", () => {
   it("recognises rental types and leaves hotels alone", () => {
@@ -146,21 +146,6 @@ describe("monthStart", () => {
   });
 });
 
-describe("stayCardUrl", () => {
-  const links = [{ provider: "Booking.com", url: "https://www.booking.com/searchresults.html?ss=X&checkin=2027-02-04" }];
-
-  it("swaps a booking-site search for the dated built link", () => {
-    expect(stayCardUrl("https://www.booking.com/searchresults.html?ss=Hotel+El+Bosque+Monteverde", links)).toBe(links[0].url);
-    expect(stayCardUrl("https://www.airbnb.com/s/Santa-Elena--Monteverde/homes", links)).toBe(links[0].url);
-    expect(stayCardUrl(undefined, links)).toBe(links[0].url);
-  });
-
-  it("keeps a link to the property itself", () => {
-    expect(stayCardUrl("https://www.hotelelbosque.com/", links)).toBe("https://www.hotelelbosque.com/");
-    expect(stayCardUrl("https://www.booking.com/hotel/cr/el-bosque.html", links)).toBe("https://www.booking.com/hotel/cr/el-bosque.html");
-  });
-});
-
 describe("hotel property pages", () => {
   const pages = {
     for: "Hotel El Bosque",
@@ -181,8 +166,6 @@ describe("hotel property pages", () => {
       "https://www.expedia.com/Monteverde-Hotels-Hotel-El-Bosque.h1234567.Hotel-Information?chkin=2027-02-04&chkout=2027-02-08&rm1=a2",
     );
     expect(links[2].url).toBe("https://www.hotelelbosque.com/");
-    expect(stayCardUrl("https://www.booking.com/searchresults.html?ss=x", links)).toBe(links[0].url);
-    expect(stayCardUrl("https://www.hotelelbosque.com/", links)).toBe(links[0].url);
   });
 
   it("ignores pages found for another name, or of the wrong shape", () => {

@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { functionHeaders } from "@/lib/supabase";
 import { toast } from "@/hooks/use-toast";
 import { LockedPanel } from "./LockedPanel";
-import { adultsFor, buildStayLinks, isVacationRental, monthStart, perRoomFor, stayCardUrl, stayDates } from "@/lib/stayLinks";
+import { adultsFor, buildStayLinks, isVacationRental, monthStart, perRoomFor, stayDates } from "@/lib/stayLinks";
 import {
   activityKey, diningKey, buildDayStops, describeLeg, mealComesFirst, periodTone, primaryDiningIdx,
   type DayStop,
@@ -889,7 +889,10 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                           className="rounded-xl border border-border overflow-hidden"
                         >
                         <a
-                          href={stayCardUrl(opt.url, links)}
+                          // The first compare link, never the plan's own URL: that one is
+                          // unchecked, and can be a town or directory page shared by every
+                          // hotel on the stop.
+                          href={links[0]?.url ?? opt.url}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="block p-4 hover:bg-muted/30 transition-colors group"

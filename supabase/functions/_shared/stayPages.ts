@@ -8,8 +8,8 @@ import type { CostTracker } from "./costs.ts";
 // shows the whole town. A property page needs the site's own id, which only a
 // search can find, so once the stays are settled each hotel is looked up:
 //
-//   - Booking.com and Expedia property pages: one Perplexity search per hotel,
-//     limited to those two sites. Only URLs from the search results are used —
+//   - Booking.com and Expedia property pages: one Perplexity search per hotel
+//     on each site. Only URLs from the search results are used —
 //     never one written in the answer, which can be made up — and only when
 //     the result's title or address names the hotel.
 //   - The hotel's own website: one Google Places Text Search per hotel, taken
@@ -112,13 +112,16 @@ export function pickPages(name: string, results: SearchResult[]): Pick<StayPages
   return out;
 }
 
-async function searchBookingSites(
+// One search per site: a search asked for both sites at once tends to return
+// one site's pages, or a town page, and miss the property on the other.
+async function searchSite(
   name: string,
   location: string,
+  site: "booking.com" | "expedia.com",
   apiKey: string,
   timeoutMs: number,
   costs?: CostTracker,
-): Promise<SearchResult[]> {
+): Promise<{ results: SearchResult[]; note: string }> {
   try {
     const response = await fetch("https://api.perplexity.ai/chat/completions", {
       method: "POST",
@@ -127,17 +130,16 @@ async function searchBookingSites(
         model: "sonar",
         // The answer is not read, only the results the search found.
         max_tokens: 30,
-        search_domain_filter: ["booking.com", "expedia.com"],
+        search_domain_filter: [site],
         messages: [
-          { role: "user", content: `"${name}" ${location} hotel page on Booking.com and Expedia` },
+          { role: "user", content: `${name}, ${location} ${site}` },
         ],
       }),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
       const body = await response.text().catch(() => "");
-      console.error(`[stayPages] Perplexity ${response.status} for "${name}": ${body.slice(0, 200)}`);
-      return [];
+      return { results: [], note: `${site} HTTP ${response.status} ${body.slice(0, 120)}` };
     }
     const data = await response.json();
     costs?.addPerplexity("stay_pages", "sonar", data.usage);
@@ -148,10 +150,12 @@ async function searchBookingSites(
     for (const url of Array.isArray(data.citations) ? data.citations : []) {
       if (typeof url === "string" && !results.some(r => r.url === url)) results.push({ url });
     }
-    return results;
+    // What came back, so a hotel left on its searches can be told apart from
+    // a search that failed.
+    const seen = results.slice(0, 5).map(r => r.url.replace(/^https?:\/\/(www\.)?/, "").slice(0, 80));
+    return { results, note: `${site} ${results.length} result(s)${seen.length ? `: ${seen.join(" | ")}` : ""}` };
   } catch (error) {
-    console.error(`[stayPages] search failed for "${name}":`, error instanceof Error ? error.message : error);
-    return [];
+    return { results: [], note: `${site} failed: ${error instanceof Error ? error.message : String(error)}` };
   }
 }
 
@@ -160,7 +164,7 @@ async function findWebsite(
   location: string,
   apiKey: string,
   timeoutMs: number,
-): Promise<{ website?: string; requested: boolean }> {
+): Promise<{ website?: string; requested: boolean; note: string }> {
   try {
     const response = await fetch("https://places.googleapis.com/v1/places:searchText", {
       method: "POST",
@@ -174,21 +178,26 @@ async function findWebsite(
     });
     if (!response.ok) {
       const body = await response.text().catch(() => "");
-      console.error(`[stayPages] Places ${response.status} for "${name}": ${body.slice(0, 200)}`);
-      return { requested: true };
+      return { requested: true, note: `places HTTP ${response.status} ${body.slice(0, 120)}` };
     }
     const data = await response.json();
     const place = Array.isArray(data.places) ? data.places[0] : null;
     const types: unknown[] = Array.isArray(place?.types) ? place.types : [];
     const found = typeof place?.displayName?.text === "string" ? place.displayName.text : "";
     // A restaurant of the same name, or another hotel, is not this hotel.
-    if (!types.includes("lodging") || !namesHotel(name, found)) return { requested: true };
-    return { website: ownSite(place.websiteUri), requested: true };
+    if (!types.includes("lodging") || !namesHotel(name, found)) {
+      return { requested: true, note: `places found "${found || "nothing"}"${types.includes("lodging") ? "" : " (not lodging)"}` };
+    }
+    const website = ownSite(place.websiteUri);
+    return { website, requested: true, note: `places "${found}" ${website ? "with" : "without"} website` };
   } catch (error) {
-    console.error(`[stayPages] Places lookup failed for "${name}":`, error instanceof Error ? error.message : error);
-    return { requested: true };
+    return { requested: true, note: `places failed: ${error instanceof Error ? error.message : String(error)}` };
   }
 }
+
+// A sonar search often takes 5–10s; the lookups overlap the day writers,
+// which take far longer, so a generous timeout costs the traveler nothing.
+const SEARCH_TIMEOUT_MS = 20_000;
 
 export type StayPagesOptions = {
   perplexityKey?: string;
@@ -233,13 +242,22 @@ export async function findStayPages(accommodation: unknown, opts: StayPagesOptio
         const remaining = opts.deadline - Date.now();
         if (remaining < 1_000) { queue.length = 0; return; }
         const name = String(p.option.name).trim();
-        const timeout = Math.min(8_000, remaining);
-        const [results, site] = await Promise.all([
-          opts.perplexityKey ? searchBookingSites(name, p.location, opts.perplexityKey, timeout, opts.costs) : Promise.resolve([]),
-          opts.placesKey ? findWebsite(name, p.location, opts.placesKey, timeout) : Promise.resolve({ requested: false }),
+        const timeout = Math.min(SEARCH_TIMEOUT_MS, remaining);
+        const none = Promise.resolve({ results: [] as SearchResult[], note: "" });
+        const [booking, expedia, site] = await Promise.all([
+          opts.perplexityKey ? searchSite(name, p.location, "booking.com", opts.perplexityKey, timeout, opts.costs) : none,
+          opts.perplexityKey ? searchSite(name, p.location, "expedia.com", opts.perplexityKey, timeout, opts.costs) : none,
+          opts.placesKey ? findWebsite(name, p.location, opts.placesKey, timeout) : Promise.resolve({ requested: false, note: "" } as { website?: string; requested: boolean; note: string }),
         ]);
         if (site.requested) placesRequests++;
-        const pages: StayPages = { for: name, ...pickPages(name, results), ...(site.website ? { website: site.website } : {}) };
+        const pages: StayPages = {
+          for: name,
+          ...pickPages(name, [...booking.results, ...expedia.results]),
+          ...(site.website ? { website: site.website } : {}),
+        };
+        console.log(`[stayPages] "${name}", ${p.location}: booking=${pages.booking ? "found" : "none"} ` +
+          `expedia=${pages.expedia ? "found" : "none"} website=${pages.website ? "found" : "none"} — ` +
+          [booking.note, expedia.note, site.note].filter(Boolean).join("; "));
         if (!closed && (pages.booking || pages.expedia || pages.website)) {
           p.option.pages = pages;
           found++;

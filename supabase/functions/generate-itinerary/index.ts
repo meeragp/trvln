@@ -670,7 +670,7 @@ const geocodeDeadline = (requestStart: number) =>
 const FINISH_BY_MS = GEOCODE_STOP_MS;
 // Looking up each hotel's own pages after the stays are written. The days
 // take far longer, so this is normally hidden behind them.
-const STAY_PAGES_BUDGET_MS = 12_000;
+const STAY_PAGES_BUDGET_MS = 30_000;
 
 type AnthropicJsonResult = {
   data: Record<string, unknown>;
@@ -2308,7 +2308,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
         for (const n of removed) removedStayNames.add(n);
         // Each hotel's own Booking.com, Expedia and website pages, so its
         // links open on the hotel rather than a search of the town. Runs
-        // while the days are still being written; a few seconds at most.
+        // while the days are still being written, which take far longer.
         await findStayPages(current.accommodation, {
           perplexityKey: PERPLEXITY_API_KEY,
           placesKey: GOOGLE_PLACES_API_KEY,
