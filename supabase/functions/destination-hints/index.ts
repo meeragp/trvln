@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
-import { callGeminiWithFallback, fetchGeminiChat } from "../_shared/gemini.ts";
+import { callGeminiWithFallback, fetchGeminiChat, GEMINI_FAST, GEMINI_GENERAL } from "../_shared/gemini.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 
 // Destination-aware hints for the Logistics step: when to go, and what each
@@ -16,9 +16,9 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-// Flash first: this is general knowledge, and it has to come back while the
+// Flash-Lite first: this is general knowledge, and it has to come back while the
 // traveler is still looking at the step.
-const MODELS = ["models/gemini-2.5-flash", "models/gemini-2.5-pro"];
+const MODELS = [GEMINI_FAST, GEMINI_GENERAL];
 
 const RequestSchema = z.object({
   cities: z.array(z.string().min(1).max(100)).min(1).max(8),
@@ -82,7 +82,7 @@ Rules:
           { role: "user", content: "Return the JSON object." },
         ],
         response_format: { type: "json_object" },
-      }, { fast: true }));
+      }, { effort: "minimal" }));
 
     for (const f of result.failures) {
       console.error(`Google AI error from ${f.model}: HTTP ${f.status} (${f.kind}): ${f.message}`);

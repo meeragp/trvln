@@ -2,6 +2,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { GROUP_SIZE_MAX, travelersLabelFor } from "../_shared/party.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
+import { HAIKU_REQUEST, responseText } from "../_shared/anthropic.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -278,13 +279,13 @@ Provide the updated item (just the line, nothing else):`;
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'claude-haiku-4-5',
+        ...HAIKU_REQUEST,
         system: systemPrompt,
         messages: [
           { role: 'user', content: userPrompt }
         ],
-        max_tokens: 500,
-        temperature: 0.7,
+        // 650: the old 500 plus Haiku 5.5's ~30% larger token count.
+        max_tokens: 650,
       }),
     });
 
@@ -311,11 +312,11 @@ Provide the updated item (just the line, nothing else):`;
     const data = await response.json();
 
     const costs = new CostTracker();
-    costs.addAnthropic('item_update', 'claude-haiku-4-5', data.usage);
+    costs.addAnthropic('item_update', HAIKU_REQUEST.model, data.usage);
     console.log("[cost] summary " + JSON.stringify(costs.summary()));
     void persistCost(costs, { function_name: 'update-itinerary-item' });
 
-    const rawText = data.content?.[0]?.text?.trim() || itemContent;
+    const rawText = responseText(data).trim() || itemContent;
 
     console.log('Point update raw:', rawText);
 

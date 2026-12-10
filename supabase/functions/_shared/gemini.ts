@@ -66,18 +66,32 @@ export async function callGeminiWithFallback(
 
 const CHAT_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
 
+// Google's current models (checked 2026-12-10 against its model guide).
+// Gemini 2.5 Flash and Pro were shut down on 2026-12-01: requests naming them
+// are silently rerouted (Flash to 3.5 Flash-Lite, Pro to 3.8 Flash) and billed
+// at the new model's rates, so the ids are named here explicitly instead.
+/** Google's default general-purpose model: reads images and reasons well. */
+export const GEMINI_GENERAL = "gemini-4-hydrogen";
+/** Google's fastest, cheapest model, for short extraction and lookups. */
+export const GEMINI_FAST = "gemini-3.5-flash-lite";
+
+/** How much the model thinks first, as the OpenAI-compatible endpoint's
+ *  `reasoning_effort`. Thinking can't be turned off on Gemini 3 or 4 models.
+ *  "minimal" is the least either model allows: Flash-Lite's `minimal`
+ *  (its default) and Hydrogen's `low` (Hydrogen's default is `high`). */
+export type GeminiEffort = "minimal" | "low" | "medium" | "high";
+
 /** One chat call to Gemini's OpenAI-compatible endpoint.
  *
- *  `fast` is for short extraction the traveler is waiting on: a Flash model
- *  then answers without thinking first, which takes seconds off a reply that
- *  needs no reasoning (and is billed less). Pro can't turn thinking off, so
- *  it is left alone; and should the API ever refuse the setting, the call is
- *  simply made again without it, so a fast call is never a failed one. */
+ *  `effort` sets how much the model thinks before answering; left out, each
+ *  model uses its own default. Should the API ever refuse the setting, the
+ *  call is simply made again without it, so a tuned call is never a failed
+ *  one. */
 export async function fetchGeminiChat(
   apiKey: string,
   model: string,
   body: Record<string, unknown>,
-  options: { fast?: boolean } = {},
+  options: { effort?: GeminiEffort } = {},
 ): Promise<Response> {
   const send = (extra: Record<string, unknown>) =>
     fetch(CHAT_URL, {
@@ -85,10 +99,10 @@ export async function fetchGeminiChat(
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({ model, ...body, ...extra }),
     });
-  if (options.fast && /flash/i.test(model)) {
-    const response = await send({ reasoning_effort: "none" });
+  if (options.effort) {
+    const response = await send({ reasoning_effort: options.effort });
     if (response.status !== 400) return response;
-    console.warn(`${model} refused reasoning_effort "none" (${(await response.text()).slice(0, 200)}); asking again with its default`);
+    console.warn(`${model} refused reasoning_effort "${options.effort}" (${(await response.text()).slice(0, 200)}); asking again with its default`);
   }
   return send({});
 }

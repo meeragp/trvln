@@ -1,7 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 // ── Vendor pricing snapshot (USD per million tokens) ────────────────────────
-// Verified 2026-08-14 against vendor pricing pages. These are constants, not a
+// Verified 2026-08-14 against vendor pricing pages; Claude Haiku 5.5 and the
+// Gemini 4 Hydrogen / 3.5 Flash-Lite rows added 2026-12-10. These are constants, not a
 // live feed: when a vendor reprices, this table is what makes every cost row
 // wrong, so it carries the date and the units to make an audit possible.
 // Anthropic cache economics: writes bill at 1.25x input, reads at 0.1x.
@@ -10,14 +11,24 @@ type TokenPrice = {
   outPerM: number;
   cacheWritePerM?: number;
   cacheReadPerM?: number;
+  // A second rate card for long prompts: when the whole prompt (uncached +
+  // cache write + cache read tokens) is over `overPromptTokens`, every token
+  // of the request bills at these rates instead.
+  longPrompt?: { overPromptTokens: number } & Omit<TokenPrice, "longPrompt">;
 };
 
 const PRICE: Record<string, TokenPrice> = {
   "claude-sonnet-4-6": { inPerM: 3.0, outPerM: 15.0, cacheWritePerM: 3.75, cacheReadPerM: 0.30 },
-  "claude-haiku-4-5": { inPerM: 1.0, outPerM: 5.0, cacheWritePerM: 1.25, cacheReadPerM: 0.10 },
+  // Two rate cards, split at a 100K-token prompt. Cache writes 1.25x input,
+  // reads 0.1x, as on the other Claude models.
+  "claude-haiku-5-5": {
+    inPerM: 0.10, outPerM: 0.50, cacheWritePerM: 0.125, cacheReadPerM: 0.01,
+    longPrompt: { overPromptTokens: 100_000, inPerM: 0.50, outPerM: 2.50, cacheWritePerM: 0.625, cacheReadPerM: 0.05 },
+  },
   "sonar": { inPerM: 1.0, outPerM: 1.0 },
-  "models/gemini-2.5-flash": { inPerM: 0.30, outPerM: 2.50 },
-  "models/gemini-2.5-pro": { inPerM: 1.25, outPerM: 10.0 },
+  // Output includes thinking tokens on both.
+  "gemini-4-hydrogen": { inPerM: 1.50, outPerM: 7.50 },
+  "gemini-3.5-flash-lite": { inPerM: 0.30, outPerM: 2.50 },
 };
 
 // Perplexity bills a per-request search fee on top of tokens: $5 per 1,000
@@ -29,10 +40,12 @@ const PERPLEXITY_REQUEST_FEE_USD = 0.005;
 // the whole cost is the per-request fee.
 const PLACES_TEXT_SEARCH_FEE_USD = 0.035;
 
-// Dated model ids ("claude-haiku-4-5-20251001") price as their base model.
+// Dated model ids ("claude-haiku-4-5-20251001") price as their base model,
+// and Gemini's "models/" prefix is dropped ("models/gemini-4-hydrogen").
 function priceFor(model: string): TokenPrice | null {
-  if (PRICE[model]) return PRICE[model];
-  const base = Object.keys(PRICE).find(k => model.startsWith(k));
+  const id = model.replace(/^models\//, "");
+  if (PRICE[id]) return PRICE[id];
+  const base = Object.keys(PRICE).find(k => id.startsWith(k));
   return base ? PRICE[base] : null;
 }
 
@@ -56,8 +69,8 @@ export class CostTracker {
   entries: CostEntry[] = [];
 
   private push(entry: Omit<CostEntry, "usd">, extraUsd = 0) {
-    const p = priceFor(entry.model);
-    if (!p) {
+    const card = priceFor(entry.model);
+    if (!card) {
       // An unknown model means the table is stale. Record the tokens with a
       // zero price rather than dropping the row — a visible gap beats a
       // silently low total.
@@ -65,6 +78,8 @@ export class CostTracker {
       this.entries.push({ ...entry, usd: round6(extraUsd) });
       return;
     }
+    const promptTokens = entry.inputTokens + entry.cacheWriteTokens + entry.cacheReadTokens;
+    const p = card.longPrompt && promptTokens > card.longPrompt.overPromptTokens ? card.longPrompt : card;
     const usd =
       (entry.inputTokens * p.inPerM +
         entry.outputTokens * p.outPerM +

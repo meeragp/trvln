@@ -25,6 +25,7 @@ import { handleCreateCheckoutSession, handleConfirmCheckout, handleStripeWebhook
 import { completeTripDetails, settleBy } from "../_shared/tripDetails.ts";
 import { dedupeAnchors, reconcileStayNights, type PlanStay } from "../_shared/planChecks.ts";
 import { readAnthropicStream } from "../_shared/anthropicStream.ts";
+import { HAIKU_REQUEST, responseText } from "../_shared/anthropic.ts";
 // deploy-v3
 
 const corsHeaders = {
@@ -2720,12 +2721,13 @@ or
                   "Content-Type": "application/json",
                 },
                 body: JSON.stringify({
-                  model: "claude-haiku-4-5",
+                  ...HAIKU_REQUEST,
                   messages: [{ role: "user", content: critiquePrompt }],
                   // Three one-sentence findings. The first cut allowed 900 and
                   // got six sprawling ones back, which cost latency to generate
-                  // and then had to be trimmed anyway.
-                  max_tokens: 400,
+                  // and then had to be trimmed anyway. 520 is the old 400 plus
+                  // the ~30% more tokens Haiku 5.5 counts for the same text.
+                  max_tokens: 520,
                 }),
               }));
 
@@ -2734,8 +2736,8 @@ or
               return [];
             }
             const critiqueData = await critiqueResponse.json();
-            costs.addAnthropic("plan_critique", "claude-haiku-4-5", critiqueData.usage);
-            const raw = (critiqueData.content?.[0]?.text ?? "").replace(/```[a-z]*\n?/gi, "").trim();
+            costs.addAnthropic("plan_critique", HAIKU_REQUEST.model, critiqueData.usage);
+            const raw = responseText(critiqueData).replace(/```[a-z]*\n?/gi, "").trim();
             const parsed = JSON.parse(raw);
             // A finding that overruns the clamp gets cut at a sentence or word
             // boundary, not mid-word: the first production run shipped

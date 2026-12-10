@@ -15,7 +15,9 @@
 //
 // Self-contained on purpose (no remote imports) so its tests run anywhere.
 
-export const SAFETY_MODEL = "claude-haiku-4-5";
+import { HAIKU_REQUEST, responseText } from "./anthropic.ts";
+
+export const SAFETY_MODEL = HAIKU_REQUEST.model;
 const SAFETY_TIMEOUT_MS = 15_000;
 const MAX_RESEARCH_CHARS = 8_000;
 
@@ -294,7 +296,7 @@ export async function checkStaySafety(args: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          model: SAFETY_MODEL,
+          ...HAIKU_REQUEST,
           messages: [{
             role: "user",
             content: buildSafetyPrompt({
@@ -302,7 +304,8 @@ export async function checkStaySafety(args: {
               travelersLabel: args.travelersLabel, budget: args.budget,
             }),
           }],
-          max_tokens: 1500,
+          // 1950: the old 1500 plus Haiku 5.5's ~30% larger token count.
+          max_tokens: 1950,
         }),
         signal: AbortSignal.timeout(SAFETY_TIMEOUT_MS),
       }));
@@ -312,9 +315,7 @@ export async function checkStaySafety(args: {
     }
     const data = await response.json();
     args.costs.addAnthropic("stay_safety_check", SAFETY_MODEL, data.usage);
-    const text = Array.isArray(data.content)
-      ? data.content.filter((b: { type?: string }) => b?.type === "text").map((b: { text?: string }) => b.text ?? "").join("")
-      : "";
+    const text = responseText(data);
     const verdicts = parseSafetyResponse(text);
     if (!verdicts) {
       console.error("[safety] unreadable answer — shipping stays unchecked");
