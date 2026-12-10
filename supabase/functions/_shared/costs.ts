@@ -109,6 +109,17 @@ export class CostTracker {
     }, PERPLEXITY_REQUEST_FEE_USD);
   }
 
+  // Perplexity Search API: raw results, no model, flat per-request pricing.
+  addPerplexitySearch(phase: string, requests: number) {
+    if (!requests) return;
+    this.entries.push({
+      phase, vendor: "perplexity", model: "search",
+      inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0,
+      requests,
+      usd: round6(requests * PERPLEXITY_REQUEST_FEE_USD),
+    });
+  }
+
   // Google Places Text Search: flat per-request pricing, no usage object.
   addGooglePlaces(phase: string, requests: number) {
     if (!requests) return;

@@ -21,7 +21,6 @@ import {
 } from "../_shared/research.ts";
 import { geocodeDays, knownPlaceCoords } from "../_shared/geocode.ts";
 import { checkStaySafety, describeChanges } from "../_shared/staySafety.ts";
-import { findStayPages } from "../_shared/stayPages.ts";
 import { handleCreateCheckoutSession, handleConfirmCheckout, handleStripeWebhook } from "../_shared/stripeHttp.ts";
 import { completeTripDetails, settleBy } from "../_shared/tripDetails.ts";
 import { dedupeAnchors, reconcileStayNights, type PlanStay } from "../_shared/planChecks.ts";
@@ -668,9 +667,6 @@ const geocodeDeadline = (requestStart: number) =>
 // regeneration) rather than cut off mid-JSON by the kill. Same moment the map
 // pin lookups stop, so a day whose text is written is never dropped for pins.
 const FINISH_BY_MS = GEOCODE_STOP_MS;
-// Looking up each hotel's own pages after the stays are written. The days
-// take far longer, so this is normally hidden behind them.
-const STAY_PAGES_BUDGET_MS = 12_000;
 
 type AnthropicJsonResult = {
   data: Record<string, unknown>;
@@ -2306,15 +2302,6 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
         if (!(await written)) return null;
         const removed = await checkStays(current);
         for (const n of removed) removedStayNames.add(n);
-        // Each hotel's own Booking.com, Expedia and website pages, so its
-        // links open on the hotel rather than a search of the town. Runs
-        // while the days are still being written; a few seconds at most.
-        await findStayPages(current.accommodation, {
-          perplexityKey: PERPLEXITY_API_KEY,
-          placesKey: GOOGLE_PLACES_API_KEY,
-          costs,
-          deadline: Math.min(Date.now() + STAY_PAGES_BUDGET_MS, t0 + FINISH_BY_MS - 3_000),
-        });
         void beacon("stays_checked");
         return removed;
       };

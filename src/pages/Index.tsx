@@ -22,6 +22,7 @@ import { interleave } from "@/lib/interleave";
 import { toast } from "@/hooks/use-toast";
 import { ItineraryData } from "@/types/itinerary";
 import { parseStructuredItinerary, stripPlanningSection, buildEditableItinerary, mergeEditedItinerary } from "@/lib/itineraryEdit";
+import { applyStayPages, fetchStayPages, staysToLookUp, type FoundStayPages } from "@/lib/stayPagesLookup";
 import type { Json } from "@/integrations/supabase/types";
 import {
   changedFields, fillFromReading, mergeReadings, readingTargets, syncNotePlaces,
@@ -1293,6 +1294,54 @@ const Index = () => {
     return () => clearTimeout(timer);
   }, [shareToken, user, itineraries, loadingVariants]);
 
+  // Each hotel's own Booking.com, Expedia and website pages, looked up once the
+  // trip option on screen has finished, so the plan never waits for them (see
+  // lib/stayPagesLookup.ts). Only the option being looked at is looked up; the
+  // others are when they are opened. Each hotel is asked about once per
+  // session, and the answer is kept with the trip so it is not asked again.
+  const [stayPagesLoading, setStayPagesLoading] = useState<Record<string, boolean>>({});
+  const stayPagesAskedRef = useRef(new Set<string>());
+  const stayPagesUnsavedRef = useRef(false);
+  const lookupItinerary = itineraries[activeVariant];
+  useEffect(() => {
+    const variant = lookupItinerary;
+    if (!variant?.structuredData || loadingVariants[variant.id]) return;
+    const asked = stayPagesAskedRef.current;
+    const keyFor = (st: { location: string; name: string }) => `${variant.id}\u0000${st.location}\u0000${st.name}`;
+    const stays = staysToLookUp(variant.structuredData).filter(st => !asked.has(keyFor(st)));
+    if (stays.length === 0) return;
+    stays.forEach(st => asked.add(keyFor(st)));
+    setStayPagesLoading(prev => ({ ...prev, [variant.id]: true }));
+    const apply = (found: FoundStayPages[]) => {
+      if (found.length === 0) return;
+      setItineraries(prev => prev.map(it => {
+        if (it.id !== variant.id || !it.structuredData) return it;
+        const next = applyStayPages(it.structuredData, found);
+        if (next === it.structuredData) return it;
+        stayPagesUnsavedRef.current = true;
+        return { ...it, content: JSON.stringify(next), structuredData: next };
+      }));
+    };
+    void (async () => {
+      const headers = await getHeaders();
+      // One request per hotel, so each one's links appear as soon as it is
+      // found rather than when the slowest is.
+      await Promise.all(stays.map(st => fetchStayPages([st], headers).then(apply)));
+      setStayPagesLoading(prev => ({ ...prev, [variant.id]: false }));
+    })();
+  }, [lookupItinerary, loadingVariants, getHeaders]);
+
+  // A saved trip keeps the pages: its row is updated when it otherwise matches
+  // the screen. With unsaved changes on screen the pages wait for the next
+  // save, which carries them along with everything else.
+  useEffect(() => {
+    if (!stayPagesUnsavedRef.current || !isSaved || !user || !savedTripIdRef.current) return;
+    stayPagesUnsavedRef.current = false;
+    void supabase.from('saved_trips').update({
+      variants: itineraries as unknown as Json,
+    }).eq('id', savedTripIdRef.current);
+  }, [itineraries, isSaved, user]);
+
   // Something is ready to share: at least one style has finished generating.
   const canShare = itineraries.some(it => it.content && !loadingVariants[it.id]);
   const styleStillGenerating = itineraries.some(it => loadingVariants[it.id]);
@@ -1814,6 +1863,7 @@ const Index = () => {
                     themeTitle={currentItinerary ? `${currentItinerary.emoji} ${currentItinerary.name}` : undefined}
                     tripPreferences={preferences}
                     onUnlockRequest={handleUnlockRequest}
+                    stayPagesLoading={!!(currentItinerary && stayPagesLoading[currentItinerary.id])}
                   />
                 </div>
               </div>
