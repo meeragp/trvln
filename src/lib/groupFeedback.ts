@@ -1,0 +1,101 @@
+import type { ItineraryData } from "@/types/itinerary";
+import type { SharedTripPreferences } from "@/lib/share";
+import { functionHeaders } from "@/lib/supabase";
+import { getDeviceToken } from "@/lib/device";
+
+// Group feedback links: /t/<token>. One link per theme of a saved trip; the
+// invitee page reads it through the trip-link function, and the organizer
+// creates it through share-trip. See supabase/functions/_shared/tripLink.ts
+// for what each call returns and the privacy rules on it.
+
+export const FEEDBACK_PATH_PREFIX = "/t/";
+
+export const feedbackUrlFor = (token: string, origin: string = window.location.origin): string =>
+  `${origin}${FEEDBACK_PATH_PREFIX}${token}`;
+
+export const isFeedbackToken = (token: string | undefined): token is string =>
+  !!token && /^[0-9a-f]{32}$/.test(token);
+
+const functionUrl = (name: string) => `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/${name}`;
+
+/** The link's cover photo as an image (what link previews load). */
+export const coverImageUrl = (token: string) => `${functionUrl("share-cover")}?token=${token}`;
+
+export class FeedbackApiError extends Error {
+  constructor(public status: number, public code: string) {
+    super(code);
+  }
+}
+
+async function post<T>(fn: string, body: unknown, headers: Record<string, string>): Promise<T> {
+  const response = await fetch(functionUrl(fn), { method: "POST", headers, body: JSON.stringify(body) });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new FeedbackApiError(response.status, typeof data?.error === "string" ? data.error : "request_failed");
+  return data as T;
+}
+
+// ── Organizer ────────────────────────────────────────────────────────────────
+
+export type ShareThemeResult = {
+  token: string;
+  organizerName: string | null;
+  versionNumber: number;
+  /** Present when the server had to mint stop ids: adopt it as the theme's structuredData. */
+  itinerary?: ItineraryData;
+};
+
+export const shareTheme = async (tripId: string, variantId: string, organizerName: string | null) =>
+  post<ShareThemeResult>("share-trip", { action: "share", tripId, variantId, organizerName }, await functionHeaders());
+
+export const unshareTheme = async (tripId: string, variantId: string) =>
+  post<{ ok: true }>("share-trip", { action: "unshare", tripId, variantId }, await functionHeaders());
+
+// ── Invitee ──────────────────────────────────────────────────────────────────
+
+export type LinkHeader = {
+  title: string;
+  dates: string | null;
+  organizerName: string | null;
+  hasCover: boolean;
+};
+
+export type ChangelogEntry = { changeType: string | null; summary: string; reason: string };
+
+export type LinkView = {
+  trip: LinkHeader & { preferences: SharedTripPreferences };
+  version: {
+    number: number;
+    isCurrent: boolean;
+    publishedAt: string | null;
+    itinerary: unknown;
+    changelog: ChangelogEntry[];
+  };
+  versions: { number: number; publishedAt: string | null }[];
+  me: { name: string } | null;
+};
+
+const inviteeHeaders = (): Record<string, string> => ({
+  "Content-Type": "application/json",
+  apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+  "x-device-token": getDeviceToken(),
+});
+
+export const viewLink = (token: string, version?: number) =>
+  post<LinkView>("trip-link", { action: "view", token, ...(version ? { version } : {}) }, inviteeHeaders());
+
+export const joinLink = (token: string, name: string) =>
+  post<{ me: { name: string } }>("trip-link", { action: "join", token, name }, inviteeHeaders());
+
+export type CoverInfo = { imageUrl: string; attributions: { displayName: string; uri?: string }[] };
+
+/** The cover photo straight from Google, with the credit its terms require shown. Null when there is none. */
+export async function coverInfo(token: string): Promise<CoverInfo | null> {
+  try {
+    const response = await fetch(`${coverImageUrl(token)}&info=1`);
+    if (!response.ok) return null;
+    const data = await response.json();
+    return typeof data?.imageUrl === "string" ? data : null;
+  } catch {
+    return null;
+  }
+}

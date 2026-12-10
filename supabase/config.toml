@@ -46,3 +46,15 @@ verify_jwt = false
 # Authenticated by the Stripe webhook signature, never by a user JWT.
 [functions.stripe-webhook]
 verify_jwt = false
+
+# Group feedback. share-trip authenticates the organizer manually (getUser on
+# the Authorization header); trip-link and share-cover serve signed-out
+# invitees and link-preview crawlers, keyed by the link token.
+[functions.share-trip]
+verify_jwt = false
+
+[functions.trip-link]
+verify_jwt = false
+
+[functions.share-cover]
+verify_jwt = false

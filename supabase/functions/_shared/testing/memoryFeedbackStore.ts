@@ -1,0 +1,120 @@
+// An in-memory FeedbackStore for tests: same contract as the Supabase one,
+// including the one-live-link-per-theme and one-participant-per-device rules
+// the database enforces with unique indexes.
+
+import type {
+  EventInput, FeedbackStore, ParticipantRow, SavedTripRow, ShareLinkRow, TripVersionRow,
+} from "../feedbackStore.ts";
+
+let seq = 0;
+const id = (prefix: string) => `${prefix}-${++seq}`;
+const stamp = () => new Date(Date.UTC(2026, 11, 1, 0, 0, seq)).toISOString();
+
+export interface MemoryFeedbackStore extends FeedbackStore {
+  trips: SavedTripRow[];
+  links: ShareLinkRow[];
+  versions: TripVersionRow[];
+  participants: ParticipantRow[];
+  events: EventInput[];
+  legacyTokensCleared: string[];
+}
+
+export function memoryFeedbackStore(trips: SavedTripRow[] = []): MemoryFeedbackStore {
+  const s: MemoryFeedbackStore = {
+    trips: structuredClone(trips),
+    links: [],
+    versions: [],
+    participants: [],
+    events: [],
+    legacyTokensCleared: [],
+
+    getSavedTrip: async tripId => structuredClone(s.trips.find(t => t.id === tripId) ?? null),
+    async setSavedTripVariants(tripId, variants) {
+      const t = s.trips.find(t => t.id === tripId);
+      if (t) t.variants = structuredClone(variants);
+    },
+    async clearLegacyShareToken(tripId) { s.legacyTokensCleared.push(tripId); },
+
+    getLiveLink: async (tripId, variantId) =>
+      s.links.find(l => l.trip_id === tripId && l.variant_id === variantId && !l.revoked_at) ?? null,
+    getLiveLinkByToken: async token => s.links.find(l => l.token === token && !l.revoked_at) ?? null,
+    async insertLink(row) {
+      const existing = await s.getLiveLink(row.trip_id, row.variant_id);
+      if (existing) return existing;
+      const link = { ...row, id: id("link"), created_at: stamp(), revoked_at: null };
+      s.links.push(link);
+      return link;
+    },
+    async updateLink(linkId, patch) {
+      const l = s.links.find(l => l.id === linkId);
+      if (l) Object.assign(l, patch);
+    },
+    async revokeLink(linkId) {
+      const l = s.links.find(l => l.id === linkId);
+      if (l) l.revoked_at = stamp();
+    },
+
+    listVersions: async (tripId, variantId) =>
+      s.versions.filter(v => v.trip_id === tripId && v.variant_id === variantId)
+        .sort((a, b) => a.version_number - b.version_number),
+    async insertVersion({ created_by: _by, ...row }) {
+      const v = { ...structuredClone(row), id: id("ver"), created_at: stamp() } as TripVersionRow;
+      s.versions.push(v);
+      return v;
+    },
+
+    findParticipant: async (tripId, hash) =>
+      s.participants.find(p => p.trip_id === tripId && p.device_token_hash === hash) ?? null,
+    async insertParticipant(row) {
+      const existing = await s.findParticipant(row.trip_id, row.device_token_hash);
+      if (existing) return { row: existing, created: false };
+      const p = { ...row, id: id("part"), created_at: stamp(), last_seen_at: stamp() };
+      s.participants.push(p);
+      return { row: p, created: true };
+    },
+    async updateParticipant(pid, patch) {
+      const p = s.participants.find(p => p.id === pid);
+      if (p) Object.assign(p, patch);
+    },
+    countParticipants: async tripId => s.participants.filter(p => p.trip_id === tripId).length,
+
+    async logEvent(event) { s.events.push(structuredClone(event)); },
+  };
+  return s;
+}
+
+/** A minimal renderable itinerary: `days` of named activities and dining. */
+export function fixtureItinerary(days: { activities: string[]; dining?: string[]; tags?: string[][] }[], destination = "Lisbon") {
+  return {
+    summary: { destination, duration: `${days.length} days`, recommendedDates: "", totalBudget: "", highlights: [] },
+    budget: { items: [], total: "" },
+    flights: { options: [] },
+    accommodation: [],
+    bookingChecklist: [],
+    days: days.map((d, i) => ({
+      dayNumber: i + 1,
+      title: `Day ${i + 1}`,
+      location: destination,
+      periods: [{
+        label: "Morning",
+        activities: d.activities.map((name, j) => ({ name, description: `${name}.`, ...(d.tags?.[j] ? { tags: d.tags[j] } : {}) })),
+        ...(d.dining ? { dining: d.dining.map((name, j) => ({ name, description: `${name}.`, isPrimary: j === 0 })) } : {}),
+      }],
+    })),
+  };
+}
+
+export function fixtureTrip(overrides: Partial<SavedTripRow> = {}): SavedTripRow {
+  return {
+    id: "trip-1",
+    user_id: "organizer-1",
+    title: "Lisbon · Mar 2027",
+    preferences: { cities: ["Lisbon"], startDate: "2027-03-03T05:00:00.000Z", endDate: "2027-03-09T05:00:00.000Z", groupSize: 6, departureCity: "Boston", additionalNotes: "private notes" },
+    variants: [
+      { id: "slow", name: "Slow Lisbon", emoji: "🌿", content: "{}", structuredData: fixtureItinerary([{ activities: ["Belém Tower", "LX Factory"], dining: ["Time Out Market"] }]) },
+      { id: "nightlife", name: "Lisbon After Dark", emoji: "🌙", content: "{}", structuredData: fixtureItinerary([{ activities: ["Bairro Alto bars"] }]) },
+      { id: "pending", name: "Still writing", emoji: "⏳", content: "" },
+    ],
+    ...overrides,
+  };
+}

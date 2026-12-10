@@ -1,5 +1,6 @@
 import type { ItineraryData } from "@/types/itinerary";
 import { regraftCoords } from "@/lib/dayRoute";
+import { regraftStopIds } from "@/lib/stopIds";
 
 // Helpers for the whole-itinerary edit flow: what gets sent to the
 // edit-itinerary function, and how its response is validated before it is
@@ -93,7 +94,9 @@ export const isRenderableItinerary = (data: unknown): data is ItineraryData => {
   return true;
 };
 
-// Validate an edit response and graft back the fields the model never saw.
+// Validate an edit response and graft back the fields the model never saw,
+// plus stop ids it was asked to keep but may have dropped (a shared trip's
+// feedback points at them).
 // Returns null when the response is not safe to render, so the caller can keep
 // the current trip and surface a failure instead of degrading the UI.
 export const mergeEditedItinerary = (
@@ -102,5 +105,6 @@ export const mergeEditedItinerary = (
 ): ItineraryData | null => {
   const parsed = parseStructuredItinerary(displayContent);
   if (!isRenderableItinerary(parsed)) return null;
-  return { ...regraftCoords(parsed, previous), sources: previous.sources, access: previous.access };
+  const merged = regraftStopIds(regraftCoords(parsed, previous), previous);
+  return { ...merged, sources: previous.sources, access: previous.access };
 };

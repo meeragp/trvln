@@ -199,7 +199,8 @@ The schema, for reference (every field you receive must survive the edit unless 
 - "flights": { skip?, context?, options: [{ description, price, url, airlineCode?, route?, viaCity?, airline?, stops?, duration?, departureTime?, badge? }] }
 - "accommodation": [{ location, nights, options: [{ name, type?, area?, pricePerNight, why?, url, isPrimary }] }]
 - "bookingChecklist": [{ item, leadTime, estimatedCost, url, priority: "high"|"medium"|"low" }]
-- "days": [{ dayNumber, title, location, transitNote?, overview?, locked?, generationFailed?, periods: [{ label: "Morning"|"Afternoon"|"Evening", activities: [{ name, mapQuery?, description, duration?, cost?, tags?[], bookingUrl? }], dining?: [{ name, description, priceRange?, url?, isPrimary? }] }] }]
+- "days": [{ dayNumber, title, location, transitNote?, overview?, locked?, generationFailed?, periods: [{ label: "Morning"|"Afternoon"|"Evening", activities: [{ id?, name, mapQuery?, description, duration?, cost?, tags?[], bookingUrl? }], dining?: [{ id?, name, description, priceRange?, url?, isPrimary? }] }] }]
+- "id" identifies a stop that friends have reacted to. Copy it EXACTLY onto the same stop wherever that stop ends up (moved to another day or period included). Never put an existing id on a different place, and give new stops no id.
 - "mapQuery" pins an activity on the day's map: the place it happens at, as a Google Maps search would find it, plus its town. Keep it on unchanged activities, and give EVERY new activity one: a wander gets its neighborhood, a drive its destination, downtime the stay's name.
 - "overview" is the 1–2 sentence explanation of how the day fits together, shown to the traveler above the day's plan. If your edit changes a day's shape, rewrite its overview to match; if a day you touch has none, add one.
 - "alternatives"?: [{ title, description, url? }]

@@ -8,7 +8,12 @@ export interface GeoPoint {
   placeId?: string;
 }
 
+// Every stop (activity or dining option) carries a stable id once its trip
+// has been shared for feedback, so reactions and revision diffs keep pointing
+// at the same stop across versions and edits. Absent on trips never shared,
+// so every consumer must treat it as optional. See src/lib/stopIds.ts.
 export interface ItineraryActivity {
+  id?: string;
   name: string;
   // The findable place this activity happens at, as the model wrote it for
   // the lookup. Absent when the activity has no single place.
@@ -22,6 +27,7 @@ export interface ItineraryActivity {
 }
 
 export interface DiningOption {
+  id?: string;
   name: string;
   description: string;
   priceRange?: string;
