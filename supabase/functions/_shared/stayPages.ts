@@ -144,6 +144,9 @@ export function pickPages(name: string, results: SearchResult[], location = ""):
 
 // One search per site: a search asked for both sites at once tends to return
 // one site's pages, or a town page, and miss the property on the other.
+// Perplexity's Search API returns ranked results without writing an answer,
+// so it comes back in a second or two where a sonar answer takes ten or more.
+// A reply without a results list counts as a failure, never as "not listed".
 async function searchSite(
   name: string,
   location: string,
@@ -153,35 +156,31 @@ async function searchSite(
   costs?: CostTracker,
 ): Promise<{ results: SearchResult[]; note: string; failed?: boolean }> {
   try {
-    const response = await fetch("https://api.perplexity.ai/chat/completions", {
+    const response = await fetch("https://api.perplexity.ai/search", {
       method: "POST",
       headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: "sonar",
-        // The answer is not read, only the results the search found.
-        max_tokens: 30,
+        query: `${name} ${location}`,
+        max_results: 5,
         search_domain_filter: [site],
-        messages: [
-          { role: "user", content: `${name}, ${location} ${site}` },
-        ],
       }),
       signal: AbortSignal.timeout(timeoutMs),
     });
+    costs?.addPerplexitySearch("stay_pages", 1);
     if (!response.ok) {
       const body = await response.text().catch(() => "");
       return { results: [], note: `${site} HTTP ${response.status} ${body.slice(0, 120)}`, failed: true };
     }
     const data = await response.json();
-    costs?.addPerplexity("stay_pages", "sonar", data.usage);
+    if (!Array.isArray(data?.results)) {
+      return { results: [], note: `${site} unexpected reply ${JSON.stringify(data).slice(0, 120)}`, failed: true };
+    }
     const results: SearchResult[] = [];
-    for (const r of Array.isArray(data.search_results) ? data.search_results : []) {
+    for (const r of data.results) {
       if (r && typeof r.url === "string") results.push({ url: r.url, title: typeof r.title === "string" ? r.title : undefined });
     }
-    for (const url of Array.isArray(data.citations) ? data.citations : []) {
-      if (typeof url === "string" && !results.some(r => r.url === url)) results.push({ url });
-    }
-    // What came back, so a hotel left on its searches can be told apart from
-    // a search that failed.
+    // What came back, so a hotel left without pages can be told apart from a
+    // search that failed.
     const seen = results.slice(0, 5).map(r => r.url.replace(/^https?:\/\/(www\.)?/, "").slice(0, 80));
     return { results, note: `${site} ${results.length} result(s)${seen.length ? `: ${seen.join(" | ")}` : ""}` };
   } catch (error) {
@@ -225,9 +224,9 @@ async function findWebsite(
   }
 }
 
-// A sonar search often takes 5–10s; the lookups overlap the day writers,
-// which take far longer, so a generous timeout costs the traveler nothing.
-const SEARCH_TIMEOUT_MS = 20_000;
+// A search normally answers in a second or two. One that has not answered in
+// this long is treated as failed, and the hotel is tried again another time.
+const SEARCH_TIMEOUT_MS = 6_000;
 
 export type StayPagesOptions = {
   perplexityKey?: string;

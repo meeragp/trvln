@@ -199,16 +199,22 @@ const bookingHotel = (page: string, s: StaySearch) =>
 const expediaHotel = (page: string, s: StaySearch) =>
   withParams(page, { chkin: s.checkin, chkout: s.checkout, rm1: s.adults ? `a${s.adults}` : undefined });
 
-// A hotel is searched by name on the hotel sites, plus the area on the rental
-// sites so the traveler can see what a whole place nearby costs. Where its own
-// Booking.com or Expedia page is known, that page is linked instead of the
-// search, and its own website is added. A rental is
-// searched by its area everywhere — Booking.com and Expedia list apartments
-// too — with the rental sites first.
+// A rental is searched by its area everywhere — Booking.com and Expedia list
+// apartments too — with the rental sites first.
+//
+// A hotel is linked only where it is listed. Once the lookup has answered,
+// that is its own Booking.com and Expedia pages and its website, whichever were
+// found: a site that does not list it gets no link, because a search for a
+// name the site does not know lands on whatever it thinks is closest —
+// "Tahoe City Inn" opened Pepper Tree Inn Tahoe City. While the lookup runs it
+// has no links yet (`pending`). Where no lookup has answered — it failed, or a
+// shared trip saved before lookups existed — it falls back to a name search on
+// each site, which the row labels as a search.
 export function buildStayLinks(
   option: Pick<AccommodationOption, "name" | "type" | "area" | "pages">,
   location: string,
   search: StaySearch = {},
+  { pending = false }: { pending?: boolean } = {},
 ): StayLink[] {
   const area = searchTerm(option.area, location);
   if (isVacationRental(option)) {
@@ -220,31 +226,33 @@ export function buildStayLinks(
       { provider: "Expedia", url: expedia(area, search) },
     ];
   }
-  // A hotel is searched for one ordinary room; a group books several
+  // A hotel is booked as one ordinary room; a group books several
   const oneRoom: StaySearch = { ...search, adults: search.perRoom ?? search.adults };
-  const property = searchTerm(option.name, location);
   const pages = hotelPages(option);
-  // Once the lookup has found no page on a site, the hotel is most likely not
-  // listed there, and a search by its name lands on whatever the site thinks
-  // is closest — "Tahoe City Inn" opened Pepper Tree Inn Tahoe City. The area
-  // is searched instead, so the traveler sees what is there rather than the
-  // wrong hotel.
-  const missing = pages.looked ? area : property;
+  if (pages.looked) {
+    return [
+      ...(pages.booking ? [{ provider: "Booking.com", url: bookingHotel(pages.booking, oneRoom) }] : []),
+      ...(pages.expedia ? [{ provider: "Expedia", url: expediaHotel(pages.expedia, oneRoom) }] : []),
+      ...(pages.website ? [{ provider: "Hotel site", url: pages.website }] : []),
+    ];
+  }
+  if (pending) return [];
+  const property = searchTerm(option.name, location);
   return [
-    { provider: "Booking.com", url: pages.booking ? bookingHotel(pages.booking, oneRoom) : booking(missing, oneRoom) },
-    { provider: "Expedia", url: pages.expedia ? expediaHotel(pages.expedia, oneRoom) : expedia(missing, oneRoom) },
-    ...(pages.website ? [{ provider: "Hotel site", url: pages.website }] : []),
-    { provider: "Airbnb", url: airbnb(area, search) },
-    { provider: "VRBO", url: vrbo(area, search) },
+    { provider: "Booking.com", url: booking(property, oneRoom) },
+    { provider: "Expedia", url: expedia(property, oneRoom) },
   ];
 }
 
 // Where the hotel card itself opens: the hotel's own Booking.com page, else its
-// own website, else the first compare link. Never the plan's own URL, which is
-// unchecked and can be one page shared by every hotel on the stop.
+// website, else its Expedia page; a name search only where no lookup has
+// answered; and nowhere when the hotel is listed on none of them. Never the
+// plan's own URL, which is unchecked and can be one page shared by every hotel
+// on the stop.
 export function stayCardUrl(option: Pick<AccommodationOption, "name" | "type" | "pages">, links: StayLink[]): string | undefined {
   if (isVacationRental(option)) return links[0]?.url;
   const pages = hotelPages(option);
-  if (pages.booking) return links.find(l => l.provider === "Booking.com")?.url;
-  return pages.website ?? links[0]?.url;
+  if (!pages.looked) return links[0]?.url;
+  const byProvider = (p: string) => links.find(l => l.provider === p)?.url;
+  return byProvider("Booking.com") ?? byProvider("Hotel site") ?? byProvider("Expedia");
 }

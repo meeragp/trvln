@@ -70,9 +70,7 @@ Deno.test("findStayPages attaches pages from the search results and the place fo
     const url = String(input instanceof Request ? input.url : input);
     if (url.includes("perplexity")) {
       return Promise.resolve(new Response(JSON.stringify({
-        choices: [{ message: { content: "https://www.booking.com/hotel/cr/made-up.html" } }],
-        search_results: [{ url: "https://www.booking.com/hotel/cr/el-bosque.html", title: "Hotel El Bosque" }],
-        usage: {},
+        results: [{ url: "https://www.booking.com/hotel/cr/el-bosque.html", title: "Hotel El Bosque", snippet: "" }],
       })));
     }
     return Promise.resolve(new Response(JSON.stringify({
@@ -110,8 +108,7 @@ Deno.test("findStayPages records a hotel no lookup found, so it is not paid for 
     const url = String(input instanceof Request ? input.url : input);
     if (url.includes("perplexity")) {
       return Promise.resolve(new Response(JSON.stringify({
-        search_results: [{ url: "https://www.booking.com/hotel/us/pepper-tree-inn.html", title: "Pepper Tree Inn Tahoe City" }],
-        usage: {},
+        results: [{ url: "https://www.booking.com/hotel/us/pepper-tree-inn.html", title: "Pepper Tree Inn Tahoe City" }],
       })));
     }
     return Promise.resolve(new Response(JSON.stringify({ places: [] })));
@@ -164,4 +161,20 @@ Deno.test("pickPages reads the listing's name from a title or a page address", (
   assertEquals(pickPages("Tahoe City Inn", tahoe, "Tahoe City"), {
     expedia: "https://www.expedia.com/Tahoe-City-Hotels-Tahoe-City-Inn.h222.Hotel-Information",
   });
+});
+
+Deno.test("findStayPages treats a reply without results as a failure, not as not listed", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = ((input: string | URL | Request) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.includes("perplexity")) return Promise.resolve(new Response(JSON.stringify({ error: "changed" })));
+    return Promise.resolve(new Response(JSON.stringify({ places: [] })));
+  }) as typeof fetch;
+  try {
+    const acc = [{ location: "Tahoe City", options: [{ name: "Tahoe City Inn", type: "Hotel" } as Record<string, unknown>] }];
+    await findStayPages(acc, { perplexityKey: "k", placesKey: "k", deadline: Date.now() + 5_000 });
+    assertEquals(acc[0].options[0].pages, undefined);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

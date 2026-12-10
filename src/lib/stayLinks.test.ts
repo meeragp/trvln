@@ -15,23 +15,21 @@ describe("isVacationRental", () => {
 describe("buildStayLinks", () => {
   const search = { checkin: "2027-05-01", checkout: "2027-05-05", adults: 2 };
 
-  it("searches a hotel by name on the hotel sites and its area on the rental sites", () => {
+  it("searches a hotel by name on the hotel sites until it has been looked up", () => {
     const links = buildStayLinks(
       { name: "Desert Lodge", type: "Hotel", area: "Downtown, Moab" }, "Moab", search,
     );
-    expect(links.map(l => l.provider)).toEqual(["Booking.com", "Expedia", "Airbnb", "VRBO"]);
+    expect(links.map(l => l.provider)).toEqual(["Booking.com", "Expedia"]);
     expect(links[0].url).toBe(
       "https://www.booking.com/searchresults.html?ss=Desert%20Lodge%2C%20Moab&checkin=2027-05-01&checkout=2027-05-05&group_adults=2",
     );
     expect(links[1].url).toBe(
       "https://www.expedia.com/Hotel-Search?destination=Desert%20Lodge%2C%20Moab&startDate=2027-05-01&endDate=2027-05-05&adults=2",
     );
-    expect(links[2].url).toBe(
-      "https://www.airbnb.com/s/Downtown%2C%20Moab/homes?checkin=2027-05-01&checkout=2027-05-05&adults=2",
-    );
-    expect(links[3].url).toBe(
-      "https://www.vrbo.com/search?destination=Downtown%2C%20Moab&startDate=2027-05-01&endDate=2027-05-05&adults=2",
-    );
+  });
+
+  it("gives a hotel no links while its lookup runs", () => {
+    expect(buildStayLinks({ name: "Desert Lodge", type: "Hotel" }, "Moab", search, { pending: true })).toEqual([]);
   });
 
   it("puts the rental sites first for a rental and searches its area everywhere", () => {
@@ -52,9 +50,6 @@ describe("buildStayLinks", () => {
     expect(hotel[1].url).toBe(
       "https://www.expedia.com/Hotel-Search?destination=Desert%20Lodge%2C%20Moab&startDate=2027-05-01&endDate=2027-05-05&adults=2",
     );
-    expect(hotel[2].url).toBe(
-      "https://www.airbnb.com/s/Downtown%2C%20Moab/homes?checkin=2027-05-01&checkout=2027-05-05&adults=6",
-    );
 
     const rental = buildStayLinks({ name: "Whole house", type: "Vacation rental", area: "Downtown, Moab" }, "Moab", group);
     expect(rental[2].url).toBe(
@@ -66,7 +61,7 @@ describe("buildStayLinks", () => {
   });
 
   it("falls back to the stop's location when an option has no area", () => {
-    const [, , airbnb] = buildStayLinks({ name: "Desert Lodge", type: "Hotel" }, "Moab");
+    const [airbnb] = buildStayLinks({ name: "Whole house", type: "Vacation rental" }, "Moab");
     expect(airbnb.url).toBe("https://www.airbnb.com/s/Moab/homes");
   });
 });
@@ -158,7 +153,7 @@ describe("hotel property pages", () => {
 
   it("links the hotel's own pages, dated, plus its website", () => {
     const links = buildStayLinks(opt, "Monteverde", search);
-    expect(links.map(l => l.provider)).toEqual(["Booking.com", "Expedia", "Hotel site", "Airbnb", "VRBO"]);
+    expect(links.map(l => l.provider)).toEqual(["Booking.com", "Expedia", "Hotel site"]);
     expect(links[0].url).toBe(
       "https://www.booking.com/hotel/cr/el-bosque.html?checkin=2027-02-04&checkout=2027-02-08&group_adults=2&no_rooms=1&group_children=0",
     );
@@ -180,14 +175,14 @@ describe("hotel property pages", () => {
 describe("after the lookup", () => {
   const search = { checkin: "2027-06-01", checkout: "2027-06-04", adults: 2 };
 
-  it("searches the area, not the name, on a site where the hotel was not found", () => {
-    const opt = { name: "Tahoe City Inn", type: "Hotel", area: "Tahoe City, Lake Tahoe", pages: { for: "Tahoe City Inn" } };
-    const [booking, expedia] = buildStayLinks(opt, "Tahoe City", search);
-    expect(booking.url).toContain("ss=Tahoe%20City%2C%20Lake%20Tahoe&");
-    expect(expedia.url).toContain("destination=Tahoe%20City%2C%20Lake%20Tahoe&");
-    // Before the lookup has answered, the name is searched
-    const [before] = buildStayLinks({ ...opt, pages: undefined }, "Tahoe City", search);
-    expect(before.url).toContain("ss=Tahoe%20City%20Inn&");
+  it("links no site that does not list the hotel", () => {
+    const notListed = { name: "Tahoe City Inn", type: "Hotel", area: "Tahoe City", pages: { for: "Tahoe City Inn" } };
+    expect(buildStayLinks(notListed, "Tahoe City", search)).toEqual([]);
+    expect(stayCardUrl(notListed, [])).toBeUndefined();
+    const expediaOnly = { ...notListed, pages: { for: "Tahoe City Inn", expedia: "https://www.expedia.com/Tahoe-City-Hotels-Tahoe-City-Inn.h222.Hotel-Information" } };
+    const links = buildStayLinks(expediaOnly, "Tahoe City", search);
+    expect(links.map(l => l.provider)).toEqual(["Expedia"]);
+    expect(stayCardUrl(expediaOnly, links)).toBe(links[0].url);
   });
 
   it("opens the card on the hotel's Booking.com page, else its website, else the first link", () => {

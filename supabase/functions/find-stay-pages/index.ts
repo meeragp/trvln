@@ -6,8 +6,8 @@ import { findStayPages, type StayPages } from "../_shared/stayPages.ts";
 // Each hotel's own Booking.com, Expedia and website pages (see
 // _shared/stayPages.ts), looked up after the trip is already on screen so the
 // plan never waits for them. The app asks once per hotel and saves the answer
-// with the trip — including "looked, found nothing" — so a hotel is never
-// looked up twice.
+// with the trip — including "looked, not listed" — so a hotel is not looked
+// up twice.
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -26,8 +26,9 @@ const RequestSchema = z.object({
   })).min(1).max(MAX_STAYS),
 });
 
-// The lookups run in parallel; this bounds the slowest.
-const BUDGET_MS = 40_000;
+// The lookups run in parallel and normally answer in a second or two; this
+// bounds the slowest.
+const BUDGET_MS = 8_000;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
@@ -60,13 +61,12 @@ serve(async (req) => {
   console.log("[cost] summary " + JSON.stringify(costs.summary()));
   void persistCost(costs, { function_name: "find-stay-pages" });
 
-  // Every hotel asked about gets an answer. One with nothing found comes back
-  // as { for: name } so the app records that it looked.
+  // Each hotel the lookup answered for: its pages, or { for: name } alone when
+  // every search answered and none listed it. A hotel whose lookup failed or
+  // ran late is left out, so the app tries it again another time.
   return json({
-    stays: stays.map((s, i) => ({
-      name: options[i].name,
-      location: s.location,
-      pages: options[i].pages ?? { for: options[i].name },
-    })),
+    stays: stays.flatMap((s, i) => options[i].pages
+      ? [{ name: options[i].name, location: s.location, pages: options[i].pages }]
+      : []),
   });
 });

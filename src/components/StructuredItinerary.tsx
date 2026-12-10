@@ -884,18 +884,12 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                     </div>
                     <div className="space-y-2">
                       {loc.options.map((opt, j) => {
-                        const links = buildStayLinks(opt, loc.location, { ...stayDatesByLocation[i], adults: stayAdults, perRoom: stayPerRoom });
-                        return (
-                        <div
-                          key={j}
-                          className="rounded-xl border border-border overflow-hidden"
-                        >
-                        <a
-                          href={stayCardUrl(opt, links) ?? opt.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="block p-4 hover:bg-muted/30 transition-colors group"
-                        >
+                        const rental = isVacationRental(opt);
+                        const looked = !rental && !!hotelPages(opt).looked;
+                        const finding = !rental && !looked && !!stayPagesLoading;
+                        const links = buildStayLinks(opt, loc.location, { ...stayDatesByLocation[i], adults: stayAdults, perRoom: stayPerRoom }, { pending: finding });
+                        const cardUrl = stayCardUrl(opt, links);
+                        const cardBody = (
                           <div className="flex items-start justify-between gap-3">
                             <div className="flex-1 min-w-0">
                               <div className="flex items-center gap-2 flex-wrap">
@@ -920,14 +914,41 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                                 {opt.pricePerNight}
                                 <span className="text-xs font-normal text-muted-foreground">/night</span>
                               </span>
-                              <ExternalLink className="w-3.5 h-3.5 text-muted-foreground group-hover:text-foreground transition-colors" />
+                              {cardUrl && (
+                                <ExternalLink className="w-3.5 h-3.5 text-muted-foreground group-hover:text-foreground transition-colors" />
+                              )}
                             </div>
                           </div>
-                        </a>
+                        );
+                        // What the row says before its links: a rental searches its area;
+                        // a hotel books where it is listed, says so where it is listed
+                        // nowhere, and labels a fallback name search as a search.
+                        const rowLabel = rental ? 'Search rentals here on'
+                          : finding ? null
+                          : !looked ? 'Search on'
+                          : links.length > 0 ? 'Book on'
+                          : 'Not listed on Booking.com or Expedia';
+                        return (
+                        <div
+                          key={j}
+                          className="rounded-xl border border-border overflow-hidden"
+                        >
+                        {cardUrl ? (
+                          <a
+                            href={cardUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="block p-4 hover:bg-muted/30 transition-colors group"
+                          >
+                            {cardBody}
+                          </a>
+                        ) : (
+                          <div className="p-4">{cardBody}</div>
+                        )}
                         <div className="flex items-center gap-x-3 gap-y-1 flex-wrap px-4 py-2 border-t border-border bg-muted/10">
-                          <span className="text-[11px] text-muted-foreground">
-                            {isVacationRental(opt) ? 'Search rentals here on' : 'Compare on'}
-                          </span>
+                          {rowLabel && (
+                            <span className="text-[11px] text-muted-foreground">{rowLabel}</span>
+                          )}
                           {links.map(link => (
                             <a
                               key={link.provider}
@@ -939,10 +960,10 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                               {link.provider}
                             </a>
                           ))}
-                          {stayPagesLoading && !isVacationRental(opt) && !hotelPages(opt).looked && (
+                          {finding && (
                             <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground" role="status">
                               <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-                              Finding this hotel's own pages…
+                              Finding this hotel on Booking.com and Expedia…
                             </span>
                           )}
                         </div>
