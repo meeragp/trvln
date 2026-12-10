@@ -229,6 +229,17 @@ function redactChecklist(items: unknown, tier: Tier): {
 // fresh ~4k-token cache entry and read nothing back — paying the 1.25x write
 // premium for zero reuse.
 // ============================================================================
+// How summary.assumptions (and the planner's notes, which join it) are
+// written. The client shows a note that names one stop or day beside that
+// stop or day and groups the rest, so a note has to say where it applies;
+// it also hides notes about the research itself, so those are not written.
+const ASSUMPTION_RULES = `Each entry is one sentence the traveler can act on or has to accept, said once:
+- Say where it applies. A note about one stop or meal names the day ("Day 4") and the stop or restaurant exactly as the itinerary names it, so it can be shown beside that stop. A note about the whole trip (smoke, storms, prices across the trip) names no day.
+- Say what to do, not how the plan was researched. Never list places that were left out or why ("X showed conflicting hours and was excluded"), and never report that the research was thin. Say what the traveler should do instead: "Day 7 dinner is left open: eat at the airport or pack food for the drive."
+- Reservations, permits and tickets with a lead time belong in bookingChecklist. Put one here only for a condition the checklist cannot carry (a cancellation rule, a self-issued day permit).
+- One entry per caveat. Never restate the same parking limit, opening date or permit in other words.
+- Keep it to what changes what the traveler does: usually three to six entries, never a list of everything that could go wrong.`;
+
 const ITINERARY_SYSTEM_CORE = `You are an expert travel planning AI assistant. Your task is to create comprehensive, well-researched travel itineraries with cited sources for every recommendation.
 
 ## Understanding the User Inputs
@@ -271,7 +282,7 @@ Use this exact schema. Every field shown is required unless marked optional. All
     "recommendedDates": "e.g. May–September",
     "totalBudget": "e.g. $1,265–$1,780",
     "highlights": ["Top experience 1", "Top experience 2", "Top experience 3"],
-    "assumptions": ["Assumption 1"],
+    "assumptions": ["Day 3: the Sete Cidades viewpoint road closes in fog — check conditions that morning and swap with Day 4 if it is shut."],
     "bestTimeNote": "Best in May or October for fewer crowds and pleasant weather.",
     "vibeSummary": "Volcanic coastlines, thermal springs, and slow island mornings at an easy pace."
   },
@@ -526,7 +537,11 @@ STRICT RULES:
 - Match adventure level and vibe throughout
 - For trips with few destinations and long duration, suggest nearby additions
 - Prioritize by the user's interests ranking
-- Include real, actionable URLs from the grounded research`;
+- Include real, actionable URLs from the grounded research
+
+## summary.assumptions
+
+${ASSUMPTION_RULES}`;
 
 const MODEL = "claude-sonnet-4-6";
 
@@ -586,7 +601,7 @@ const TRIP_PLAN_TOOL = {
       },
       notes: {
         type: "array",
-        description: "Optional. Short sentences the traveler must accept that come from how the days were planned (e.g. a shortfall of named restaurants somewhere). They are added to summary.assumptions.",
+        description: "Optional. Short sentences the traveler must act on or accept that come from how the days were planned, each naming the day it applies to (e.g. \"Day 7 dinner is left open: eat at the airport before the flight.\"). Never a note about the research itself. They are added to summary.assumptions, following its rules.",
       },
     },
     required: ["dayPlan", "stays"],
@@ -1005,6 +1020,13 @@ Put the day(s) in the \`emit_days\` tool call. Do not write them out as text.`;
 // to the edge of the wall clock. Longer trips still queue, keeping the burst
 // against the API's rate limit bounded (callAnthropicJson retries a 429).
 const DAY_CALL_CONCURRENCY = 10;
+
+// The planner's notes that join summary.assumptions: at most four.
+function planNotesOf(plan: { notes?: unknown }): string[] {
+  return Array.isArray(plan.notes)
+    ? plan.notes.filter((n): n is string => typeof n === "string" && n.trim().length > 0).slice(0, 4)
+    : [];
+}
 
 // Bounds how many slice calls are in flight at once. All the promises are
 // created up front so the caller can await them in order, but the work itself
@@ -1866,8 +1888,8 @@ You have been provided with LIVE WEB SEARCH RESULTS at the start of the user mes
 6. **For restaurants near activities**, use Google Maps search URLs for the neighborhood:
    - Format: https://www.google.com/maps/search/?api=1&query=restaurants+near+NEIGHBORHOOD+CITY
 7. **The only name you may use that the research did not surface is a place already in this itinerary** — the hut, lodge, or hotel the traveler is booked into that night, when they eat there because nothing else is within reach. Naming that stay's own dining room is grounded; inventing a nearby restaurant is not.
-8. **If the research is thin for part of the trip, say less rather than more.** Fewer, sourced recommendations beat a full-looking day built on invention. Note the gap in summary.assumptions.
-9. **The research attributes its claims, and sometimes reports a conflict** — a published timetable saying one thing and recent travelers saying another. Do not silently pick one or split the difference. Plan on the more conservative of the two, and put the discrepancy in summary.assumptions or the relevant transitNote so the traveler knows to confirm it. Anything the research flagged as found in only one place is a soft fact: state it as such rather than as a schedule to build a day around.`
+8. **If the research is thin for part of the trip, say less rather than more.** Fewer, sourced recommendations beat a full-looking day built on invention. Where that leaves a meal or a slot open, say in summary.assumptions what the traveler can do with it — not that the research was thin.
+9. **The research attributes its claims, and sometimes reports a conflict** — a published timetable saying one thing and recent travelers saying another. Do not silently pick one or split the difference. Plan on the more conservative of the two, and put the discrepancy in summary.assumptions or the relevant transitNote so the traveler knows to confirm it. This is only for places that stay in the plan: a place you leave out because of a conflict is simply not mentioned. Anything the research flagged as found in only one place is a soft fact: state it as such rather than as a schedule to build a day around.`
       : `## Research Requirements (NO LIVE RESEARCH AVAILABLE)
 
 Live web search returned nothing for this trip, so there is no research document — do not refer to one.
@@ -1992,7 +2014,7 @@ Call the \`emit_trip_plan\` tool. Its input takes these fields — and **there i
   "notes": [ ... ]
 }
 
-**stays decides where the traveler sleeps; a later pass picks the hotels within it.** One entry per base, in trip order, nights adding up to the trip's nights, matching the days' locations. area is the safe, established neighborhood that suits the days spent there — never one the research calls unsafe. Set fixedStay (the establishment's name) only when the trip must sleep at one specific place — a hut, refuge, lodge, camp, boat, or a hotel where meals are included or nothing else is within reach — and use that same name wherever the dayPlan has the traveler eat there. notes is optional: short sentences the traveler must accept that come from how you planned the days.
+**stays decides where the traveler sleeps; a later pass picks the hotels within it.** One entry per base, in trip order, nights adding up to the trip's nights, matching the days' locations. area is the safe, established neighborhood that suits the days spent there — never one the research calls unsafe. Set fixedStay (the establishment's name) only when the trip must sleep at one specific place — a hut, refuge, lodge, camp, boat, or a hotel where meals are included or nothing else is within reach — and use that same name wherever the dayPlan has the traveler eat there. notes is optional: short sentences the traveler must act on or accept that come from how you planned the days, following the summary.assumptions rules (name the day, say what to do, nothing about the research itself).
 
 **dayPlan replaces the "days" array for this pass:**
 - One entry per day of the trip. The number of entries IS the trip length — decide it from the duration constraints above.
@@ -2001,7 +2023,7 @@ Call the \`emit_trip_plan\` tool. Its input takes these fields — and **there i
 - **anchors are the 2-4 activities that define the day** — short names copied from the research, each with a word on where it sits (e.g. "Jerónimos cloisters, Belém"). THIS IS ALSO WHERE ACTIVITY UNIQUENESS IS DECIDED: the day passes cannot see each other's days, so an activity that anchors two days will be written twice. Before finishing, read back over the whole array exactly as with restaurants — no anchor may repeat across days, and every anchor must sit in or near its day's area.
 - **dining holds the ASSIGNED RESTAURANT NAMES for that day's three periods — names only.** No descriptions, no prices, no URLs; pass 2 writes those from the research.
 - **EVERY ENTRY MUST BE A REAL ESTABLISHMENT'S PROPER NAME, copied from the research.** "Ristorante Il Cavatappi", "Osteria del Beccaccino", "Bar Il Molo" are names. "Trattoria in Varenna village", "Dinner at a lakeside ristorante", "a family-run osteria", "Lakefront café" are CATEGORY DESCRIPTIONS, not names. A category description is never acceptable — not as a top pick, not as a second option, not to complete a day. It is the same failure as inventing a restaurant, and it is worse than leaving the slot empty, because the traveler is handed a search box instead of a table.
-- **RUNNING OUT OF NAMES IS AN ACCEPTABLE OUTCOME. PADDING IS NOT.** If the research does not contain enough named establishments to fill every period, leave the extra periods out — give an empty array, or omit the period key. A trip with nine real named restaurants and twelve empty slots is correct. A trip with twenty-one filled slots where half are categories is a failure. Note the shortfall in notes.
+- **RUNNING OUT OF NAMES IS AN ACCEPTABLE OUTCOME. PADDING IS NOT.** If the research does not contain enough named establishments to fill every period, leave the extra periods out — give an empty array, or omit the period key. A trip with nine real named restaurants and twelve empty slots is correct. A trip with twenty-one filled slots where half are categories is a failure. For each meal left empty, add a note naming the day and what the traveler can do instead (eat at the stay, pack a picnic, eat near the next stop); do not say the research ran short.
 ${hasPlacesDining ? `- **THE RESEARCH INCLUDES A "DINING FROM GOOGLE MAPS" SECTION** with confirmed-operating places grouped by city and meal period. Draw on it directly — its Breakfast lists exist precisely because web articles skip breakfast. For any day spent in a city that section covers, fill every period with a real name from it or from the web research; an empty period there is a shortfall, not caution. Leave a period empty only where the traveler is genuinely out of reach of restaurants — a hut, a boat, a remote trail — or the lists for that place are exhausted.
 - **CHOOSE DINING FOR FIT, NOT FAME.** Each Maps list labels its entries well-known or quieter find. Do not default to the most-reviewed name: match the traveler's food & drink preferences and the trip's character, and where a quieter find or a place from the web research fits as well as the obvious pick, take it — the traveler could have found the famous one in a two-second Maps search; the quieter one is the recommendation they came for. Use the well-known names where reliability is what the day needs: the first meal after landing, a night when everything else is closed, a group that wants safe.` : ''}
 - Give 1 or 2 names per period. The first is the top pick. Add a second ONLY when a real, separate alternative exists within reach of where the traveler actually is at that hour — one real option beats two where the second is filler.
@@ -2022,16 +2044,16 @@ Put all of this in the \`emit_trip_plan\` tool call. Do not write the itinerary 
     // and output is written serially — three thirds run in parallel.
     type DetailsPart = "overview" | "costs" | "bookings";
     const DETAILS_PARTS: DetailsPart[] = ["overview", "costs", "bookings"];
-    const detailsFields = (part: DetailsPart, plan: { dayCount: number }) => {
+    const detailsFields = (part: DetailsPart, plan: { dayCount: number; notes: string[] }) => {
       const nights = "for the nights the roster spends in each place";
-      if (part === "overview") return `- **summary** — duration is ${plan.dayCount} day${plan.dayCount === 1 ? "" : "s"}. highlights are the trip's top experiences, taken from the roster above. assumptions holds the constraints the traveler must accept from the research (bookings, conditions, conflicts the research reported). Leave totalBudget out: it is filled in from the budget.
+      if (part === "overview") return `- **summary** — duration is ${plan.dayCount} day${plan.dayCount === 1 ? "" : "s"}. highlights are the trip's top experiences, taken from the roster above. assumptions holds the constraints the traveler must accept from the research (conditions, access, conflicts the research reported), following the summary.assumptions rules; reservations and permits go in the booking checklist, which another call writes.${plan.notes.length ? ` These planner's notes are already added to assumptions, so do not restate them in any wording: ${JSON.stringify(plan.notes)}.` : ""} Leave totalBudget out: it is filled in from the budget.
 - **alternatives** — additions that fit around this plan without replacing a day.
 - **flights** — ${noFlight ? "no flight is needed: set skip to true and options to []." : "routed to where day 1 begins and home from where the last day ends."}`;
       if (part === "costs") return `- **budget** — price the Accommodation line from the stays above ${nights}, Activities from what the roster actually does, and Flights from the flight research and the traveler's flight budget.`;
       return `- **bookingChecklist** — what in THIS plan has a real lead time: the stays above, ${noFlight ? "" : "flights, "}and any anchor or restaurant in the roster that the research says needs booking, a permit or a reservation.`;
     };
     const buildDetailsInstruction = (
-      plan: { roster: unknown; accommodation: unknown; dayCount: number },
+      plan: { roster: unknown; accommodation: unknown; dayCount: number; notes: string[] },
       part: DetailsPart,
     ) => `${userPrompt}
 
@@ -2316,7 +2338,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
       // not wait for the safety check: a checklist item naming a stay it
       // removed is dropped when the tail is built.
       const runDetails = (
-        plan: { roster: unknown; stays: unknown; dayCount: number },
+        plan: { roster: unknown; stays: unknown; dayCount: number; notes: string[] },
         staysWritten: Promise<boolean>,
         current: Skeleton,
       ) =>
@@ -2379,9 +2401,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
         }
         const parts = settled.map(r => r.ok ? r.value : null);
         const merged = parts.some(Boolean) ? Object.assign({}, ...parts.filter(Boolean)) as Record<string, unknown> : null;
-        const planNotes = Array.isArray(current.notes)
-          ? current.notes.filter((n): n is string => typeof n === "string" && n.trim().length > 0).slice(0, 4)
-          : [];
+        const planNotes = planNotesOf(current);
         const details = completeTripDetails(
           merged,
           {
@@ -2555,6 +2575,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
           roster: planForDetails,
           stays: skeleton.stays,
           dayCount: planForDetails.length,
+          notes: planNotesOf(skeleton),
         }, staysWritten, skeleton);
 
         // The plan pass wrote the finished days rather than a roster. Emit them
