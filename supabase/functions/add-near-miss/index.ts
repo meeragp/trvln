@@ -2,6 +2,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { GROUP_SIZE_MAX, travelersLabelFor } from "../_shared/party.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
+import { HAIKU_REQUEST, responseText } from "../_shared/anthropic.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -142,13 +143,13 @@ Analyze where this Near Miss fits best and return the JSON placement info:`;
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'claude-haiku-4-5-20251001',
+        ...HAIKU_REQUEST,
         system: systemPrompt,
         messages: [
           { role: 'user', content: userPrompt }
         ],
-        max_tokens: 1000,
-        temperature: 0.3,
+        // 1300: the old 1000 plus Haiku 5.5's ~30% larger token count.
+        max_tokens: 1300,
       }),
     });
 
@@ -175,11 +176,11 @@ Analyze where this Near Miss fits best and return the JSON placement info:`;
     const data = await response.json();
 
     const costs = new CostTracker();
-    costs.addAnthropic('near_miss_placement', 'claude-haiku-4-5-20251001', data.usage);
+    costs.addAnthropic('near_miss_placement', HAIKU_REQUEST.model, data.usage);
     console.log("[cost] summary " + JSON.stringify(costs.summary()));
     void persistCost(costs, { function_name: 'add-near-miss' });
 
-    const content = data.content?.[0]?.text?.trim() || '';
+    const content = responseText(data).trim();
 
     console.log('AI response:', content);
 

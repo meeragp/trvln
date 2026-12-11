@@ -14,6 +14,7 @@ import type { CostTracker } from "./costs.ts";
 import type { TripContext, TripPreferences } from "./tripPreferences.ts";
 import { partyFor } from "./party.ts";
 import { ADVISORY_RULE, advisoryCountries } from "./travelAdvisory.ts";
+import { HAIKU_REQUEST, responseText } from "./anthropic.ts";
 
 export type TimePhase = <T>(name: string, fn: () => Promise<T>) => Promise<T>;
 
@@ -450,10 +451,12 @@ No explanation. Just the JSON object.`;
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            model: "claude-haiku-4-5",
+            ...HAIKU_REQUEST,
             messages: [{ role: "user", content: strategyPrompt }],
             // Seven topic directives plus the interpretations run long.
-            max_tokens: 1200,
+            // Haiku 5.5 counts ~30% more tokens for the same text than 4.5,
+            // which this cap (1200) was sized for.
+            max_tokens: 1560,
           }),
         });
 
@@ -463,8 +466,8 @@ No explanation. Just the JSON object.`;
         }
 
         const strategyData = await strategyResponse.json();
-        costs.addAnthropic("request_reading", "claude-haiku-4-5", strategyData.usage);
-        const raw = strategyData.content?.[0]?.text?.trim() ?? "";
+        costs.addAnthropic("request_reading", HAIKU_REQUEST.model, strategyData.usage);
+        const raw = responseText(strategyData).trim();
         const parsed = JSON.parse(raw.replace(/```[a-z]*\n?/gi, "").trim());
 
         // Clamp before this reaches a query: the directives are concatenated
@@ -559,17 +562,18 @@ You already suggested ${refused.join(" and ")}, which is under a government do-n
                 "Content-Type": "application/json",
               },
               body: JSON.stringify({
-                model: "claude-haiku-4-5",
+                ...HAIKU_REQUEST,
                 messages: [{ role: "user", content: prompt }],
                 // Region answers carry their anchor towns, so they run longer than a bare city name.
-                max_tokens: 200,
+                // 260 is the old 200 plus Haiku 5.5's ~30% larger token count.
+                max_tokens: 260,
               }),
             }));
           if (!resolutionResponse.ok) break;
 
           const resolutionData = await resolutionResponse.json();
-          costs.addAnthropic("destination_resolution", "claude-haiku-4-5", resolutionData.usage);
-          const resolutionText = resolutionData.content?.[0]?.text?.trim() ?? "";
+          costs.addAnthropic("destination_resolution", HAIKU_REQUEST.model, resolutionData.usage);
+          const resolutionText = responseText(resolutionData).trim();
           // The array is read out of whatever surrounds it: a sentence about
           // the places it avoided, or code fences, used to fail the parse and
           // leave the trip with no destination.

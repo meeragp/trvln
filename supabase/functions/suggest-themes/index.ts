@@ -3,6 +3,7 @@ import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { GROUP_SIZE_MAX, travelersLabelFor } from "../_shared/party.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
+import { callGeminiWithFallback, fetchGeminiChat, GEMINI_FAST, GEMINI_GENERAL } from "../_shared/gemini.ts";
 import { type DestinationRow, waitForResolvedDestination } from "../_shared/research.ts";
 import { destinationInstructions, finalizeThemes, responseFormat, type Theme } from "../_shared/themes.ts";
 import { advisoryCountries } from "../_shared/travelAdvisory.ts";
@@ -11,6 +12,12 @@ const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
+
+// Themes are the first thing the app writes for the traveler, so the general
+// model writes them; Flash-Lite has separate quota and capacity and keeps the
+// step working when the first is out of quota, rate limited or down. Low
+// effort: three short themes need little reasoning, and the traveler waits.
+const THEME_MODELS = [GEMINI_GENERAL, GEMINI_FAST];
 
 // Input validation schema
 const PreferencesSchema = z.object({
@@ -234,31 +241,27 @@ ${responseFormat(pickDestinations)}`;
     const costs = new CostTracker();
     // One ask of the model, parsed. A Response is an error to return as is.
     const askForThemes = async (extraNote: string): Promise<unknown[] | null | Response> => {
-      const response = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${GOOGLE_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model: "models/gemini-2.5-flash",
+      const result = await callGeminiWithFallback(THEME_MODELS, (model) =>
+        fetchGeminiChat(GOOGLE_API_KEY, model, {
           messages: [
             { role: "system", content: systemPrompt + extraNote },
             { role: "user", content: context },
           ],
-        }),
-      });
+        }, { effort: "low" }));
 
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.error("Google AI error:", response.status, errorText);
-        if (response.status === 429) {
+      for (const f of result.failures) {
+        console.error(`Google AI error from ${f.model}: HTTP ${f.status} (${f.kind}): ${f.message}`);
+      }
+      if (!result.ok) {
+        // The last model tried decides what the traveler is told
+        const lastStatus = result.failures[result.failures.length - 1]?.status;
+        if (lastStatus === 429) {
           return new Response(
             JSON.stringify({ error: "Rate limit exceeded. Please try again in a moment." }),
             { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } }
           );
         }
-        if (response.status === 402) {
+        if (lastStatus === 402) {
           return new Response(
             JSON.stringify({ error: "AI credits exhausted. Please add more credits to continue." }),
             { status: 402, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -267,9 +270,12 @@ ${responseFormat(pickDestinations)}`;
         throw new Error("Failed to suggest themes");
       }
 
-      const data = await response.json();
-      // OpenAI-compat endpoint, so usage arrives in OpenAI shape.
-      costs.addGeminiOpenAI("suggest_themes", "models/gemini-2.5-flash", data.usage);
+      if (result.failures.length > 0) console.warn(`Fell back to ${result.model}`);
+
+      const data = result.data;
+      // OpenAI-compat endpoint, so usage arrives in OpenAI shape. Priced
+      // against the model that actually answered.
+      costs.addGeminiOpenAI("suggest_themes", result.model, data.usage);
       const content = data.choices?.[0]?.message?.content || "";
       console.log("Raw theme response:", content);
 

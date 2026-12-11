@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
-import { callGeminiWithFallback, fetchGeminiChat } from "../_shared/gemini.ts";
+import { callGeminiWithFallback, fetchGeminiChat, GEMINI_FAST, GEMINI_GENERAL } from "../_shared/gemini.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { sanitizeVibe, VIBE_OPTIONS } from "../_shared/vibe.ts";
 import { LOGISTICS_PROMPT_SHAPE, resolveToday, sanitizeLogistics } from "../_shared/logistics.ts";
@@ -19,9 +19,9 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-// Flash first: a short text read that has to land while the traveler is
+// Flash-Lite first: a short text read that has to land while the traveler is
 // still on the first step.
-const MODELS = ["models/gemini-2.5-flash", "models/gemini-2.5-pro"];
+const MODELS = [GEMINI_FAST, GEMINI_GENERAL];
 
 const RequestSchema = z.object({
   notes: z.string().max(5000).default(""),
@@ -100,7 +100,7 @@ Rules:
           { role: "user", content: parts.join("\n\n") },
         ],
         response_format: { type: "json_object" },
-      }, { fast: true }));
+      }, { effort: "minimal" }));
 
     for (const f of result.failures) {
       console.error(`Google AI error from ${f.model}: HTTP ${f.status} (${f.kind}): ${f.message}`);
