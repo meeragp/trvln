@@ -25,6 +25,7 @@ import { handleCreateCheckoutSession, handleConfirmCheckout, handleStripeWebhook
 import { completeTripDetails, settleBy } from "../_shared/tripDetails.ts";
 import { dedupeAnchors, reconcileStayNights, type PlanStay } from "../_shared/planChecks.ts";
 import { readAnthropicStream } from "../_shared/anthropicStream.ts";
+import { HAIKU_REQUEST, responseText, scaleTokens, sonnetModel, sonnetProfile } from "../_shared/anthropic.ts";
 // deploy-v3
 
 const corsHeaders = {
@@ -229,6 +230,17 @@ function redactChecklist(items: unknown, tier: Tier): {
 // fresh ~4k-token cache entry and read nothing back — paying the 1.25x write
 // premium for zero reuse.
 // ============================================================================
+// How summary.assumptions (and the planner's notes, which join it) are
+// written. The client shows a note that names one stop or day beside that
+// stop or day and groups the rest, so a note has to say where it applies;
+// it also hides notes about the research itself, so those are not written.
+const ASSUMPTION_RULES = `Each entry is one sentence the traveler can act on or has to accept, said once:
+- Say where it applies. A note about one stop or meal names the day ("Day 4") and the stop or restaurant exactly as the itinerary names it, so it can be shown beside that stop. A note about the whole trip (smoke, storms, prices across the trip) names no day.
+- Say what to do, not how the plan was researched. Never list places that were left out or why ("X showed conflicting hours and was excluded"), and never report that the research was thin. Say what the traveler should do instead: "Day 7 dinner is left open: eat at the airport or pack food for the drive."
+- Reservations, permits and tickets with a lead time belong in bookingChecklist. Put one here only for a condition the checklist cannot carry (a cancellation rule, a self-issued day permit).
+- One entry per caveat. Never restate the same parking limit, opening date or permit in other words.
+- Keep it to what changes what the traveler does: usually three to six entries, never a list of everything that could go wrong.`;
+
 const ITINERARY_SYSTEM_CORE = `You are an expert travel planning AI assistant. Your task is to create comprehensive, well-researched travel itineraries with cited sources for every recommendation.
 
 ## Understanding the User Inputs
@@ -271,7 +283,7 @@ Use this exact schema. Every field shown is required unless marked optional. All
     "recommendedDates": "e.g. May–September",
     "totalBudget": "e.g. $1,265–$1,780",
     "highlights": ["Top experience 1", "Top experience 2", "Top experience 3"],
-    "assumptions": ["Assumption 1"],
+    "assumptions": ["Day 3: the Sete Cidades viewpoint road closes in fog — check conditions that morning and swap with Day 4 if it is shut."],
     "bestTimeNote": "Best in May or October for fewer crowds and pleasant weather.",
     "vibeSummary": "Volcanic coastlines, thermal springs, and slow island mornings at an easy pace."
   },
@@ -526,9 +538,16 @@ STRICT RULES:
 - Match adventure level and vibe throughout
 - For trips with few destinations and long duration, suggest nearby additions
 - Prioritize by the user's interests ranking
-- Include real, actionable URLs from the grounded research`;
+- Include real, actionable URLs from the grounded research
 
-const MODEL = "claude-sonnet-4-6";
+## summary.assumptions
+
+${ASSUMPTION_RULES}`;
+
+// Which Sonnet writes the itinerary, and the request settings that go with it
+// (see _shared/anthropic.ts). SONNET_MODEL switches it without a redeploy.
+const SONNET = sonnetProfile(sonnetModel());
+const MODEL = SONNET.model;
 
 // ── Split generation plumbing ───────────────────────────────────────────────
 // A single call writing the whole itinerary is ~9,800 output tokens written
@@ -548,19 +567,21 @@ const MODEL = "claude-sonnet-4-6";
 // breakpoint). Shapes are the Anthropic Messages API's, not ours to narrow.
 type ContentBlock = Record<string, unknown>;
 
-// The two output shapes, as forced tool calls. `claude-sonnet-4-6` rejects
-// assistant prefill with a 400 ("This model does not support assistant message
-// prefill"), and structured outputs (output_config.format) is not available on
-// it either — so a forced tool_choice is the only way to guarantee the shape at
-// the API level rather than by asking the model nicely. That guarantee is what
-// stops the plan pass from writing a full itinerary, and it makes a stray ```json
-// fence impossible: tool input arrives already parsed.
+// The output shapes, as tool calls. Assistant prefill is a 400 on every
+// Sonnet since 4.6, so a tool call is how the shape is fixed: tool input
+// arrives already parsed, so a stray ```json fence is impossible.
 //
-// Both tools are declared on EVERY call and the caller picks one with
-// tool_choice. Tools render before the system prompt, so a per-call tools array
-// would give the skeleton and the day slices different cache prefixes; keeping
-// the array byte-identical means they share one cached entry, and tool_choice
-// does not invalidate it.
+// On Sonnet 4.6 and 5 the call names its tool with a forced tool_choice. Sonnet
+// 5.5 rejects a forced tool_choice with a 400, so there tool_choice is "auto",
+// every prompt names its tool, a closing line repeats which one, and
+// callAnthropicJson retries an answer that calls the wrong tool or none.
+//
+// All tools are declared on EVERY call. Tools render before the system prompt,
+// so a per-call tools array would give the skeleton and the day slices
+// different cache prefixes; keeping the array byte-identical means they share
+// one cached entry. A per-call tool_choice keeps the tools and system cache but
+// does invalidate the messages cache — the research block — which is one more
+// reason the constant "auto" on Sonnet 5.5 is better for caching.
 const TRIP_PLAN_TOOL = {
   name: "emit_trip_plan",
   description:
@@ -586,7 +607,7 @@ const TRIP_PLAN_TOOL = {
       },
       notes: {
         type: "array",
-        description: "Optional. Short sentences the traveler must accept that come from how the days were planned (e.g. a shortfall of named restaurants somewhere). They are added to summary.assumptions.",
+        description: "Optional. Short sentences the traveler must act on or accept that come from how the days were planned, each naming the day it applies to (e.g. \"Day 7 dinner is left open: eat at the airport before the flight.\"). Never a note about the research itself. They are added to summary.assumptions, following its rules.",
       },
     },
     required: ["dayPlan", "stays"],
@@ -671,6 +692,7 @@ const FINISH_BY_MS = GEOCODE_STOP_MS;
 type AnthropicJsonResult = {
   data: Record<string, unknown>;
   stopReason: string | null;
+  model: string;
   outputTokens: number;
   cacheRead: number;
   cacheWrite: number;
@@ -681,9 +703,14 @@ type AnthropicJsonResult = {
 
 // Non-streaming unless asked (stream: true reads the same answer back as it is
 // written, so the wait before the first token can be told apart from the
-// writing), and the shape is forced with tool_choice rather than asked for
-// in prose: the result is a parsed object straight off the tool call, so there
-// is no JSON to extract and no code fence to survive.
+// writing), and the shape comes from a tool call rather than prose: the result
+// is a parsed object straight off the tool call, so there is no JSON to extract
+// and no code fence to survive. maxTokens is sized for Sonnet 4.6 and scaled
+// here for the model's tokenizer.
+// An answer that will come back the same on a retry: a 4xx other than 429, or
+// a decline (stop_reason "refusal").
+class FinalAnthropicError extends Error {}
+
 async function callAnthropicJson(params: {
   apiKey: string;
   system: unknown[];
@@ -715,14 +742,23 @@ async function callAnthropicJson(params: {
           "x-api-key": apiKey,
           "anthropic-version": "2023-06-01",
           "Content-Type": "application/json",
+          ...SONNET.headers,
         },
         body: JSON.stringify({
           model: MODEL,
           system,
-          messages: [{ role: "user", content: userContent }],
+          messages: [{
+            role: "user",
+            // After the cache breakpoints, so it costs the cached prefix nothing.
+            content: SONNET.canForceTool ? userContent : [
+              ...userContent,
+              { type: "text", text: `Answer by calling the \`${toolName}\` tool exactly once. Do not call any other tool or write anything else.` },
+            ],
+          }],
           tools: ITINERARY_TOOLS,
-          tool_choice: { type: "tool", name: toolName },
-          max_tokens: maxTokens,
+          tool_choice: SONNET.canForceTool ? { type: "tool", name: toolName } : { type: "auto" },
+          max_tokens: scaleTokens(SONNET, maxTokens),
+          ...SONNET.writeFields,
           ...(stream ? { stream: true } : {}),
         }),
       });
@@ -732,7 +768,7 @@ async function callAnthropicJson(params: {
         lastError = `${response.status} ${body.slice(0, 300)}`;
         // 4xx other than 429 will fail identically on retry.
         if (response.status !== 429 && response.status < 500) {
-          throw new Error(`Anthropic ${label} failed: ${lastError}`);
+          throw new FinalAnthropicError(`Anthropic ${label} failed: ${lastError}`);
         }
         continue;
       }
@@ -744,14 +780,30 @@ async function callAnthropicJson(params: {
       const blocks: { type?: string; name?: string; input?: unknown; text?: string }[] =
         Array.isArray(data.content) ? data.content : [];
 
+      // A decline is billed and would come back the same: give up on this call
+      // and let the caller fall back, as it does for any other failure.
+      if (data.stop_reason === "refusal") {
+        const category = data.stop_details?.category ?? "none";
+        console.warn(`[refusal] ${label} declined by ${data.model ?? MODEL} (category: ${category})`);
+        throw new FinalAnthropicError(`Anthropic ${label} declined (category: ${category})`);
+      }
+
       const toolCall = blocks.find(b => b?.type === "tool_use" && b?.name === toolName);
+      const otherTool = blocks.find(b => b?.type === "tool_use" && b?.name !== toolName);
       let payload: Record<string, unknown> | null =
         toolCall && toolCall.input && typeof toolCall.input === "object"
           ? toolCall.input as Record<string, unknown>
           : null;
 
-      // tool_choice makes a tool call mandatory, so this should not happen —
-      // but a text answer is recoverable and losing the call is not.
+      // With tool_choice "auto" (Sonnet 5.5) the model can pick another of the
+      // declared tools; that answer is for a different pass, so ask again.
+      if (!payload && otherTool) {
+        throw new Error(`Anthropic ${label} called ${otherTool.name} instead of ${toolName}`);
+      }
+
+      // A forced tool_choice makes a tool call mandatory and "auto" is steered
+      // to one, so this should be rare — but a text answer is recoverable and
+      // losing the call is not.
       if (!payload) {
         const text = blocks.filter(b => b?.type === "text").map(b => b.text ?? "").join("");
         if (!text.trim()) {
@@ -763,6 +815,8 @@ async function callAnthropicJson(params: {
 
       const result: AnthropicJsonResult = {
         data: payload,
+        // The model that answered: a server-side fallback can differ from MODEL.
+        model: data.model ?? MODEL,
         stopReason: data.stop_reason ?? null,
         outputTokens: usage.output_tokens ?? 0,
         cacheRead: usage.cache_read_input_tokens ?? 0,
@@ -777,7 +831,7 @@ async function callAnthropicJson(params: {
       return result;
     } catch (err) {
       lastError = String(err);
-      if (attempt === maxAttempts) throw err;
+      if (err instanceof FinalAnthropicError || attempt === maxAttempts) throw err;
     }
   }
 
@@ -1006,6 +1060,13 @@ Put the day(s) in the \`emit_days\` tool call. Do not write them out as text.`;
 // against the API's rate limit bounded (callAnthropicJson retries a 429).
 const DAY_CALL_CONCURRENCY = 10;
 
+// The planner's notes that join summary.assumptions: at most four.
+function planNotesOf(plan: { notes?: unknown }): string[] {
+  return Array.isArray(plan.notes)
+    ? plan.notes.filter((n): n is string => typeof n === "string" && n.trim().length > 0).slice(0, 4)
+    : [];
+}
+
 // Bounds how many slice calls are in flight at once. All the promises are
 // created up front so the caller can await them in order, but the work itself
 // is gated here.
@@ -1191,7 +1252,7 @@ async function handleResume(args: {
               maxTokens: 2000 * dayNumbers.length + 1500,
               label,
             });
-            costs.addAnthropic(`day_slice_${label}`, MODEL, result.usage);
+            costs.addAnthropic(`day_slice_${label}`, result.model, result.usage);
             const parsed = result.data as { days?: unknown[] };
             return { dayNumbers, days: Array.isArray(parsed.days) ? parsed.days as Record<string, unknown>[] : [] };
           }).catch((err: unknown) => {
@@ -1866,8 +1927,8 @@ You have been provided with LIVE WEB SEARCH RESULTS at the start of the user mes
 6. **For restaurants near activities**, use Google Maps search URLs for the neighborhood:
    - Format: https://www.google.com/maps/search/?api=1&query=restaurants+near+NEIGHBORHOOD+CITY
 7. **The only name you may use that the research did not surface is a place already in this itinerary** — the hut, lodge, or hotel the traveler is booked into that night, when they eat there because nothing else is within reach. Naming that stay's own dining room is grounded; inventing a nearby restaurant is not.
-8. **If the research is thin for part of the trip, say less rather than more.** Fewer, sourced recommendations beat a full-looking day built on invention. Note the gap in summary.assumptions.
-9. **The research attributes its claims, and sometimes reports a conflict** — a published timetable saying one thing and recent travelers saying another. Do not silently pick one or split the difference. Plan on the more conservative of the two, and put the discrepancy in summary.assumptions or the relevant transitNote so the traveler knows to confirm it. Anything the research flagged as found in only one place is a soft fact: state it as such rather than as a schedule to build a day around.`
+8. **If the research is thin for part of the trip, say less rather than more.** Fewer, sourced recommendations beat a full-looking day built on invention. Where that leaves a meal or a slot open, say in summary.assumptions what the traveler can do with it — not that the research was thin.
+9. **The research attributes its claims, and sometimes reports a conflict** — a published timetable saying one thing and recent travelers saying another. Do not silently pick one or split the difference. Plan on the more conservative of the two, and put the discrepancy in summary.assumptions or the relevant transitNote so the traveler knows to confirm it. This is only for places that stay in the plan: a place you leave out because of a conflict is simply not mentioned. Anything the research flagged as found in only one place is a soft fact: state it as such rather than as a schedule to build a day around.`
       : `## Research Requirements (NO LIVE RESEARCH AVAILABLE)
 
 Live web search returned nothing for this trip, so there is no research document — do not refer to one.
@@ -1992,7 +2053,7 @@ Call the \`emit_trip_plan\` tool. Its input takes these fields — and **there i
   "notes": [ ... ]
 }
 
-**stays decides where the traveler sleeps; a later pass picks the hotels within it.** One entry per base, in trip order, nights adding up to the trip's nights, matching the days' locations. area is the safe, established neighborhood that suits the days spent there — never one the research calls unsafe. Set fixedStay (the establishment's name) only when the trip must sleep at one specific place — a hut, refuge, lodge, camp, boat, or a hotel where meals are included or nothing else is within reach — and use that same name wherever the dayPlan has the traveler eat there. notes is optional: short sentences the traveler must accept that come from how you planned the days.
+**stays decides where the traveler sleeps; a later pass picks the hotels within it.** One entry per base, in trip order, nights adding up to the trip's nights, matching the days' locations. area is the safe, established neighborhood that suits the days spent there — never one the research calls unsafe. Set fixedStay (the establishment's name) only when the trip must sleep at one specific place — a hut, refuge, lodge, camp, boat, or a hotel where meals are included or nothing else is within reach — and use that same name wherever the dayPlan has the traveler eat there. notes is optional: short sentences the traveler must act on or accept that come from how you planned the days, following the summary.assumptions rules (name the day, say what to do, nothing about the research itself).
 
 **dayPlan replaces the "days" array for this pass:**
 - One entry per day of the trip. The number of entries IS the trip length — decide it from the duration constraints above.
@@ -2001,7 +2062,7 @@ Call the \`emit_trip_plan\` tool. Its input takes these fields — and **there i
 - **anchors are the 2-4 activities that define the day** — short names copied from the research, each with a word on where it sits (e.g. "Jerónimos cloisters, Belém"). THIS IS ALSO WHERE ACTIVITY UNIQUENESS IS DECIDED: the day passes cannot see each other's days, so an activity that anchors two days will be written twice. Before finishing, read back over the whole array exactly as with restaurants — no anchor may repeat across days, and every anchor must sit in or near its day's area.
 - **dining holds the ASSIGNED RESTAURANT NAMES for that day's three periods — names only.** No descriptions, no prices, no URLs; pass 2 writes those from the research.
 - **EVERY ENTRY MUST BE A REAL ESTABLISHMENT'S PROPER NAME, copied from the research.** "Ristorante Il Cavatappi", "Osteria del Beccaccino", "Bar Il Molo" are names. "Trattoria in Varenna village", "Dinner at a lakeside ristorante", "a family-run osteria", "Lakefront café" are CATEGORY DESCRIPTIONS, not names. A category description is never acceptable — not as a top pick, not as a second option, not to complete a day. It is the same failure as inventing a restaurant, and it is worse than leaving the slot empty, because the traveler is handed a search box instead of a table.
-- **RUNNING OUT OF NAMES IS AN ACCEPTABLE OUTCOME. PADDING IS NOT.** If the research does not contain enough named establishments to fill every period, leave the extra periods out — give an empty array, or omit the period key. A trip with nine real named restaurants and twelve empty slots is correct. A trip with twenty-one filled slots where half are categories is a failure. Note the shortfall in notes.
+- **RUNNING OUT OF NAMES IS AN ACCEPTABLE OUTCOME. PADDING IS NOT.** If the research does not contain enough named establishments to fill every period, leave the extra periods out — give an empty array, or omit the period key. A trip with nine real named restaurants and twelve empty slots is correct. A trip with twenty-one filled slots where half are categories is a failure. For each meal left empty, add a note naming the day and what the traveler can do instead (eat at the stay, pack a picnic, eat near the next stop); do not say the research ran short.
 ${hasPlacesDining ? `- **THE RESEARCH INCLUDES A "DINING FROM GOOGLE MAPS" SECTION** with confirmed-operating places grouped by city and meal period. Draw on it directly — its Breakfast lists exist precisely because web articles skip breakfast. For any day spent in a city that section covers, fill every period with a real name from it or from the web research; an empty period there is a shortfall, not caution. Leave a period empty only where the traveler is genuinely out of reach of restaurants — a hut, a boat, a remote trail — or the lists for that place are exhausted.
 - **CHOOSE DINING FOR FIT, NOT FAME.** Each Maps list labels its entries well-known or quieter find. Do not default to the most-reviewed name: match the traveler's food & drink preferences and the trip's character, and where a quieter find or a place from the web research fits as well as the obvious pick, take it — the traveler could have found the famous one in a two-second Maps search; the quieter one is the recommendation they came for. Use the well-known names where reliability is what the day needs: the first meal after landing, a night when everything else is closed, a group that wants safe.` : ''}
 - Give 1 or 2 names per period. The first is the top pick. Add a second ONLY when a real, separate alternative exists within reach of where the traveler actually is at that hour — one real option beats two where the second is filler.
@@ -2022,16 +2083,16 @@ Put all of this in the \`emit_trip_plan\` tool call. Do not write the itinerary 
     // and output is written serially — three thirds run in parallel.
     type DetailsPart = "overview" | "costs" | "bookings";
     const DETAILS_PARTS: DetailsPart[] = ["overview", "costs", "bookings"];
-    const detailsFields = (part: DetailsPart, plan: { dayCount: number }) => {
+    const detailsFields = (part: DetailsPart, plan: { dayCount: number; notes: string[] }) => {
       const nights = "for the nights the roster spends in each place";
-      if (part === "overview") return `- **summary** — duration is ${plan.dayCount} day${plan.dayCount === 1 ? "" : "s"}. highlights are the trip's top experiences, taken from the roster above. assumptions holds the constraints the traveler must accept from the research (bookings, conditions, conflicts the research reported). Leave totalBudget out: it is filled in from the budget.
+      if (part === "overview") return `- **summary** — duration is ${plan.dayCount} day${plan.dayCount === 1 ? "" : "s"}. highlights are the trip's top experiences, taken from the roster above. assumptions holds the constraints the traveler must accept from the research (conditions, access, conflicts the research reported), following the summary.assumptions rules; reservations and permits go in the booking checklist, which another call writes.${plan.notes.length ? ` These planner's notes are already added to assumptions, so do not restate them in any wording: ${JSON.stringify(plan.notes)}.` : ""} Leave totalBudget out: it is filled in from the budget.
 - **alternatives** — additions that fit around this plan without replacing a day.
 - **flights** — ${noFlight ? "no flight is needed: set skip to true and options to []." : "routed to where day 1 begins and home from where the last day ends."}`;
       if (part === "costs") return `- **budget** — price the Accommodation line from the stays above ${nights}, Activities from what the roster actually does, and Flights from the flight research and the traveler's flight budget.`;
       return `- **bookingChecklist** — what in THIS plan has a real lead time: the stays above, ${noFlight ? "" : "flights, "}and any anchor or restaurant in the roster that the research says needs booking, a permit or a reservation.`;
     };
     const buildDetailsInstruction = (
-      plan: { roster: unknown; accommodation: unknown; dayCount: number },
+      plan: { roster: unknown; accommodation: unknown; dayCount: number; notes: string[] },
       part: DetailsPart,
     ) => `${userPrompt}
 
@@ -2160,6 +2221,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
       // rule still applies, and the path only runs when the plan pass fails or
       // ITINERARY_SPLIT_GENERATION=off.
       let singleCallUsage: Record<string, number> = {};
+      let singleCallModel = MODEL;
       const runSingleCall = async () => {
         const response = await fetch("https://api.anthropic.com/v1/messages", {
           method: "POST",
@@ -2167,6 +2229,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
             "x-api-key": ANTHROPIC_API_KEY,
             "anthropic-version": "2023-06-01",
             "Content-Type": "application/json",
+            ...SONNET.headers,
           },
           body: JSON.stringify({
             model: MODEL,
@@ -2175,7 +2238,8 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
               role: "user",
               content: [...researchBlocks, ...mediaBlocks, { type: "text", text: userPrompt }],
             }],
-            max_tokens: 32000,
+            max_tokens: scaleTokens(SONNET, 32000),
+            ...SONNET.writeFields,
             stream: true,
           }),
         });
@@ -2206,6 +2270,9 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
               const stop = event.type === "message_delta" ? event.delta?.stop_reason : null;
               if (stop && stop !== "end_turn") {
                 console.error(`Single-call generation did not finish cleanly: stop_reason=${stop}`);
+              }
+              if (event.type === "message_start" && event.message?.model) {
+                singleCallModel = event.message.model;
               }
               if (event.type === "message_start" && event.message?.usage) {
                 const u = event.message.usage;
@@ -2270,7 +2337,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
               maxTokens: only ? 3000 : 6000,
               label,
             }).then(result => {
-              costs.addAnthropic(label, MODEL, result.usage);
+              costs.addAnthropic(label, result.model, result.usage);
               const acc = (result.data as { accommodation?: unknown }).accommodation;
               return Array.isArray(acc) ? acc : [];
             }, err => {
@@ -2316,7 +2383,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
       // not wait for the safety check: a checklist item naming a stay it
       // removed is dropped when the tail is built.
       const runDetails = (
-        plan: { roster: unknown; stays: unknown; dayCount: number },
+        plan: { roster: unknown; stays: unknown; dayCount: number; notes: string[] },
         staysWritten: Promise<boolean>,
         current: Skeleton,
       ) =>
@@ -2342,7 +2409,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
           }).then(result => {
             timings[label] = Date.now() - start;
             detailsTokens += result.outputTokens;
-            costs.addAnthropic(label, MODEL, result.usage);
+            costs.addAnthropic(label, result.model, result.usage);
             console.log(`[timing] ${label}: ${timings[label]}ms`);
             void beacon(label);
             return result.data as Record<string, unknown>;
@@ -2379,9 +2446,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
         }
         const parts = settled.map(r => r.ok ? r.value : null);
         const merged = parts.some(Boolean) ? Object.assign({}, ...parts.filter(Boolean)) as Record<string, unknown> : null;
-        const planNotes = Array.isArray(current.notes)
-          ? current.notes.filter((n): n is string => typeof n === "string" && n.trim().length > 0).slice(0, 4)
-          : [];
+        const planNotes = planNotesOf(current);
         const details = completeTripDetails(
           merged,
           {
@@ -2458,7 +2523,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
             // A comment line, ignored by the client like the phase beacons.
             void forward(`: u plan ${JSON.stringify(planStats)}\n\n`);
           }
-          costs.addAnthropic("skeleton", MODEL, skeletonResult.usage);
+          costs.addAnthropic("skeleton", skeletonResult.model, skeletonResult.usage);
           console.log(`[timing] skeleton_generation: ${timings.skeleton_generation}ms`);
 
           const parsed = skeletonResult.data as Skeleton;
@@ -2507,7 +2572,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
             throw new Error("Generation failed before day planning — please retry");
           }
           await runSingleCall();
-          costs.addAnthropic("single_call", MODEL, singleCallUsage);
+          costs.addAnthropic("single_call", singleCallModel, singleCallUsage);
           await forward("data: [DONE]\n\n");
           timings.model_generation = Date.now() - modelStart;
           timings.total = since(t0);
@@ -2555,6 +2620,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
           roster: planForDetails,
           stays: skeleton.stays,
           dayCount: planForDetails.length,
+          notes: planNotesOf(skeleton),
         }, staysWritten, skeleton);
 
         // The plan pass wrote the finished days rather than a roster. Emit them
@@ -2720,12 +2786,13 @@ or
                   "Content-Type": "application/json",
                 },
                 body: JSON.stringify({
-                  model: "claude-haiku-4-5",
+                  ...HAIKU_REQUEST,
                   messages: [{ role: "user", content: critiquePrompt }],
                   // Three one-sentence findings. The first cut allowed 900 and
                   // got six sprawling ones back, which cost latency to generate
-                  // and then had to be trimmed anyway.
-                  max_tokens: 400,
+                  // and then had to be trimmed anyway. 520 is the old 400 plus
+                  // the ~30% more tokens Haiku 5.5 counts for the same text.
+                  max_tokens: 520,
                 }),
               }));
 
@@ -2734,8 +2801,8 @@ or
               return [];
             }
             const critiqueData = await critiqueResponse.json();
-            costs.addAnthropic("plan_critique", "claude-haiku-4-5", critiqueData.usage);
-            const raw = (critiqueData.content?.[0]?.text ?? "").replace(/```[a-z]*\n?/gi, "").trim();
+            costs.addAnthropic("plan_critique", HAIKU_REQUEST.model, critiqueData.usage);
+            const raw = responseText(critiqueData).replace(/```[a-z]*\n?/gi, "").trim();
             const parsed = JSON.parse(raw);
             // A finding that overruns the clamp gets cut at a sentence or word
             // boundary, not mid-word: the first production run shipped
@@ -2907,7 +2974,7 @@ or
             maxTokens: 2000 * dayNumbers.length + 1500,
             label,
           });
-          costs.addAnthropic(`day_slice_${label}`, MODEL, result.usage);
+          costs.addAnthropic(`day_slice_${label}`, result.model, result.usage);
           const parsed = result.data as { days?: unknown[] };
           void beacon(`${label}_written`);
           return { days: Array.isArray(parsed.days) ? parsed.days : [], tokens: result.outputTokens };

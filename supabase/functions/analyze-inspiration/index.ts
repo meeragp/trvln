@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
-import { callGeminiWithFallback, type GeminiFailureKind } from "../_shared/gemini.ts";
+import { callGeminiWithFallback, fetchGeminiChat, GEMINI_FAST, GEMINI_GENERAL, type GeminiFailureKind } from "../_shared/gemini.ts";
 import { sanitizeVibe, VIBE_OPTIONS } from "../_shared/vibe.ts";
 import { mediaLogistics, resolveToday, sanitizeLogistics } from "../_shared/logistics.ts";
 
@@ -10,7 +10,7 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-const MODELS = ["models/gemini-2.5-pro", "models/gemini-2.5-flash"];
+const MODELS = [GEMINI_GENERAL, GEMINI_FAST];
 
 // What the app shows when every model failed. Users can always add
 // destinations by hand, so say so instead of blaming their photos.
@@ -130,26 +130,20 @@ If no locations can be identified from any images, return an empty "destinations
       });
     }
 
-    // Pro reads landmarks and signage best; Flash has separate quota and
-    // capacity, so it keeps location detection working when Pro is out of
-    // quota, rate limited or overloaded.
+    // The general model reads landmarks and signage best; Flash-Lite has
+    // separate quota and capacity, so it keeps location detection working
+    // when the first is out of quota, rate limited or overloaded. Medium
+    // effort: the traveler is waiting on this step, and Hydrogen's default
+    // (high) thinks longer than reading a photo needs.
     const result = await callGeminiWithFallback(MODELS, (model) => {
       console.log(`Calling ${model} for vision analysis`);
-      return fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${GOOGLE_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model,
-          messages: [
-            { role: "system", content: systemPrompt },
-            { role: "user", content },
-          ],
-          response_format: { type: "json_object" },
-        }),
-      });
+      return fetchGeminiChat(GOOGLE_API_KEY, model, {
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content },
+        ],
+        response_format: { type: "json_object" },
+      }, { effort: "medium" });
     });
 
     for (const f of result.failures) {
@@ -176,7 +170,7 @@ If no locations can be identified from any images, return an empty "destinations
     // call whose input scales with the number of images (a single imported
     // video contributes several frames). Record it before parsing so a
     // malformed response still leaves the spend accounted for. Priced against
-    // the model that actually answered, since Flash is the fallback.
+    // the model that actually answered, since Flash-Lite is the fallback.
     const costs = new CostTracker();
     costs.addGeminiOpenAI(`inspiration_${source ?? "media"}_analysis`, result.model, data.usage);
     console.log("[cost] summary " + JSON.stringify(costs.summary()));

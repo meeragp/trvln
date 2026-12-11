@@ -67,3 +67,40 @@ describe("StructuredItinerary design", () => {
     expect(screen.getByText("Sunrise at Delicate Arch")).toBeInTheDocument();
   });
 });
+
+describe("hotel booking links", () => {
+  const withHotels = () => {
+    const data = makeItinerary();
+    data.accommodation = [{
+      location: "Tahoe City",
+      nights: 3,
+      options: [
+        { name: "Pepper Tree Inn", type: "Hotel", pricePerNight: "$150", url: "https://example.com/shared", isPrimary: true,
+          pages: { for: "Pepper Tree Inn", booking: "https://www.booking.com/hotel/us/pepper-tree-inn.html" } },
+        { name: "Tahoe City Inn", type: "Hotel", pricePerNight: "$170", url: "https://example.com/shared", isPrimary: false,
+          pages: { for: "Tahoe City Inn" } },
+        { name: "Granlibakken", type: "Hotel", pricePerNight: "$250", url: "https://example.com/shared", isPrimary: false },
+      ],
+    }];
+    return data;
+  };
+
+  it("links each hotel only where it is listed, and says so where it is not", () => {
+    // Places to stay are on the Overview tab, which opens first
+    render(<StructuredItinerary data={withHotels()} stayPagesLoading />);
+
+    // Only Pepper Tree is on Booking.com, and its card and link open its own page
+    const booking = screen.getAllByRole("link", { name: "Booking.com" });
+    expect(booking).toHaveLength(1);
+    expect(booking[0].getAttribute("href")).toMatch(/^https:\/\/www\.booking\.com\/hotel\/us\/pepper-tree-inn\.html/);
+    expect(screen.getByRole("link", { name: /Pepper Tree Inn/ }).getAttribute("href")).toBe(booking[0].getAttribute("href"));
+    // Tahoe City Inn is listed nowhere: no links, and its card is not a link
+    expect(screen.getByText("Not listed on Booking.com or Expedia")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Tahoe City Inn/ })).toBeNull();
+    // Granlibakken is still being looked up
+    expect(screen.getByText("Finding this hotel on Booking.com and Expedia…")).toBeInTheDocument();
+    // Hotels never link the rental sites, or the plan's own shared URL
+    expect(screen.queryByRole("link", { name: "Airbnb" })).toBeNull();
+    expect(document.querySelector('a[href="https://example.com/shared"]')).toBeNull();
+  });
+});

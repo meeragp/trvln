@@ -58,3 +58,6 @@ verify_jwt = false
 
 [functions.share-cover]
 verify_jwt = false
+
+[functions.find-stay-pages]
+verify_jwt = false

@@ -34,6 +34,7 @@ export type SharedTripPreferences = {
   endDate?: string;
   dateFlexibility?: string;
   flexibleDays?: number;
+  targetMonth?: string;
   durationDays?: number;
   travelers?: string;
   groupSize?: number;

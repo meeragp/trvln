@@ -110,3 +110,28 @@ describe("one-page day", () => {
     expect(screen.queryByRole("navigation", { name: "Jump to part of the day" })).not.toBeInTheDocument();
   });
 });
+
+describe("assumptions", () => {
+  const withNotes = () => {
+    const data = makeItinerary();
+    data.summary.assumptions = [
+      "Traveling as a pair",
+      "Desert Bistro takes reservations and should be booked several days in advance.",
+      "Delicate Arch trail has no shade; check the forecast and start before 4 p.m. in summer heat.",
+      "Two restaurants showed conflicting hours in the research and have been excluded.",
+    ];
+    return data;
+  };
+
+  it("keeps trip-wide notes on the overview and links to the days that carry the rest", () => {
+    render(<StructuredItinerary data={withNotes()} />);
+    expect(screen.getByText("Traveling as a pair")).toBeInTheDocument();
+    expect(screen.queryByText(/Desert Bistro takes reservations/)).not.toBeInTheDocument();
+    // Notes about the research itself are not shown at all.
+    expect(screen.queryByText(/have been excluded/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Day 1" }));
+    expect(screen.getByText(/Desert Bistro takes reservations/)).toBeInTheDocument();
+    expect(screen.getByText(/Delicate Arch trail has no shade/)).toBeInTheDocument();
+  });
+});

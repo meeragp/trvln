@@ -7,6 +7,10 @@
 export type StreamedMessage = {
   content: { type: string; name?: string; input?: unknown; text?: string }[];
   stop_reason: string | null;
+  /** Why a declined request was declined, when stop_reason is "refusal". */
+  stop_details?: { category?: string } | null;
+  /** The model that answered (a server-side fallback can differ from the one asked for). */
+  model?: string;
   usage: Record<string, number>;
   /** Epoch ms when the first content delta arrived; null if none did. */
   firstTokenAt: number | null;
@@ -21,6 +25,8 @@ export async function readAnthropicStream(
   const blocks: Block[] = [];
   const usage: Record<string, number> = {};
   let stopReason: string | null = null;
+  let stopDetails: { category?: string } | null = null;
+  let model: string | undefined;
   let firstTokenAt: number | null = null;
 
   const handle = (data: string) => {
@@ -28,6 +34,7 @@ export async function readAnthropicStream(
     try { event = JSON.parse(data); } catch { return; }
     switch (event.type) {
       case "message_start":
+        model = event.message?.model ?? model;
         Object.assign(usage, event.message?.usage ?? {});
         break;
       case "content_block_start":
@@ -43,6 +50,7 @@ export async function readAnthropicStream(
       }
       case "message_delta":
         stopReason = event.delta?.stop_reason ?? stopReason;
+        stopDetails = event.delta?.stop_details ?? stopDetails;
         Object.assign(usage, event.usage ?? {});
         break;
       case "error":
@@ -77,5 +85,5 @@ export async function readAnthropicStream(
       return { type: "text", text: json };
     }
   });
-  return { content, stop_reason: stopReason, usage, firstTokenAt };
+  return { content, stop_reason: stopReason, stop_details: stopDetails, model, usage, firstTokenAt };
 }

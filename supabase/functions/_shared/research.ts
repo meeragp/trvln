@@ -14,6 +14,7 @@ import type { CostTracker } from "./costs.ts";
 import type { TripContext, TripPreferences } from "./tripPreferences.ts";
 import { partyFor } from "./party.ts";
 import { ADVISORY_RULE, advisoryCountries } from "./travelAdvisory.ts";
+import { HAIKU_REQUEST, responseText } from "./anthropic.ts";
 
 export type TimePhase = <T>(name: string, fn: () => Promise<T>) => Promise<T>;
 
@@ -450,10 +451,12 @@ No explanation. Just the JSON object.`;
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            model: "claude-haiku-4-5",
+            ...HAIKU_REQUEST,
             messages: [{ role: "user", content: strategyPrompt }],
             // Seven topic directives plus the interpretations run long.
-            max_tokens: 1200,
+            // Haiku 5.5 counts ~30% more tokens for the same text than 4.5,
+            // which this cap (1200) was sized for.
+            max_tokens: 1560,
           }),
         });
 
@@ -463,8 +466,8 @@ No explanation. Just the JSON object.`;
         }
 
         const strategyData = await strategyResponse.json();
-        costs.addAnthropic("request_reading", "claude-haiku-4-5", strategyData.usage);
-        const raw = strategyData.content?.[0]?.text?.trim() ?? "";
+        costs.addAnthropic("request_reading", HAIKU_REQUEST.model, strategyData.usage);
+        const raw = responseText(strategyData).trim();
         const parsed = JSON.parse(raw.replace(/```[a-z]*\n?/gi, "").trim());
 
         // Clamp before this reaches a query: the directives are concatenated
@@ -533,13 +536,13 @@ ${themeVariant?.name ? `This itinerary's theme is "${themeVariant.name}". The de
 - Travel timing: ${dateContext}
 - Duration: ${durationContext}
 
+${ADVISORY_RULE}
+
 Respond with ONLY a JSON array of 1-2 destination strings. Examples:
 ["Lisbon, Portugal"]
 ["Chiang Mai, Thailand", "Bangkok, Thailand"]
 ["Dolomites, Italy (Cortina d'Ampezzo to Ortisei)"]
 ["Kii Peninsula, Japan (Kumano Kodo, Tanabe to Nachi)"]
-
-${ADVISORY_RULE}
 
 No explanation. Just the JSON array.`;
 
@@ -559,21 +562,26 @@ You already suggested ${refused.join(" and ")}, which is under a government do-n
                 "Content-Type": "application/json",
               },
               body: JSON.stringify({
-                model: "claude-haiku-4-5",
+                ...HAIKU_REQUEST,
                 messages: [{ role: "user", content: prompt }],
                 // Region answers carry their anchor towns, so they run longer than a bare city name.
-                max_tokens: 200,
+                // 260 is the old 200 plus Haiku 5.5's ~30% larger token count.
+                max_tokens: 260,
               }),
             }));
           if (!resolutionResponse.ok) break;
 
           const resolutionData = await resolutionResponse.json();
-          costs.addAnthropic("destination_resolution", "claude-haiku-4-5", resolutionData.usage);
-          const resolutionText = resolutionData.content?.[0]?.text?.trim() ?? "";
-          // Strip any accidental code fences
-          const cleaned = resolutionText.replace(/```[a-z]*\n?/gi, "").trim();
-          const parsed = JSON.parse(cleaned);
-          if (!Array.isArray(parsed)) break;
+          costs.addAnthropic("destination_resolution", HAIKU_REQUEST.model, resolutionData.usage);
+          const resolutionText = responseText(resolutionData).trim();
+          // The array is read out of whatever surrounds it: a sentence about
+          // the places it avoided, or code fences, used to fail the parse and
+          // leave the trip with no destination.
+          const parsed = parseDestinationList(resolutionText);
+          if (!parsed) {
+            console.warn("[resolve] no destination list in the answer:", resolutionText.slice(0, 300));
+            break;
+          }
           const picked = parsed.filter((d: unknown): d is string => typeof d === "string");
           const blocked = picked.filter(d => advisoryCountries([d]).length > 0);
           const allowed = picked.filter(d => !blocked.includes(d));
@@ -1006,4 +1014,18 @@ export async function waitForResolvedDestination(
 export function sameDestination(a: string[], b: string[]): boolean {
   const norm = (xs: string[]) => xs.map(x => x.trim().toLowerCase()).filter(Boolean).join("|");
   return norm(a) === norm(b);
+}
+
+// The first JSON array of strings in a model's answer, or null.
+export function parseDestinationList(text: string): string[] | null {
+  for (const match of text.matchAll(/\[[^\[\]]*\]/g)) {
+    try {
+      const parsed = JSON.parse(match[0]);
+      if (Array.isArray(parsed)) {
+        const list = parsed.filter((d: unknown): d is string => typeof d === "string" && d.trim().length > 0);
+        if (list.length > 0) return list;
+      }
+    } catch { /* not this one */ }
+  }
+  return null;
 }
