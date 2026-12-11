@@ -198,6 +198,23 @@ describe("organizeAssumptions", () => {
     expect(o.summary[0].items).toEqual([note]);
   });
 
+  it("leaves a note naming two days in the summary, even when one is locked", () => {
+    const note = "Day 2 and Day 5: park fees are about $10 at Emerald Bay State Park; verify before you go.";
+    const o = organizeAssumptions({
+      summary: { destination: "Lake Tahoe", duration: "", recommendedDates: "", totalBudget: "", highlights: [], assumptions: [note] },
+      days: DAYS.map(d => d.dayNumber === 5 ? { ...d, periods: [], locked: true } : d),
+    });
+    expect(o.byStop.size + o.byDay.size + o.byPeriod.size).toBe(0);
+    expect(o.summary[0].items).toEqual([note]);
+  });
+
+  it("treats the word after a 'Day 3:' label as a sentence start", () => {
+    expect(namedPlaces("Day 3: Kayak rentals sell out early.")).not.toContain("Kayak");
+    expect(namedPlaces("Whole trip: Wildfire smoke can close Sand Harbor.")).toContain("Sand Harbor");
+    // A label that is itself a place is still a place.
+    expect(namedPlaces("Emerald Bay: parking fills by 9 a.m.")).toContain("Emerald Bay");
+  });
+
   it("does not pin a note to a stop by its capitalised first word", () => {
     const o = organizeAssumptions({
       summary: { destination: "Lake Tahoe", duration: "", recommendedDates: "", totalBudget: "", highlights: [], assumptions: ["Kayak rentals sell out on July weekends at most beaches."] },

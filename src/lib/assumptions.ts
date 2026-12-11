@@ -170,6 +170,9 @@ export function namedPlaces(text: string): string[] {
   // before a capital, so "D.L. Bliss", "8 a.m. on", "Mt. Tallac" and
   // "U.S. Forest Service" do not split.
   for (const sentence of text.split(/(?<=[^.\s]{3}[.!?])\s+(?=\p{Lu})/u)) {
+    // "Day 3: Kayak rentals…", "Whole trip: Wildfire…" — the sentence proper
+    // starts after the label, so its first word is capitalised for grammar.
+    const labelled = /^[^:.]{1,30}:\s/.test(sentence);
     sentence.split(/[,;:()—–]|\s-\s/).forEach((clause, clauseIdx) => {
       let run: string[] = [];
       let runAtSentenceStart = false;
@@ -186,7 +189,7 @@ export function namedPlaces(text: string): string[] {
       clause.trim().split(/\s+/).forEach((raw, wordIdx) => {
         const word = raw.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}'’-]+$/gu, '');
         if (/^\p{Lu}/u.test(word) && !/^Days?$/.test(word)) {
-          if (run.length === 0) runAtSentenceStart = clauseIdx === 0 && wordIdx === 0;
+          if (run.length === 0) runAtSentenceStart = wordIdx === 0 && (clauseIdx === 0 || (labelled && clauseIdx === 1));
           run.push(word);
         } else flush();
       });
@@ -251,14 +254,17 @@ export function organizeAssumptions(data: Pick<ItineraryData, 'summary' | 'days'
 
   for (const text of dedupeAssumptions(list.filter(a => !isInternalNote(a)))) {
     const kind = classifyAssumption(text);
-    // Generation failures and money are about the trip as a whole, and a note
-    // about several days ("Days 2, 3, and 4") belongs to none of them alone.
-    if (/\bregenerate\b/i.test(text) || kind === 'costs' || TRIP_WIDE.test(text) || /\bDays\s+\d/i.test(text)) {
+    // A note about several days ("Days 2, 3, and 4", "Day 3 and Day 6")
+    // belongs to none of them alone. Counted from the text, not from the
+    // stops: a locked day has none, and would otherwise lose the note.
+    const dayNumbers = new Set([...text.matchAll(/\bDay\s+(\d+)\b/gi)].map(m => Number(m[1])));
+    const severalDays = dayNumbers.size > 1 || /\bDays\s+\d/i.test(text);
+    // Generation failures and money are about the trip as a whole.
+    if (/\bregenerate\b/i.test(text) || kind === 'costs' || TRIP_WIDE.test(text) || severalDays) {
       rest.push(text);
       continue;
     }
-    const dayRefs = [...new Set([...text.matchAll(/\bDay\s+(\d+)\b/gi)].map(m => dayIdxByNumber.get(Number(m[1]))))]
-      .filter((d): d is number => d !== undefined);
+    const dayRefs = [...dayNumbers].map(n => dayIdxByNumber.get(n)).filter((d): d is number => d !== undefined);
 
     const names = namedPlaces(text).filter(n => !containsWord(areas, n));
     let matches = stops.filter(s =>
