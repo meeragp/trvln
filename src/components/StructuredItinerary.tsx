@@ -8,6 +8,9 @@ import { toast } from "@/hooks/use-toast";
 import { LockedPanel } from "./LockedPanel";
 import { adultsFor, buildStayLinks, isVacationRental, hotelPages, monthStart, perRoomFor, stayCardUrl, stayDates } from "@/lib/stayLinks";
 import {
+  activityNoteKey, diningNoteKey, organizeAssumptions, periodNoteKey,
+} from "@/lib/assumptions";
+import {
   activityKey, diningKey, buildDayStops, describeLeg, mealComesFirst, periodTone, primaryDiningIdx,
   type DayStop,
 } from "@/lib/dayRoute";
@@ -15,7 +18,7 @@ import {
   ExternalLink, Plane, Hotel, MapPin, Clock, DollarSign,
   Sunrise, Sun, Moon, Utensils, Calendar, ChevronRight, Info,
   ThumbsUp, ThumbsDown, MessageSquare, Loader2, Send, X, AlertCircle, Lock,
-  Footprints, Navigation
+  Footprints, Navigation, Square
 } from "lucide-react";
 
 // Leaflet is ~150 kB and only needed once a day has something to pin.
@@ -75,6 +78,21 @@ const stripMarkdown = (text: string): string =>
 
 type ActivityKey = string; // "d{dayIdx}-p{periodIdx}-a{actIdx}"
 
+// A planning note shown beside the stop, part of the day, or day it is about.
+function InlineNotes({ items }: { items?: string[] }) {
+  if (!items || items.length === 0) return null;
+  return (
+    <div className="space-y-1.5">
+      {items.map((text, i) => (
+        <p key={i} className="flex gap-2 rounded-lg bg-warning-soft px-3 py-2 text-xs leading-relaxed text-warning">
+          <Info className="w-3.5 h-3.5 shrink-0 mt-px" aria-hidden="true" />
+          <span>{text}</span>
+        </p>
+      ))}
+    </div>
+  );
+}
+
 interface FeedbackState {
   vote: 'up' | 'down' | null;
   comment: string;
@@ -130,6 +148,11 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
   const [openComment, setOpenComment] = useState<ActivityKey | null>(null);
 
   const activeDay = data.days[activeDayIdx];
+
+  // Assumptions about one stop or day are shown there; the rest, grouped,
+  // on the overview.
+  const notes = useMemo(() => organizeAssumptions(data), [data]);
+  const assumptionGroups = notes.summary;
 
   // Stay search links carry each stop's own dates. A trip on fixed dates
   // uses them (± a few flexible days still centres on them). Any other trip
@@ -1012,18 +1035,49 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             </div>
           )}
 
-          {/* Assumptions */}
-          {data.summary.assumptions && data.summary.assumptions.length > 0 && (
-            <div className="bg-warning-soft border border-warning/30 rounded-xl p-4">
-              <div className="flex items-center gap-2 mb-2">
+          {/* Assumptions: trip-wide ones grouped here; ones about a single
+              stop or day sit on that day, linked from the foot of the card. */}
+          {(assumptionGroups.length > 0 || notes.placedDays.length > 0) && (
+            <div className="bg-warning-soft border border-warning/30 rounded-xl p-4 space-y-4">
+              <div className="flex items-center gap-2">
                 <Info className="w-3.5 h-3.5 text-warning" />
-                <span className="text-xs font-semibold text-warning">Assumptions</span>
+                <span className="text-xs font-semibold text-warning">Before you go</span>
               </div>
-              <ul className="space-y-1">
-                {data.summary.assumptions.map((a, i) => (
-                  <li key={i} className="text-sm text-warning">• {a}</li>
-                ))}
-              </ul>
+              {assumptionGroups.map(group => (
+                <div key={group.id}>
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-warning/80 mb-1.5">{group.label}</p>
+                  <ul className="space-y-1.5">
+                    {group.items.map((a, i) => (
+                      <li key={i} className="flex gap-2 text-sm text-warning">
+                        {group.id === 'check'
+                          ? <Square className="w-3.5 h-3.5 shrink-0 mt-[3px]" aria-hidden="true" />
+                          : <span aria-hidden="true">•</span>}
+                        <span>{a}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+              {notes.placedDays.length > 0 && (
+                <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-warning">
+                  <span>{assumptionGroups.length > 0 ? 'More notes' : 'Notes'} are on the days they apply to:</span>
+                  {notes.placedDays.map(d => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('days');
+                        setActiveDayIdx(d);
+                        setActiveStopKey(null);
+                        setCurrentPeriodIdx(0);
+                      }}
+                      className="font-semibold underline underline-offset-2 hover:no-underline"
+                    >
+                      Day {data.days[d].dayNumber}
+                    </button>
+                  ))}
+                </p>
+              )}
             </div>
           )}
 
@@ -1115,6 +1169,11 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                 <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground font-medium">
                   <ChevronRight className="w-3.5 h-3.5" />
                   {activeDay.transitNote}
+                </div>
+              )}
+              {notes.byDay.has(activeDayIdx) && (
+                <div className="mt-3">
+                  <InlineNotes items={notes.byDay.get(activeDayIdx)} />
                 </div>
               )}
             </div>
@@ -1213,14 +1272,17 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
               id: `a${actIdx}`,
               stop: stopByKey.get(activityKey(activeDayIdx, periodIdx, actIdx)),
               node: renderActivity(activeDayIdx, periodIdx, actIdx),
+              notes: notes.byStop.get(activityNoteKey(activeDayIdx, periodIdx, actIdx)),
             }));
             const meal = period.dining?.length
               ? [{
                 id: 'dining',
                 stop: stopByKey.get(diningKey(activeDayIdx, periodIdx, primaryDiningIdx(period.dining))),
                 node: renderDining(activeDayIdx, periodIdx),
+                notes: notes.byStop.get(diningNoteKey(activeDayIdx, periodIdx)),
               }]
               : [];
+            const periodNotes = notes.byPeriod.get(periodNoteKey(activeDayIdx, periodIdx));
             const ordered = mealComesFirst(period.label) ? [...meal, ...acts] : [...acts, ...meal];
             return (
               <section
@@ -1235,10 +1297,12 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                   <h4 id={headingId} className="font-semibold text-foreground">{period.label}</h4>
                 </div>
                 <div className="space-y-3">
-                  {ordered.map(({ id, stop, node }) => (
+                  <InlineNotes items={periodNotes} />
+                  {ordered.map(({ id, stop, node, notes: stopNotes }) => (
                     <Fragment key={id}>
                       {stop && renderLeg(stop)}
                       {node}
+                      <InlineNotes items={stopNotes} />
                     </Fragment>
                   ))}
                 </div>
