@@ -35,6 +35,15 @@ describe("dedupeAssumptions", () => {
     expect(dedupeAssumptions([TAHOE[3], TAHOE[8]])).toHaveLength(2);
   });
 
+  it("keeps templated notes that differ in their places or numbers", () => {
+    const lisbon = "Lisbon: we moved a suggested stay away from Intendente (reports of bag theft) — book in a safer area rather than going back to it.";
+    const porto = "Porto: we moved a suggested stay away from Ribeira (late-night noise) — book in a safer area rather than going back to it.";
+    expect(dedupeAssumptions([lisbon, porto])).toEqual([lisbon, porto]);
+    const day4 = "Day 4 could not be generated — regenerate the itinerary to fill it in.";
+    const day6 = "Day 6 could not be generated — regenerate the itinerary to fill it in.";
+    expect(dedupeAssumptions([day4, day6])).toEqual([day4, day6]);
+  });
+
   it("ignores blanks", () => {
     expect(dedupeAssumptions(["", "  ", "Traveling as a pair"])).toEqual(["Traveling as a pair"]);
   });
@@ -45,6 +54,12 @@ describe("isInternalNote", () => {
     expect(isInternalNote(TAHOE[5])).toBe(true);
     expect(isInternalNote(TAHOE[10])).toBe(true);
     expect(TAHOE.filter(isInternalNote)).toHaveLength(2);
+  });
+
+  it("keeps traveler notes that only sound like it", () => {
+    expect(isInternalNote("Tolls were excluded from the budget; expect about $20 a day.")).toBe(false);
+    expect(isInternalNote("Day 3: the Rubicon Trail is thin on shade, so start early.")).toBe(false);
+    expect(isInternalNote("No 2026 prices were published at the time of research; confirm rates directly.")).toBe(false);
   });
 });
 
@@ -86,7 +101,28 @@ describe("namedPlaces", () => {
 
   it("drops a leading article and keeps one-word names", () => {
     expect(namedPlaces(TAHOE[4])).toContain("Christy Hill");
-    expect(namedPlaces(TAHOE[1])).toContain("Vikingsholm");
+    expect(namedPlaces("Tours of Vikingsholm run daily.")).toContain("Vikingsholm");
+  });
+
+  it("does not end a sentence at an abbreviation", () => {
+    const names = namedPlaces("Trailhead parking at Emerald Bay, D.L. Bliss, and Mt. Tallac fills by 8 a.m. Plan ahead.");
+    expect(names).toContain("D.L Bliss");
+    expect(names).toContain("Mt Tallac");
+    expect(names).not.toContain("Plan");
+  });
+
+  it("matches a stop whose name has an abbreviation", () => {
+    const note = "Day 1: D.L. Bliss parking fills by 8 a.m., so arrive early.";
+    const o = organizeAssumptions({
+      summary: { destination: "Lake Tahoe", duration: "", recommendedDates: "", totalBudget: "", highlights: [], assumptions: [note] },
+      days: [day(1, "West Shore", [{ label: "Morning", activities: [act("Lighthouse Trail"), act("D.L. Bliss State Park beach")] }])],
+    });
+    expect(o.byStop.get(activityNoteKey(0, 0, 1))).toEqual([note]);
+  });
+
+  it("does not take a sentence's capitalised first word for a place", () => {
+    expect(namedPlaces(TAHOE[1])).not.toContain("Vikingsholm");
+    expect(namedPlaces("Kayak rentals sell out. Parking fills early.")).toEqual([]);
   });
 });
 
@@ -122,7 +158,7 @@ describe("organizeAssumptions", () => {
   });
 
   it("puts a note about one stop on that stop", () => {
-    expect(out.byStop.get(activityNoteKey(1, 0, 0))).toEqual([TAHOE[0], TAHOE[1]]);
+    expect(out.byStop.get(activityNoteKey(1, 0, 0))).toEqual([TAHOE[0]]);
     expect(out.byStop.get(activityNoteKey(3, 0, 1))).toEqual([TAHOE[2]]);
     expect(out.byStop.get(diningNoteKey(3, 1))).toEqual([TAHOE[4]]);
     expect(out.byStop.get(activityNoteKey(4, 0, 0))).toEqual([TAHOE[9]]);
@@ -135,6 +171,8 @@ describe("organizeAssumptions", () => {
 
   it("keeps trip-wide notes in the summary and drops internal ones", () => {
     expect(out.summary).toEqual([
+      // Named only by its first word, which could be any capitalised word.
+      { id: "check", label: "Check before you go", items: [TAHOE[1]] },
       { id: "conditions", label: "Weather, parking & access", items: [TAHOE[6]] },
       { id: "costs", label: "Costs", items: [TAHOE[7]] },
     ]);
@@ -148,6 +186,24 @@ describe("organizeAssumptions", () => {
     });
     expect(o.byDay.get(2)).toEqual(["Day 3 starts late so the river outfitter has opened."]);
     expect(o.summary).toEqual([]);
+  });
+
+  it("leaves a note about several days in the summary", () => {
+    const note = "July parking at Emerald Bay fills early; leave your base by 7:30 a.m. on Days 2, 3, and 4.";
+    const o = organizeAssumptions({
+      summary: { destination: "Lake Tahoe", duration: "", recommendedDates: "", totalBudget: "", highlights: [], assumptions: [note] },
+      days: DAYS,
+    });
+    expect(o.byStop.size + o.byDay.size + o.byPeriod.size).toBe(0);
+    expect(o.summary[0].items).toEqual([note]);
+  });
+
+  it("does not pin a note to a stop by its capitalised first word", () => {
+    const o = organizeAssumptions({
+      summary: { destination: "Lake Tahoe", duration: "", recommendedDates: "", totalBudget: "", highlights: [], assumptions: ["Kayak rentals sell out on July weekends at most beaches."] },
+      days: DAYS,
+    });
+    expect(o.byStop.size).toBe(0);
   });
 
   it("leaves a note in the summary when the stop it names is on several days", () => {

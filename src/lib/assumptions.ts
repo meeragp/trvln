@@ -47,9 +47,12 @@ export function classifyAssumption(text: string): AssumptionGroupId {
 
 // Notes about the research rather than the trip: which places were left out
 // and where sources were thin. Useful while generating, noise to a traveler.
-const INTERNAL = /\b(been|were|was) excluded\b|\bthin on\b|\bresearch (is|was) thin\b|\bin the research\b|\bitinerary uses only\b/i;
+// Both halves must match, so a traveler's note that happens to say "thin on
+// shade" or "tolls were excluded" is kept.
+const ABOUT_RESEARCH = /\b(research|sources?|evidence|listings?|indicators?)\b/i;
+const LEFT_OUT_OR_THIN = /\b(excluded|left out|thin)\b/i;
 
-export const isInternalNote = (text: string) => INTERNAL.test(text);
+export const isInternalNote = (text: string) => ABOUT_RESEARCH.test(text) && LEFT_OUT_OR_THIN.test(text);
 
 const STOPWORDS = new Set([
   'the', 'and', 'for', 'with', 'that', 'this', 'from', 'are', 'was', 'were', 'have', 'has',
@@ -79,20 +82,35 @@ function overlap(a: Set<string>, b: Set<string>): number {
 
 const DUPLICATE_OVERLAP = 0.6;
 
+// What tells two notes apart when they share a template: the places, dates,
+// prices and day numbers in them ("Lisbon: we moved a suggested stay…" and
+// "Porto: we moved a suggested stay…"; "Day 4 could not be generated" and
+// "Day 6 could not be generated").
+const identifiers = (text: string): Set<string> =>
+  new Set(
+    [...text.matchAll(/\p{Lu}[\p{L}'’-]*|\d+/gu)]
+      .map(m => m[0].toLowerCase())
+      .filter(w => w !== 'day' && w !== 'days'),
+  );
+
+interface Kept { text: string; words: Set<string>; ids: Set<string> }
+
+// The same caveat in other words shares most of its wording AND most of its
+// names and numbers. A note with no names or numbers is judged on wording.
+const sameCaveat = (a: Kept, b: Kept) =>
+  overlap(a.words, b.words) >= DUPLICATE_OVERLAP &&
+  (a.ids.size === 0 && b.ids.size === 0 ? true : overlap(a.ids, b.ids) >= DUPLICATE_OVERLAP);
+
 /** Drop repeated assumptions, keeping the fuller wording of each. */
 export function dedupeAssumptions(list: string[]): string[] {
-  const kept: { text: string; words: Set<string> }[] = [];
+  const kept: Kept[] = [];
   for (const raw of list) {
     const text = raw.trim();
     if (!text) continue;
-    const words = tokens(text);
-    const twin = kept.find(k => overlap(k.words, words) >= DUPLICATE_OVERLAP);
-    if (!twin) {
-      kept.push({ text, words });
-    } else if (text.length > twin.text.length) {
-      twin.text = text;
-      twin.words = words;
-    }
+    const note = { text, words: tokens(text), ids: identifiers(text) };
+    const twin = kept.find(k => sameCaveat(k, note));
+    if (!twin) kept.push(note);
+    else if (text.length > twin.text.length) Object.assign(twin, note);
   }
   return kept.map(k => k.text);
 }
@@ -148,27 +166,44 @@ const LEADING_FILLER = new Set(['the', 'a', 'an', 'at', 'in', 'on']);
  *  name still matches ("Taylor Creek"). */
 export function namedPlaces(text: string): string[] {
   const out = new Set<string>();
-  for (const clause of text.split(/[,;:()—–!?]|\.\s|\s-\s/)) {
-    let run: string[] = [];
-    const flush = () => {
-      while (run.length && LEADING_FILLER.has(run[0].toLowerCase())) run.shift();
-      if (run.length === 1 && run[0].length >= 5 && !COMMON_WORDS.has(run[0].toLowerCase())) out.add(run[0]);
-      for (let n = 2; n <= run.length; n++) out.add(run.slice(0, n).join(' '));
-      run = [];
-    };
-    for (const raw of clause.trim().split(/\s+/)) {
-      const word = raw.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}'’-]+$/gu, '');
-      if (/^\p{Lu}/u.test(word) && !/^Days?$/.test(word)) run.push(word);
-      else flush();
-    }
-    flush();
+  // A sentence ends at a full stop after a word of three or more letters and
+  // before a capital, so "D.L. Bliss", "8 a.m. on", "Mt. Tallac" and
+  // "U.S. Forest Service" do not split.
+  for (const sentence of text.split(/(?<=[^.\s]{3}[.!?])\s+(?=\p{Lu})/u)) {
+    sentence.split(/[,;:()—–]|\s-\s/).forEach((clause, clauseIdx) => {
+      let run: string[] = [];
+      let runAtSentenceStart = false;
+      const flush = () => {
+        while (run.length && LEADING_FILLER.has(run[0].toLowerCase())) run.shift();
+        // Every sentence starts with a capital, so one capitalised word there
+        // ("Kayak rentals…", "Parking fills…") says nothing about a place.
+        if (run.length === 1 && !runAtSentenceStart && run[0].length >= 5 && !COMMON_WORDS.has(run[0].toLowerCase())) {
+          out.add(run[0]);
+        }
+        for (let n = 2; n <= run.length; n++) out.add(run.slice(0, n).join(' '));
+        run = [];
+      };
+      clause.trim().split(/\s+/).forEach((raw, wordIdx) => {
+        const word = raw.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}'’-]+$/gu, '');
+        if (/^\p{Lu}/u.test(word) && !/^Days?$/.test(word)) {
+          if (run.length === 0) runAtSentenceStart = clauseIdx === 0 && wordIdx === 0;
+          run.push(word);
+        } else flush();
+      });
+      flush();
+    });
   }
   return [...out];
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const containsWord = (hay: string, needle: string) =>
-  new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(needle)}($|[^\\p{L}\\p{N}])`, 'iu').test(hay);
+// Dots are ignored on both sides, so "D.L Bliss" (as namedPlaces reads it)
+// finds "D.L. Bliss State Park" and "St Helena" finds "St. Helena".
+const containsWord = (hay: string, needle: string) => {
+  const n = needle.replace(/\./g, '');
+  return n.length > 0 &&
+    new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(n)}($|[^\\p{L}\\p{N}])`, 'iu').test(hay.replace(/\./g, ''));
+};
 
 // A note about the whole trip that merely mentions a day in passing
 // ("…can cancel any outdoor activity; the Day 7 drive…") stays in the summary.
@@ -216,8 +251,9 @@ export function organizeAssumptions(data: Pick<ItineraryData, 'summary' | 'days'
 
   for (const text of dedupeAssumptions(list.filter(a => !isInternalNote(a)))) {
     const kind = classifyAssumption(text);
-    // Generation failures and money are about the trip as a whole.
-    if (/\bregenerate\b/i.test(text) || kind === 'costs' || TRIP_WIDE.test(text)) {
+    // Generation failures and money are about the trip as a whole, and a note
+    // about several days ("Days 2, 3, and 4") belongs to none of them alone.
+    if (/\bregenerate\b/i.test(text) || kind === 'costs' || TRIP_WIDE.test(text) || /\bDays\s+\d/i.test(text)) {
       rest.push(text);
       continue;
     }
