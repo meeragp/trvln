@@ -93,3 +93,18 @@ Deno.test("completeTripDetails adds no note when every part arrived", () => {
   }, FALLBACK);
   assertEquals((out.summary as Record<string, unknown>).assumptions, []);
 });
+
+Deno.test("completeTripDetails drops a planner note the overview copied word for word", () => {
+  const note = "Day 7: eat at Riva Grill if the flight is early.";
+  const out = completeTripDetails(
+    {
+      summary: { destination: "Lake Tahoe", duration: "7 days", highlights: [], assumptions: [note, "Smoke can close trails."] },
+      budget: { items: [], total: "$1" },
+      flights: { options: [] },
+      bookingChecklist: [],
+    },
+    FALLBACK,
+    [`  ${note.replace("Riva", "riva")} `, "Day 3 could not be generated"],
+  );
+  assertEquals((out.summary as Record<string, unknown>).assumptions, [note, "Smoke can close trails.", "Day 3 could not be generated"]);
+});
