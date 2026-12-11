@@ -25,7 +25,7 @@ import { handleCreateCheckoutSession, handleConfirmCheckout, handleStripeWebhook
 import { completeTripDetails, settleBy } from "../_shared/tripDetails.ts";
 import { dedupeAnchors, reconcileStayNights, type PlanStay } from "../_shared/planChecks.ts";
 import { readAnthropicStream } from "../_shared/anthropicStream.ts";
-import { HAIKU_REQUEST, responseText } from "../_shared/anthropic.ts";
+import { HAIKU_REQUEST, responseText, scaleTokens, sonnetModel, sonnetProfile } from "../_shared/anthropic.ts";
 // deploy-v3
 
 const corsHeaders = {
@@ -544,7 +544,10 @@ STRICT RULES:
 
 ${ASSUMPTION_RULES}`;
 
-const MODEL = "claude-sonnet-4-6";
+// Which Sonnet writes the itinerary, and the request settings that go with it
+// (see _shared/anthropic.ts). SONNET_MODEL switches it without a redeploy.
+const SONNET = sonnetProfile(sonnetModel());
+const MODEL = SONNET.model;
 
 // ── Split generation plumbing ───────────────────────────────────────────────
 // A single call writing the whole itinerary is ~9,800 output tokens written
@@ -564,19 +567,21 @@ const MODEL = "claude-sonnet-4-6";
 // breakpoint). Shapes are the Anthropic Messages API's, not ours to narrow.
 type ContentBlock = Record<string, unknown>;
 
-// The two output shapes, as forced tool calls. `claude-sonnet-4-6` rejects
-// assistant prefill with a 400 ("This model does not support assistant message
-// prefill"), and structured outputs (output_config.format) is not available on
-// it either — so a forced tool_choice is the only way to guarantee the shape at
-// the API level rather than by asking the model nicely. That guarantee is what
-// stops the plan pass from writing a full itinerary, and it makes a stray ```json
-// fence impossible: tool input arrives already parsed.
+// The output shapes, as tool calls. Assistant prefill is a 400 on every
+// Sonnet since 4.6, so a tool call is how the shape is fixed: tool input
+// arrives already parsed, so a stray ```json fence is impossible.
 //
-// Both tools are declared on EVERY call and the caller picks one with
-// tool_choice. Tools render before the system prompt, so a per-call tools array
-// would give the skeleton and the day slices different cache prefixes; keeping
-// the array byte-identical means they share one cached entry, and tool_choice
-// does not invalidate it.
+// On Sonnet 4.6 and 5 the call names its tool with a forced tool_choice. Sonnet
+// 5.5 rejects a forced tool_choice with a 400, so there tool_choice is "auto",
+// every prompt names its tool, a closing line repeats which one, and
+// callAnthropicJson retries an answer that calls the wrong tool or none.
+//
+// All tools are declared on EVERY call. Tools render before the system prompt,
+// so a per-call tools array would give the skeleton and the day slices
+// different cache prefixes; keeping the array byte-identical means they share
+// one cached entry. A per-call tool_choice keeps the tools and system cache but
+// does invalidate the messages cache — the research block — which is one more
+// reason the constant "auto" on Sonnet 5.5 is better for caching.
 const TRIP_PLAN_TOOL = {
   name: "emit_trip_plan",
   description:
@@ -687,6 +692,7 @@ const FINISH_BY_MS = GEOCODE_STOP_MS;
 type AnthropicJsonResult = {
   data: Record<string, unknown>;
   stopReason: string | null;
+  model: string;
   outputTokens: number;
   cacheRead: number;
   cacheWrite: number;
@@ -697,9 +703,14 @@ type AnthropicJsonResult = {
 
 // Non-streaming unless asked (stream: true reads the same answer back as it is
 // written, so the wait before the first token can be told apart from the
-// writing), and the shape is forced with tool_choice rather than asked for
-// in prose: the result is a parsed object straight off the tool call, so there
-// is no JSON to extract and no code fence to survive.
+// writing), and the shape comes from a tool call rather than prose: the result
+// is a parsed object straight off the tool call, so there is no JSON to extract
+// and no code fence to survive. maxTokens is sized for Sonnet 4.6 and scaled
+// here for the model's tokenizer.
+// An answer that will come back the same on a retry: a 4xx other than 429, or
+// a decline (stop_reason "refusal").
+class FinalAnthropicError extends Error {}
+
 async function callAnthropicJson(params: {
   apiKey: string;
   system: unknown[];
@@ -731,14 +742,23 @@ async function callAnthropicJson(params: {
           "x-api-key": apiKey,
           "anthropic-version": "2023-06-01",
           "Content-Type": "application/json",
+          ...SONNET.headers,
         },
         body: JSON.stringify({
           model: MODEL,
           system,
-          messages: [{ role: "user", content: userContent }],
+          messages: [{
+            role: "user",
+            // After the cache breakpoints, so it costs the cached prefix nothing.
+            content: SONNET.canForceTool ? userContent : [
+              ...userContent,
+              { type: "text", text: `Answer by calling the \`${toolName}\` tool exactly once. Do not call any other tool or write anything else.` },
+            ],
+          }],
           tools: ITINERARY_TOOLS,
-          tool_choice: { type: "tool", name: toolName },
-          max_tokens: maxTokens,
+          tool_choice: SONNET.canForceTool ? { type: "tool", name: toolName } : { type: "auto" },
+          max_tokens: scaleTokens(SONNET, maxTokens),
+          ...SONNET.writeFields,
           ...(stream ? { stream: true } : {}),
         }),
       });
@@ -748,7 +768,7 @@ async function callAnthropicJson(params: {
         lastError = `${response.status} ${body.slice(0, 300)}`;
         // 4xx other than 429 will fail identically on retry.
         if (response.status !== 429 && response.status < 500) {
-          throw new Error(`Anthropic ${label} failed: ${lastError}`);
+          throw new FinalAnthropicError(`Anthropic ${label} failed: ${lastError}`);
         }
         continue;
       }
@@ -760,14 +780,30 @@ async function callAnthropicJson(params: {
       const blocks: { type?: string; name?: string; input?: unknown; text?: string }[] =
         Array.isArray(data.content) ? data.content : [];
 
+      // A decline is billed and would come back the same: give up on this call
+      // and let the caller fall back, as it does for any other failure.
+      if (data.stop_reason === "refusal") {
+        const category = data.stop_details?.category ?? "none";
+        console.warn(`[refusal] ${label} declined by ${data.model ?? MODEL} (category: ${category})`);
+        throw new FinalAnthropicError(`Anthropic ${label} declined (category: ${category})`);
+      }
+
       const toolCall = blocks.find(b => b?.type === "tool_use" && b?.name === toolName);
+      const otherTool = blocks.find(b => b?.type === "tool_use" && b?.name !== toolName);
       let payload: Record<string, unknown> | null =
         toolCall && toolCall.input && typeof toolCall.input === "object"
           ? toolCall.input as Record<string, unknown>
           : null;
 
-      // tool_choice makes a tool call mandatory, so this should not happen —
-      // but a text answer is recoverable and losing the call is not.
+      // With tool_choice "auto" (Sonnet 5.5) the model can pick another of the
+      // declared tools; that answer is for a different pass, so ask again.
+      if (!payload && otherTool) {
+        throw new Error(`Anthropic ${label} called ${otherTool.name} instead of ${toolName}`);
+      }
+
+      // A forced tool_choice makes a tool call mandatory and "auto" is steered
+      // to one, so this should be rare — but a text answer is recoverable and
+      // losing the call is not.
       if (!payload) {
         const text = blocks.filter(b => b?.type === "text").map(b => b.text ?? "").join("");
         if (!text.trim()) {
@@ -779,6 +815,8 @@ async function callAnthropicJson(params: {
 
       const result: AnthropicJsonResult = {
         data: payload,
+        // The model that answered: a server-side fallback can differ from MODEL.
+        model: data.model ?? MODEL,
         stopReason: data.stop_reason ?? null,
         outputTokens: usage.output_tokens ?? 0,
         cacheRead: usage.cache_read_input_tokens ?? 0,
@@ -793,7 +831,7 @@ async function callAnthropicJson(params: {
       return result;
     } catch (err) {
       lastError = String(err);
-      if (attempt === maxAttempts) throw err;
+      if (err instanceof FinalAnthropicError || attempt === maxAttempts) throw err;
     }
   }
 
@@ -1214,7 +1252,7 @@ async function handleResume(args: {
               maxTokens: 2000 * dayNumbers.length + 1500,
               label,
             });
-            costs.addAnthropic(`day_slice_${label}`, MODEL, result.usage);
+            costs.addAnthropic(`day_slice_${label}`, result.model, result.usage);
             const parsed = result.data as { days?: unknown[] };
             return { dayNumbers, days: Array.isArray(parsed.days) ? parsed.days as Record<string, unknown>[] : [] };
           }).catch((err: unknown) => {
@@ -2183,6 +2221,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
       // rule still applies, and the path only runs when the plan pass fails or
       // ITINERARY_SPLIT_GENERATION=off.
       let singleCallUsage: Record<string, number> = {};
+      let singleCallModel = MODEL;
       const runSingleCall = async () => {
         const response = await fetch("https://api.anthropic.com/v1/messages", {
           method: "POST",
@@ -2190,6 +2229,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
             "x-api-key": ANTHROPIC_API_KEY,
             "anthropic-version": "2023-06-01",
             "Content-Type": "application/json",
+            ...SONNET.headers,
           },
           body: JSON.stringify({
             model: MODEL,
@@ -2198,7 +2238,8 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
               role: "user",
               content: [...researchBlocks, ...mediaBlocks, { type: "text", text: userPrompt }],
             }],
-            max_tokens: 32000,
+            max_tokens: scaleTokens(SONNET, 32000),
+            ...SONNET.writeFields,
             stream: true,
           }),
         });
@@ -2229,6 +2270,9 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
               const stop = event.type === "message_delta" ? event.delta?.stop_reason : null;
               if (stop && stop !== "end_turn") {
                 console.error(`Single-call generation did not finish cleanly: stop_reason=${stop}`);
+              }
+              if (event.type === "message_start" && event.message?.model) {
+                singleCallModel = event.message.model;
               }
               if (event.type === "message_start" && event.message?.usage) {
                 const u = event.message.usage;
@@ -2293,7 +2337,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
               maxTokens: only ? 3000 : 6000,
               label,
             }).then(result => {
-              costs.addAnthropic(label, MODEL, result.usage);
+              costs.addAnthropic(label, result.model, result.usage);
               const acc = (result.data as { accommodation?: unknown }).accommodation;
               return Array.isArray(acc) ? acc : [];
             }, err => {
@@ -2365,7 +2409,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
           }).then(result => {
             timings[label] = Date.now() - start;
             detailsTokens += result.outputTokens;
-            costs.addAnthropic(label, MODEL, result.usage);
+            costs.addAnthropic(label, result.model, result.usage);
             console.log(`[timing] ${label}: ${timings[label]}ms`);
             void beacon(label);
             return result.data as Record<string, unknown>;
@@ -2479,7 +2523,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
             // A comment line, ignored by the client like the phase beacons.
             void forward(`: u plan ${JSON.stringify(planStats)}\n\n`);
           }
-          costs.addAnthropic("skeleton", MODEL, skeletonResult.usage);
+          costs.addAnthropic("skeleton", skeletonResult.model, skeletonResult.usage);
           console.log(`[timing] skeleton_generation: ${timings.skeleton_generation}ms`);
 
           const parsed = skeletonResult.data as Skeleton;
@@ -2528,7 +2572,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
             throw new Error("Generation failed before day planning — please retry");
           }
           await runSingleCall();
-          costs.addAnthropic("single_call", MODEL, singleCallUsage);
+          costs.addAnthropic("single_call", singleCallModel, singleCallUsage);
           await forward("data: [DONE]\n\n");
           timings.model_generation = Date.now() - modelStart;
           timings.total = since(t0);
@@ -2930,7 +2974,7 @@ or
             maxTokens: 2000 * dayNumbers.length + 1500,
             label,
           });
-          costs.addAnthropic(`day_slice_${label}`, MODEL, result.usage);
+          costs.addAnthropic(`day_slice_${label}`, result.model, result.usage);
           const parsed = result.data as { days?: unknown[] };
           void beacon(`${label}_written`);
           return { days: Array.isArray(parsed.days) ? parsed.days : [], tokens: result.outputTokens };

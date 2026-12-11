@@ -5,6 +5,15 @@ import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { type Coords, geocodeDays, restoreCoords, takeCoords } from "../_shared/geocode.ts";
 import { checkStaySafety, describeChanges } from "../_shared/staySafety.ts";
 import { getBudgetLabel, getFlightBudget } from "../_shared/tripPreferences.ts";
+import { scaleTokens, sonnetModel, sonnetProfile } from "../_shared/anthropic.ts";
+
+// Same Sonnet as generation (SONNET_MODEL), with its own edit settings: on
+// Sonnet 5 and later the model plans the edit in its thinking, so the prompt
+// only asks for a written <edit_planning> section on Sonnet 4.6, which does
+// not think here. Asking a newer model to write its reasoning out invites a
+// `reasoning_extraction` decline.
+const SONNET = sonnetProfile(sonnetModel());
+const PLAN_IN_WRITING = !SONNET.thinksOnEdit;
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -191,7 +200,7 @@ ${tripPreferences.additionalNotes || 'None provided'}
     // anything this prose copy is missing.
     const structuredFormatRules = `## Output Format (CRITICAL - JSON ONLY)
 
-The itinerary you receive is a single JSON object. Your output MUST be the complete updated itinerary as a single valid JSON object in EXACTLY the same schema — same field names, same nesting, same value formats. No markdown, no prose, no code fences: after your </edit_planning> section, output raw JSON starting with { and ending with }.
+The itinerary you receive is a single JSON object. Your output MUST be the complete updated itinerary as a single valid JSON object in EXACTLY the same schema — same field names, same nesting, same value formats. No markdown, no prose, no code fences: ${PLAN_IN_WRITING ? 'after your </edit_planning> section, ' : ''}output raw JSON starting with { and ending with }.
 
 The schema, for reference (every field you receive must survive the edit unless the edit changes it):
 - "summary": { destination, duration, recommendedDates, totalBudget, highlights[], assumptions[]?, bestTimeNote?, vibeSummary? }
@@ -289,7 +298,7 @@ Before making changes, reason through:
 - The edit request may add detail, override previous choices, or request entirely new content
 - If the edit request contradicts something in the original preferences, FOLLOW THE EDIT REQUEST
 
-## Planning Your Edit (IMPORTANT)
+${PLAN_IN_WRITING ? `## Planning Your Edit (IMPORTANT)
 
 Before writing your output, work through your thinking in <edit_planning> tags:
 
@@ -301,7 +310,7 @@ Before writing your output, work through your thinking in <edit_planning> tags:
 
 After </edit_planning>, output the COMPLETE updated itinerary.
 
-${isStructured ? structuredFormatRules : markdownFormatRules}
+` : ''}${isStructured ? structuredFormatRules : markdownFormatRules}
 
 ## Important Guidelines
 
@@ -314,7 +323,7 @@ ${isStructured ? structuredFormatRules : markdownFormatRules}
 
 ## Output
 
-After your </edit_planning> section, output the COMPLETE updated itinerary with all sections, even those that weren't changed. The user needs the full itinerary back, not just the edited portions.${isStructured ? ' Output it as raw JSON — the app parses it directly, so anything that is not the JSON object breaks the itinerary.' : ''}`;
+${PLAN_IN_WRITING ? 'After your </edit_planning> section, output' : 'Output'} the COMPLETE updated itinerary with all sections, even those that weren't changed. The user needs the full itinerary back, not just the edited portions.${isStructured ? ' Output it as raw JSON — the app parses it directly, so anything that is not the JSON object breaks the itinerary.' : ''}`;
 
     const userPrompt = `## Theme: ${themeTitle}
 
@@ -330,7 +339,7 @@ ${editRequest}
 
 ---
 
-Apply the edit request above to the itinerary. First plan your changes in <edit_planning> tags, then output the complete updated itinerary.`;
+Apply the edit request above to the itinerary. ${PLAN_IN_WRITING ? 'First plan your changes in <edit_planning> tags, then output' : 'Output'} the complete updated itinerary.`;
 
     console.log('Calling Anthropic for itinerary edit...');
 
@@ -340,15 +349,19 @@ Apply the edit request above to the itinerary. First plan your changes in <edit_
         'x-api-key': ANTHROPIC_API_KEY,
         'anthropic-version': '2023-06-01',
         'Content-Type': 'application/json',
+        ...SONNET.headers,
       },
       body: JSON.stringify({
-        model: 'claude-sonnet-4-6',
+        model: SONNET.model,
         system: systemPrompt,
         messages: [
           { role: 'user', content: userPrompt }
         ],
-        max_tokens: 32000,
-        temperature: 0.7,
+        // Sized for Sonnet 4.6, scaled for the newer tokenizer. On Sonnet 5+
+        // this also covers the thinking, which counts as output.
+        max_tokens: scaleTokens(SONNET, 32000),
+        // No temperature: Sonnet 5 and later reject anything but the default.
+        ...SONNET.editFields,
         // A full-itinerary rewrite can run for minutes; a non-streaming request
         // that long risks the HTTP timeout. The stream is accumulated below —
         // the client still receives a single JSON response.
@@ -378,6 +391,8 @@ Apply the edit request above to the itinerary. First plan your changes in <edit_
 
     let updatedItinerary = '';
     let stopReason: string | null = null;
+    let stopCategory: string | null = null;
+    let answeredBy = SONNET.model;
     // Streaming splits usage across events: message_start carries the input
     // side, the final message_delta the cumulative output. Accumulated here and
     // recorded once the stream ends — a whole-itinerary rewrite on Sonnet is the
@@ -402,6 +417,10 @@ Apply the edit request above to the itinerary. First plan your changes in <edit_
             updatedItinerary += event.delta.text ?? '';
           } else if (event.type === 'message_delta' && event.delta?.stop_reason) {
             stopReason = event.delta.stop_reason;
+            stopCategory = event.delta.stop_details?.category ?? stopCategory;
+          }
+          if (event.type === 'message_start' && event.message?.model) {
+            answeredBy = event.message.model;
           }
           if (event.type === 'message_start' && event.message?.usage) {
             usage = { ...usage, ...event.message.usage };
@@ -417,9 +436,19 @@ Apply the edit request above to the itinerary. First plan your changes in <edit_
     // Before the truncation check below: a run that stopped at max_tokens still
     // burned every one of those tokens, so it has to be paid for and recorded.
     const costs = new CostTracker();
-    costs.addAnthropic('itinerary_edit', 'claude-sonnet-4-6', usage);
+    costs.addAnthropic('itinerary_edit', answeredBy, usage);
     console.log("[cost] summary " + JSON.stringify(costs.summary()));
     void persistCost(costs, { function_name: 'edit-itinerary' });
+
+    // A decline comes back as a normal response with this stop reason, and
+    // usually no text. Say so rather than reporting an empty answer.
+    if (stopReason === 'refusal') {
+      console.warn(`Edit declined by ${answeredBy} (category: ${stopCategory ?? 'none'})`);
+      return new Response(
+        JSON.stringify({ error: "We couldn't make that change. Try rewording the request." }),
+        { status: 422, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
 
     if (!updatedItinerary) {
       throw new Error('No content returned from AI');

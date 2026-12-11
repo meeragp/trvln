@@ -2,10 +2,12 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 // ── Vendor pricing snapshot (USD per million tokens) ────────────────────────
 // Verified 2026-08-14 against vendor pricing pages; Claude Haiku 5.5 and the
-// Gemini 4 Hydrogen / 3.5 Flash-Lite rows added 2026-12-10. These are constants, not a
+// Gemini 4 Hydrogen / 3.5 Flash-Lite rows added 2026-12-10, Sonnet 5.5 and 5
+// on 2026-12-11. These are constants, not a
 // live feed: when a vendor reprices, this table is what makes every cost row
 // wrong, so it carries the date and the units to make an audit possible.
-// Anthropic cache economics: writes bill at 1.25x input, reads at 0.1x.
+// Anthropic cache economics: writes bill at 1.25x input, reads at 0.1x
+// (0.05x on Sonnet 5.5).
 type TokenPrice = {
   inPerM: number;
   outPerM: number;
@@ -19,6 +21,11 @@ type TokenPrice = {
 
 const PRICE: Record<string, TokenPrice> = {
   "claude-sonnet-4-6": { inPerM: 3.0, outPerM: 15.0, cacheWritePerM: 3.75, cacheReadPerM: 0.30 },
+  // Sonnet 5.5 before Sonnet 5: an id is matched by prefix, longest listed first.
+  // Cache reads on 5.5 are 0.05x input, not 0.1x. Sonnet 5 is here for the
+  // server-side fallback, which answers on it.
+  "claude-sonnet-5-5": { inPerM: 2.0, outPerM: 10.0, cacheWritePerM: 2.50, cacheReadPerM: 0.10 },
+  "claude-sonnet-5": { inPerM: 2.0, outPerM: 10.0, cacheWritePerM: 2.50, cacheReadPerM: 0.20 },
   // Two rate cards, split at a 100K-token prompt. Cache writes 1.25x input,
   // reads 0.1x, as on the other Claude models.
   "claude-haiku-5-5": {

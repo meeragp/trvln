@@ -21,3 +21,12 @@ Deno.test("Gemini models price with or without the models/ prefix", () => {
   t.addGeminiOpenAI("b", "models/gemini-3.5-flash-lite", { prompt_tokens: 0, completion_tokens: 1_000_000, total_tokens: 1_000_000 });
   assertEquals(t.entries.map((e) => e.usd), [1.5, 2.5]);
 });
+
+Deno.test("Sonnet 5.5 and Sonnet 5 price apart, despite sharing a prefix", () => {
+  const t = new CostTracker();
+  const u = { input_tokens: 1_000_000, cache_read_input_tokens: 1_000_000, output_tokens: 100_000 };
+  t.addAnthropic("a", "claude-sonnet-5-5", u);
+  t.addAnthropic("b", "claude-sonnet-5", u);
+  // $2 + $0.10 + $1.00, and $2 + $0.20 + $1.00
+  assertEquals(t.entries.map((e) => e.usd), [3.1, 3.2]);
+});

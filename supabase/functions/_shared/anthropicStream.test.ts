@@ -49,3 +49,15 @@ Deno.test("readAnthropicStream throws on a mid-stream error event", async () => 
     { type: "error", error: { type: "overloaded_error", message: "Overloaded" } },
   ]))), /overloaded/);
 });
+
+Deno.test("readAnthropicStream reports the answering model and a refusal's category", async () => {
+  const out = await readAnthropicStream(streamOf(sse([
+    { type: "message_start", message: { model: "claude-sonnet-5", usage: { input_tokens: 5 } } },
+    { type: "message_delta", delta: { stop_reason: "refusal", stop_details: { category: "cyber" } }, usage: { output_tokens: 0 } },
+    { type: "message_stop" },
+  ])));
+  strictEqual(out.model, "claude-sonnet-5");
+  strictEqual(out.stop_reason, "refusal");
+  assertEquals(out.stop_details, { category: "cyber" });
+  assertEquals(out.content, []);
+});

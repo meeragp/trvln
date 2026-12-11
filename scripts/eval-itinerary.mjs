@@ -210,8 +210,11 @@ Respond with ONLY JSON: {"scores": {"C1": 1-5, "C2": 1-5, "C3": 1-5, "C4": 1-5},
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
+      // The judge stays on Sonnet 4.6 by default so scores before and after the
+      // generator's move to Sonnet 5.5 are judged the same way. Newer judges
+      // think before answering, and the thinking counts against max_tokens.
       model: process.env.EVAL_JUDGE_MODEL || "claude-sonnet-4-6",
-      max_tokens: 1000,
+      max_tokens: 8000,
       messages: [{ role: "user", content: prompt }],
     }),
   });
@@ -220,7 +223,9 @@ Respond with ONLY JSON: {"scores": {"C1": 1-5, "C2": 1-5, "C3": 1-5, "C4": 1-5},
     return;
   }
   const data = await res.json();
-  const raw = (data.content?.[0]?.text ?? "").replace(/```[a-z]*\n?/gi, "").trim();
+  // By block type: on newer models a thinking block comes first.
+  const text = (data.content ?? []).filter((b) => typeof b?.text === "string").map((b) => b.text).join("");
+  const raw = text.replace(/```[a-z]*\n?/gi, "").trim();
   try {
     const parsed = JSON.parse(raw);
     const scores = parsed.scores ?? {};
