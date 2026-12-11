@@ -57,3 +57,22 @@ jobs:
             supabase functions deploy "$name" --remote="$PROJECT_REF" --yes
             echo "::endgroup::"
           done
+
+      # Functions whose folder was removed stay deployed (and reachable) until
+      # deleted. Listed here once retired; deleting one that is already gone
+      # fails harmlessly, so the list can stay as a record.
+      #   validate-links: never called by the app; an open endpoint that spent
+      #   Perplexity credits on its retired Sonar API. Removed 2026-12.
+      - name: Delete retired edge functions
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          for name in validate-links; do
+            if [ -d "supabase/functions/$name" ]; then
+              echo "::warning::$name is listed as retired but its folder exists; not deleting it."
+              continue
+            fi
+            supabase functions delete "$name" --remote="$PROJECT_REF" --yes \
+              || echo "::warning::$name was not deleted (already gone, or the delete failed: see above)"
+          done

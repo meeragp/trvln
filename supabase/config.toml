@@ -9,9 +9,6 @@ verify_jwt = false
 [functions.suggest-themes]
 verify_jwt = false
 
-[functions.validate-links]
-verify_jwt = false
-
 [functions.update-itinerary-item]
 verify_jwt = false
 
