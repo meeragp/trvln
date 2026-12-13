@@ -5,7 +5,9 @@ import {
   parseSharedResearch,
   parseTripReading,
   parseDestinationList,
+  readAgentResponse,
   readTrip,
+  RESEARCH_INSTRUCTIONS,
   runResearch,
   sameDestination,
   THEME_SPECIFIC_KEY,
@@ -118,9 +120,14 @@ Deno.test("runResearch keys results by query, prices them, and skips Places when
     const url = new URL(input instanceof Request ? input.url : input);
     hosts.push(url.host);
     return Promise.resolve(new Response(JSON.stringify({
-      choices: [{ message: { content: "Real places." } }],
-      citations: ["https://example.com/a"],
-      usage: { prompt_tokens: 100, completion_tokens: 200 },
+      status: "completed",
+      model: "openai/gpt-6-luna",
+      effort: "fast@2026-11-11.0",
+      output: [
+        { type: "search_results", queries: ["Cortina things to do"], results: [{ id: 1, url: "https://example.com/a", title: "A", snippet: "s" }] },
+        { type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "Real places.[1]" }] },
+      ],
+      usage: { input_tokens: 100, output_tokens: 200, total_tokens: 300, cost: { currency: "USD", input_cost: 0, output_cost: 0, total_cost: 0.0021 } },
     })));
   }) as typeof fetch;
   try {
@@ -135,10 +142,11 @@ Deno.test("runResearch keys results by query, prices them, and skips Places when
       costs,
       timePhase: passThrough,
     });
-    assertEquals(research, { activities: { content: "Real places.", citations: ["https://example.com/a"] } });
+    assertEquals(research, { activities: { content: "Real places.[1]", citations: ["https://example.com/a"] } });
     assertEquals(placesDining, []);
     assertEquals(hosts, ["api.perplexity.ai"]);
     assertEquals(costs.entries.map(e => e.phase), ["research_activities"]);
+    assertEquals(costs.entries.map(e => [e.model, e.usd]), [["openai/gpt-6-luna", 0.0021]]);
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -404,4 +412,37 @@ Deno.test("a chatty resolver answer still resolves", async () => {
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+Deno.test("readAgentResponse numbers citations by result id and keeps the markers pointing at them", () => {
+  const read = readAgentResponse({
+    model: "openai/gpt-6-luna",
+    effort: "fast@2026-11-11.0",
+    output: [
+      { type: "search_results", results: [
+        { id: 7, url: "https://b.example" },
+        { id: 3, url: "https://a.example" },
+        { id: 9, url: "" },
+      ] },
+      { type: "message", content: [
+        { type: "output_text", text: "Hike Eagle Falls[3]. Kayak at dawn[7][3]. " },
+        { type: "output_text", text: "Unsourced[9]. A [link](https://x.example) and [12](https://y.example)." },
+      ] },
+    ],
+  });
+  assertEquals(read.citations, ["https://a.example", "https://b.example"]);
+  assertEquals(read.content, "Hike Eagle Falls[1]. Kayak at dawn[2][1]. Unsourced. A [link](https://x.example) and [12](https://y.example).");
+  assertEquals(read.model, "openai/gpt-6-luna");
+  assertEquals(read.effort, "fast@2026-11-11.0");
+});
+
+Deno.test("readAgentResponse falls back to output_text and tolerates an empty response", () => {
+  assertEquals(readAgentResponse({ output: [], output_text: "Plain[1]." }).content, "Plain.");
+  assertEquals(readAgentResponse(null), { content: "", citations: [], usage: undefined, model: "fast", effort: undefined });
+});
+
+Deno.test("research instructions keep the travel brief and ask for numbered citations", () => {
+  assert(RESEARCH_INSTRUCTIONS.startsWith("You are a travel research assistant."));
+  assert(RESEARCH_INSTRUCTIONS.includes("SOURCING instruction"));
+  assert(RESEARCH_INSTRUCTIONS.includes("like [1] or [1][2]"));
 });
