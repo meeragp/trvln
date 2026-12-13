@@ -30,3 +30,23 @@ Deno.test("Sonnet 5.5 and Sonnet 5 price apart, despite sharing a prefix", () =>
   // $2 + $0.10 + $1.00, and $2 + $0.20 + $1.00
   assertEquals(t.entries.map((e) => e.usd), [3.1, 3.2]);
 });
+
+Deno.test("Perplexity Agent API rows use Perplexity's own cost when it is there", () => {
+  const t = new CostTracker();
+  t.addPerplexity("research_a", "openai/gpt-6-luna", {
+    input_tokens: 5_000, output_tokens: 1_000, input_tokens_details: { cache_read_input_tokens: 1_000 },
+    cost: { total_cost: 0.0042 },
+  });
+  assertEquals(t.entries[0].usd, 0.0042);
+  assertEquals([t.entries[0].inputTokens, t.entries[0].cacheReadTokens], [4_000, 1_000]);
+});
+
+Deno.test("Perplexity Agent API rows without a cost are priced from tokens plus each Fast Search", () => {
+  const t = new CostTracker();
+  t.addPerplexity("research_a", "openai/gpt-6-luna", {
+    input_tokens: 10_000, output_tokens: 2_000,
+    tool_calls_details: { search_web: { invocation: 1 } },
+  });
+  // 10K x $0.20/M + 2K x $1.00/M + 1 x $0.001
+  assertEquals(t.entries[0].usd, 0.005);
+});

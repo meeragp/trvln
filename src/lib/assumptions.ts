@@ -9,7 +9,7 @@
 //   - sorts what is left, the trip-wide notes, into groups to act on.
 // It runs on the client so saved trips benefit too.
 
-import type { ItineraryData } from "@/types/itinerary";
+import type { BookingItem, ItineraryData } from "@/types/itinerary";
 
 export type AssumptionGroupId = 'check' | 'book' | 'conditions' | 'costs' | 'notes';
 
@@ -47,9 +47,12 @@ export function classifyAssumption(text: string): AssumptionGroupId {
 
 // Notes about the research rather than the trip: which places were left out
 // and where sources were thin. Useful while generating, noise to a traveler.
-const INTERNAL = /\b(been|were|was) excluded\b|\bthin on\b|\bresearch (is|was) thin\b|\bin the research\b|\bitinerary uses only\b/i;
+// Both halves must match, so a traveler's note that happens to say "thin on
+// shade" or "tolls were excluded" is kept.
+const ABOUT_RESEARCH = /\b(research|sources?|evidence|listings?|indicators?)\b/i;
+const LEFT_OUT_OR_THIN = /\b(excluded|left out|thin)\b/i;
 
-export const isInternalNote = (text: string) => INTERNAL.test(text);
+export const isInternalNote = (text: string) => ABOUT_RESEARCH.test(text) && LEFT_OUT_OR_THIN.test(text);
 
 const STOPWORDS = new Set([
   'the', 'and', 'for', 'with', 'that', 'this', 'from', 'are', 'was', 'were', 'have', 'has',
@@ -79,20 +82,35 @@ function overlap(a: Set<string>, b: Set<string>): number {
 
 const DUPLICATE_OVERLAP = 0.6;
 
+// What tells two notes apart when they share a template: the places, dates,
+// prices and day numbers in them ("Lisbon: we moved a suggested stay…" and
+// "Porto: we moved a suggested stay…"; "Day 4 could not be generated" and
+// "Day 6 could not be generated").
+const identifiers = (text: string): Set<string> =>
+  new Set(
+    [...text.matchAll(/\p{Lu}[\p{L}'’-]*|\d+/gu)]
+      .map(m => m[0].toLowerCase())
+      .filter(w => w !== 'day' && w !== 'days'),
+  );
+
+interface Kept { text: string; words: Set<string>; ids: Set<string> }
+
+// The same caveat in other words shares most of its wording AND most of its
+// names and numbers. A note with no names or numbers is judged on wording.
+const sameCaveat = (a: Kept, b: Kept) =>
+  overlap(a.words, b.words) >= DUPLICATE_OVERLAP &&
+  (a.ids.size === 0 && b.ids.size === 0 ? true : overlap(a.ids, b.ids) >= DUPLICATE_OVERLAP);
+
 /** Drop repeated assumptions, keeping the fuller wording of each. */
 export function dedupeAssumptions(list: string[]): string[] {
-  const kept: { text: string; words: Set<string> }[] = [];
+  const kept: Kept[] = [];
   for (const raw of list) {
     const text = raw.trim();
     if (!text) continue;
-    const words = tokens(text);
-    const twin = kept.find(k => overlap(k.words, words) >= DUPLICATE_OVERLAP);
-    if (!twin) {
-      kept.push({ text, words });
-    } else if (text.length > twin.text.length) {
-      twin.text = text;
-      twin.words = words;
-    }
+    const note = { text, words: tokens(text), ids: identifiers(text) };
+    const twin = kept.find(k => sameCaveat(k, note));
+    if (!twin) kept.push(note);
+    else if (text.length > twin.text.length) Object.assign(twin, note);
   }
   return kept.map(k => k.text);
 }
@@ -114,9 +132,56 @@ export function groupAssumptions(list: string[] | undefined): AssumptionGroup[] 
 
 // ── Placing notes on the day they belong to ──────────────────────────────
 
+// ── Sentences ────────────────────────────────────────────────────────────
+
+// A full stop that ends an abbreviation rather than a sentence: "D.L.",
+// "U.S.", "a.m.", "e.g.", a lone initial, and the usual short titles.
+const ABBREVIATION = /(?:^|\s)(?:(?:\p{L}\.){2,}|\p{Lu}\.|(?:Mt|St|Dr|Mr|Mrs|Ms|Ft|Pt|Rd|Ave|Blvd|No|vs|approx)\.)$/u;
+
+/** Split text into sentences: at a full stop, ! or ? followed by a capital,
+ *  except after an abbreviation ("D.L. Bliss", "8 a.m. Then", "Mt. Tallac"). */
+export function splitSentences(text: string): string[] {
+  const out: string[] = [];
+  for (const piece of text.trim().split(/(?<=[.!?])\s+(?=\p{Lu})/u)) {
+    if (out.length && ABBREVIATION.test(out[out.length - 1])) out[out.length - 1] += ` ${piece}`;
+    else out.push(piece);
+  }
+  return out;
+}
+
+// ── Showing a note on its stop ───────────────────────────────────────────
+// When a stop carries a note, the note is the one place its practical
+// caveat (book, confirm, fee, access) is said. These take the same caveat
+// out of the description and the price, which the generator used to repeat.
+
+// A sentence about arranging the visit rather than the visit itself.
+const LOGISTICS = /\b(book(ed|ing)?|reserv(e|ed|ation|ations)|confirm(ed)?|verify|ticket office|in advance|advance (booking|coordination|reservation)|the research|sources?)\b/i;
+
+/** The description without its booking or confirming sentences. The first
+ *  sentence, which says what the traveler does, is always kept. */
+export function withoutLogistics(description: string): string {
+  const sentences = splitSentences(description);
+  if (sentences.length < 2) return description;
+  return [sentences[0], ...sentences.slice(1).filter(s => !LOGISTICS.test(s))].join(' ');
+}
+
+/** The price without trailing advice: "~MXN 100–150/person; confirm current
+ *  fee at the gate" → "~MXN 100–150/person". Ranges ("100–150") stay whole. */
+export function priceOnly(cost: string): string {
+  const m = cost.match(/^(.*?)(?:;|\s[—–-]\s|\s\()(.*)$/);
+  return m && m[1].trim() && /\b(confirm|verify|check|subject to)\b/i.test(m[2]) ? m[1].trim() : cost;
+}
+
+/** On the day it names, a note's "Day 3:" (or "Day 3 and Day 6:") label
+ *  says nothing new. */
+export function withoutDayLabel(text: string): string {
+  const t = text.replace(/^Days?\s+\d+(?:\s*(?:,|and|&)\s*(?:Day\s+)?\d+)*\s*:\s*/i, '');
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
 /** Where a stop's notes render: `activityNoteKey` / `diningNoteKey`. */
 export const activityNoteKey = (d: number, p: number, a: number) => `${d}:${p}:a${a}`;
-export const diningNoteKey = (d: number, p: number) => `${d}:${p}:dining`;
+export const diningNoteKey = (d: number, p: number, i: number) => `${d}:${p}:dine${i}`;
 export const periodNoteKey = (d: number, p: number) => `${d}:${p}`;
 
 export interface OrganizedAssumptions {
@@ -148,27 +213,48 @@ const LEADING_FILLER = new Set(['the', 'a', 'an', 'at', 'in', 'on']);
  *  name still matches ("Taylor Creek"). */
 export function namedPlaces(text: string): string[] {
   const out = new Set<string>();
-  for (const clause of text.split(/[,;:()—–!?]|\.\s|\s-\s/)) {
-    let run: string[] = [];
-    const flush = () => {
-      while (run.length && LEADING_FILLER.has(run[0].toLowerCase())) run.shift();
-      if (run.length === 1 && run[0].length >= 5 && !COMMON_WORDS.has(run[0].toLowerCase())) out.add(run[0]);
-      for (let n = 2; n <= run.length; n++) out.add(run.slice(0, n).join(' '));
-      run = [];
-    };
-    for (const raw of clause.trim().split(/\s+/)) {
-      const word = raw.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}'’-]+$/gu, '');
-      if (/^\p{Lu}/u.test(word) && !/^Days?$/.test(word)) run.push(word);
-      else flush();
-    }
-    flush();
+  for (const sentence of splitSentences(text)) {
+    // "Day 3: Kayak rentals…", "Whole trip: Wildfire…" — the sentence proper
+    // starts after the label, so its first word is capitalised for grammar.
+    const labelled = /^[^:.]{1,30}:\s/.test(sentence);
+    sentence.split(/[,;:()—–]|\s-\s/).forEach((clause, clauseIdx) => {
+      let run: string[] = [];
+      let runAtSentenceStart = false;
+      const flush = () => {
+        while (run.length && LEADING_FILLER.has(run[0].toLowerCase())) run.shift();
+        // Every sentence starts with a capital, so one capitalised word there
+        // ("Kayak rentals…", "Parking fills…") says nothing about a place.
+        if (run.length === 1 && !runAtSentenceStart && run[0].length >= 5 && !COMMON_WORDS.has(run[0].toLowerCase())) {
+          out.add(run[0]);
+        }
+        for (let n = 2; n <= run.length; n++) out.add(run.slice(0, n).join(' '));
+        // The first word of a sentence may be capitalised only for grammar
+        // ("Reserve Sand Harbor…", "Visit Emerald Bay…"), so the run without
+        // it is tried too.
+        if (runAtSentenceStart) for (let n = 3; n <= run.length; n++) out.add(run.slice(1, n).join(' '));
+        run = [];
+      };
+      clause.trim().split(/\s+/).forEach((raw, wordIdx) => {
+        const word = raw.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}'’-]+$/gu, '');
+        if (/^\p{Lu}/u.test(word) && !/^Days?$/.test(word)) {
+          if (run.length === 0) runAtSentenceStart = wordIdx === 0 && (clauseIdx === 0 || (labelled && clauseIdx === 1));
+          run.push(word);
+        } else flush();
+      });
+      flush();
+    });
   }
   return [...out];
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const containsWord = (hay: string, needle: string) =>
-  new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(needle)}($|[^\\p{L}\\p{N}])`, 'iu').test(hay);
+// Dots are ignored on both sides, so "D.L Bliss" (as namedPlaces reads it)
+// finds "D.L. Bliss State Park" and "St Helena" finds "St. Helena".
+const containsWord = (hay: string, needle: string) => {
+  const n = needle.replace(/\./g, '');
+  return n.length > 0 &&
+    new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(n)}($|[^\\p{L}\\p{N}])`, 'iu').test(hay.replace(/\./g, ''));
+};
 
 // A note about the whole trip that merely mentions a day in passing
 // ("…can cancel any outdoor activity; the Day 7 drive…") stays in the summary.
@@ -184,7 +270,53 @@ interface Stop { day: number; key: string; text: string; name: string }
 
 /** Split a trip's assumptions into trip-wide groups and notes placed on the
  *  stop, part of a day, or day they are about. */
-export function organizeAssumptions(data: Pick<ItineraryData, 'summary' | 'days'>): OrganizedAssumptions {
+// ── Notes the Bookings tab already covers ────────────────────────────────
+// Reservations belong in Bookings. The pass that writes the notes cannot see
+// the checklist (they are written side by side), so it sometimes repeats an
+// item: "Day 6: Reserve Sand Harbor vehicle entry…" beside the checklist's
+// "Sand Harbor vehicle entry reservation (Day 6)".
+
+// A note that tells the traveler to arrange something: the verbs, not the
+// nouns, so "confirm the reservation window" or "kayak rentals are run by…"
+// is not an instruction to book.
+const BOOKING_ACTION = /\b(reserve|reserving|book|buy|buying|purchase|rent|renting)\b|\bget (a|an|your) (permit|ticket|pass)/i;
+
+// Words every checklist item shares, which say nothing about which item it is.
+const BOOKING_FILLER = new Set([
+  'day', 'night', 'book', 'reserv', 'reservation', 'ahead', 'month', 'week', 'per', 'person',
+  'trip', 'round', 'one', 'way', 'nonstop', 'entry', 'ticket', 'permit', 'pass', 'rate',
+  'dinner', 'lunch', 'breakfast', 'table', 'meal', 'tour', 'visit', 'slot',
+]);
+
+// Rough stems, so "rental" meets "rent" and "flights" meets "flight".
+const stem = (w: string) => w.replace(/(ations?|als?|ings?|ed|es|s)$/, '') || w;
+const stems = (text: string, skip: Set<string>) =>
+  new Set([...tokens(text)].map(stem).filter(w => w.length > 1 && !BOOKING_FILLER.has(w) && !skip.has(w)));
+
+// Nearly all of the item's name: sharing a place ("Sand Harbor") is not
+// enough when the item is about something else there (its timed entry, not
+// its kayak rentals).
+const BOOKING_COVERED = 0.75;
+
+/** The note asks the traveler to book, reserve, buy or rent something, and
+ *  most of what names one checklist item is in it. `areaWords` (the
+ *  destination's and each day's town) are left out of the comparison. */
+export function coveredByBooking(note: string, checklist: Pick<BookingItem, 'item'>[], areaWords: Set<string> = new Set()): boolean {
+  if (!BOOKING_ACTION.test(note) || checklist.length === 0) return false;
+  const noteWords = stems(note, areaWords);
+  return checklist.some(({ item }) => {
+    // "(Day 7 kayak morning)" says when, not what.
+    const itemWords = stems((item ?? '').replace(/\([^)]*\)/g, ' '), areaWords);
+    if (itemWords.size < 2) return false;
+    let shared = 0;
+    for (const w of itemWords) if (noteWords.has(w)) shared++;
+    return shared / itemWords.size >= BOOKING_COVERED;
+  });
+}
+
+export function organizeAssumptions(
+  data: Pick<ItineraryData, 'summary' | 'days'> & { bookingChecklist?: Pick<BookingItem, 'item'>[] },
+): OrganizedAssumptions {
   const result: OrganizedAssumptions = {
     summary: [], byStop: new Map(), byPeriod: new Map(), byDay: new Map(), placedDays: [],
   };
@@ -197,8 +329,8 @@ export function organizeAssumptions(data: Pick<ItineraryData, 'summary' | 'days'
       period.activities.forEach((a, i) => {
         stops.push({ day: d, key: activityNoteKey(d, p, i), name: a.name, text: `${a.name} ${a.mapQuery ?? ''}` });
       });
-      (period.dining ?? []).forEach(o => {
-        stops.push({ day: d, key: diningNoteKey(d, p), name: o.name, text: o.name });
+      (period.dining ?? []).forEach((o, i) => {
+        stops.push({ day: d, key: diningNoteKey(d, p, i), name: o.name, text: o.name });
       });
     });
   });
@@ -214,15 +346,22 @@ export function organizeAssumptions(data: Pick<ItineraryData, 'summary' | 'days'
   const placedDays = new Set<number>();
   const rest: string[] = [];
 
-  for (const text of dedupeAssumptions(list.filter(a => !isInternalNote(a)))) {
+  const areaWords = new Set([...tokens(areas)].map(stem));
+  const covered = (a: string) => coveredByBooking(a, data.bookingChecklist ?? [], areaWords);
+
+  for (const text of dedupeAssumptions(list.filter(a => !isInternalNote(a) && !covered(a)))) {
     const kind = classifyAssumption(text);
+    // A note about several days ("Days 2, 3, and 4", "Day 3 and Day 6")
+    // belongs to none of them alone. Counted from the text, not from the
+    // stops: a locked day has none, and would otherwise lose the note.
+    const dayNumbers = new Set([...text.matchAll(/\bDay\s+(\d+)\b/gi)].map(m => Number(m[1])));
+    const severalDays = dayNumbers.size > 1 || /\bDays\s+\d/i.test(text);
     // Generation failures and money are about the trip as a whole.
-    if (/\bregenerate\b/i.test(text) || kind === 'costs' || TRIP_WIDE.test(text)) {
+    if (/\bregenerate\b/i.test(text) || kind === 'costs' || TRIP_WIDE.test(text) || severalDays) {
       rest.push(text);
       continue;
     }
-    const dayRefs = [...new Set([...text.matchAll(/\bDay\s+(\d+)\b/gi)].map(m => dayIdxByNumber.get(Number(m[1]))))]
-      .filter((d): d is number => d !== undefined);
+    const dayRefs = [...dayNumbers].map(n => dayIdxByNumber.get(n)).filter((d): d is number => d !== undefined);
 
     const names = namedPlaces(text).filter(n => !containsWord(areas, n));
     let matches = stops.filter(s =>

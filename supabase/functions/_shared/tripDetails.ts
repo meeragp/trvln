@@ -42,6 +42,19 @@ const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !
 const strings = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((s): s is string => typeof s === "string" && s.trim().length > 0) : [];
 
+// The overview pass is shown the planner's notes so it does not restate
+// them, but it sometimes copies them in word for word; the notes are then
+// appended again. Keep the first of each, ignoring case and spacing.
+const uniqueNotes = (list: string[]): string[] => {
+  const seen = new Set<string>();
+  return list.filter(s => {
+    const key = s.trim().replace(/\s+/g, " ").toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
 export interface TripDetailsFallback {
   destination: string;
   dayCount: number;
@@ -73,13 +86,13 @@ export function completeTripDetails(
     summary.duration = `${fallback.dayCount} day${fallback.dayCount === 1 ? "" : "s"}`;
   }
   summary.highlights = strings(summary.highlights);
-  summary.assumptions = [
+  summary.assumptions = uniqueNotes([
     ...strings(summary.assumptions),
     ...(missing.length
       ? [`The ${missing.length > 1 ? `${missing.slice(0, -1).join(", ")} and ${missing[missing.length - 1]}` : missing[0]} could not be prepared in time — regenerate this version to fill ${missing.length > 1 ? "them" : "it"} in.`]
       : []),
     ...extraAssumptions,
-  ];
+  ]);
 
   const budget: Obj = isObj(src.budget) ? { ...src.budget } : {};
   budget.items = Array.isArray(budget.items) ? budget.items.filter(isObj) : [];

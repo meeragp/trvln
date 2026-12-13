@@ -9,6 +9,7 @@ import { LockedPanel } from "./LockedPanel";
 import { adultsFor, buildStayLinks, isVacationRental, hotelPages, monthStart, perRoomFor, stayCardUrl, stayDates } from "@/lib/stayLinks";
 import {
   activityNoteKey, diningNoteKey, organizeAssumptions, periodNoteKey,
+  priceOnly, withoutDayLabel, withoutLogistics,
 } from "@/lib/assumptions";
 import {
   activityKey, diningKey, buildDayStops, describeLeg, mealComesFirst, periodTone, primaryDiningIdx,
@@ -78,7 +79,8 @@ const stripMarkdown = (text: string): string =>
 
 type ActivityKey = string; // "d{dayIdx}-p{periodIdx}-a{actIdx}"
 
-// A planning note shown beside the stop, part of the day, or day it is about.
+// A planning note shown on the part of the day, or the day, it is about.
+// Shown on that day, so its "Day 3:" label is dropped.
 function InlineNotes({ items }: { items?: string[] }) {
   if (!items || items.length === 0) return null;
   return (
@@ -86,7 +88,29 @@ function InlineNotes({ items }: { items?: string[] }) {
       {items.map((text, i) => (
         <p key={i} className="flex gap-2 rounded-lg bg-warning-soft px-3 py-2 text-xs leading-relaxed text-warning">
           <Info className="w-3.5 h-3.5 shrink-0 mt-px" aria-hidden="true" />
-          <span>{text}</span>
+          <span>{withoutDayLabel(text)}</span>
+        </p>
+      ))}
+    </div>
+  );
+}
+
+// A note about one stop, as the foot of that stop's card: part of the card
+// rather than a box of its own, so it reads as a detail of the stop and not
+// as a warning louder than the stop itself.
+function StopNotes({ items, size }: { items?: string[]; size: 'card' | 'option' }) {
+  if (!items || items.length === 0) return null;
+  return (
+    <div
+      className={cn(
+        "border-t border-warning/20 bg-warning-soft/50 space-y-1",
+        size === 'card' ? "-mx-4 -mb-4 mt-3 rounded-b-2xl px-4 py-2.5" : "-mx-3 -mb-3 mt-2.5 rounded-b-xl px-3 py-2",
+      )}
+    >
+      {items.map((text, i) => (
+        <p key={i} className="flex gap-1.5 text-xs leading-relaxed text-warning">
+          <Info className="w-3 h-3 shrink-0 mt-[3px]" aria-hidden="true" />
+          <span>{withoutDayLabel(text)}</span>
         </p>
       ))}
     </div>
@@ -408,9 +432,13 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     const fb = getFeedback(key);
     const isOpen = openComment === key;
     const displayName = fb.updatedName ?? activity.name;
+    // A note on this stop says its booking or fee caveat once, at the foot
+    // of the card; the description and price drop their copy of it.
+    const stopNotes = notes.byStop.get(activityNoteKey(dayIdx, periodIdx, actIdx));
     const description = fb.updatedDescription
       ? stripMarkdown(fb.updatedDescription)
-      : activity.description;
+      : stopNotes ? withoutLogistics(activity.description) : activity.description;
+    const cost = activity.cost && stopNotes ? priceOnly(activity.cost) : activity.cost;
 
     return (
       <div
@@ -510,12 +538,12 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
               {activity.duration}
             </span>
           )}
-          {activity.cost === 'Free' ? (
+          {cost === 'Free' ? (
             <span className="text-xs text-success bg-success-soft px-2 py-0.5 rounded-full font-medium">Free</span>
-          ) : activity.cost ? (
+          ) : cost ? (
             <span className="flex items-center gap-1 text-xs text-muted-foreground bg-muted/20 px-2 py-0.5 rounded-full">
               <DollarSign className="w-3 h-3" />
-              {activity.cost}
+              {cost}
             </span>
           ) : null}
           {activity.tags?.map(tag => (
@@ -575,6 +603,8 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             </div>
           </div>
         )}
+
+        <StopNotes items={stopNotes} size="card" />
       </div>
     );
   };
@@ -585,9 +615,11 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     const fb = getFeedback(key);
     const isOpen = openComment === key;
     const displayName = fb.updatedName ?? dining.name;
+    const stopNotes = notes.byStop.get(diningNoteKey(dayIdx, periodIdx, i));
     const description = fb.updatedDescription
       ? stripMarkdown(fb.updatedDescription)
-      : dining.description;
+      : stopNotes ? withoutLogistics(dining.description) : dining.description;
+    const priceRange = dining.priceRange && stopNotes ? priceOnly(dining.priceRange) : dining.priceRange;
     return (
       <div
         key={key}
@@ -617,8 +649,8 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
               )}
             </div>
             <p className="text-xs text-muted-foreground mt-0.5 leading-snug">{description}</p>
-            {dining.priceRange && (
-              <p className="text-xs text-warning font-medium mt-0.5">{dining.priceRange}</p>
+            {priceRange && (
+              <p className="text-xs text-warning font-medium mt-0.5">{priceRange}</p>
             )}
           </div>
           <div className={cn(
@@ -712,6 +744,8 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             </div>
           </div>
         )}
+
+        <StopNotes items={stopNotes} size="option" />
       </div>
     );
   };
@@ -1284,14 +1318,12 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
               id: `a${actIdx}`,
               stop: stopByKey.get(activityKey(activeDayIdx, periodIdx, actIdx)),
               node: renderActivity(activeDayIdx, periodIdx, actIdx),
-              notes: notes.byStop.get(activityNoteKey(activeDayIdx, periodIdx, actIdx)),
             }));
             const meal = period.dining?.length
               ? [{
                 id: 'dining',
                 stop: stopByKey.get(diningKey(activeDayIdx, periodIdx, primaryDiningIdx(period.dining))),
                 node: renderDining(activeDayIdx, periodIdx),
-                notes: notes.byStop.get(diningNoteKey(activeDayIdx, periodIdx)),
               }]
               : [];
             const periodNotes = notes.byPeriod.get(periodNoteKey(activeDayIdx, periodIdx));
@@ -1310,11 +1342,10 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                 </div>
                 <div className="space-y-3">
                   <InlineNotes items={periodNotes} />
-                  {ordered.map(({ id, stop, node, notes: stopNotes }) => (
+                  {ordered.map(({ id, stop, node }) => (
                     <Fragment key={id}>
                       {stop && renderLeg(stop)}
                       {node}
-                      <InlineNotes items={stopNotes} />
                     </Fragment>
                   ))}
                 </div>
