@@ -122,7 +122,7 @@ Deno.test("runResearch keys results by query, prices them, and skips Places when
     return Promise.resolve(new Response(JSON.stringify({
       status: "completed",
       model: "openai/gpt-6-luna",
-      effort: "fast@2026-11-11.0",
+      effort: "low@2026-11-11.0",
       output: [
         { type: "search_results", queries: ["Cortina things to do"], results: [{ id: 1, url: "https://example.com/a", title: "A", snippet: "s" }] },
         { type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "Real places.[1]" }] },
@@ -417,7 +417,7 @@ Deno.test("a chatty resolver answer still resolves", async () => {
 Deno.test("readAgentResponse numbers citations by result id and keeps the markers pointing at them", () => {
   const read = readAgentResponse({
     model: "openai/gpt-6-luna",
-    effort: "fast@2026-11-11.0",
+    effort: "low@2026-11-11.0",
     output: [
       { type: "search_results", results: [
         { id: 7, url: "https://b.example" },
@@ -433,12 +433,12 @@ Deno.test("readAgentResponse numbers citations by result id and keeps the marker
   assertEquals(read.citations, ["https://a.example", "https://b.example"]);
   assertEquals(read.content, "Hike Eagle Falls[1]. Kayak at dawn[2][1]. Unsourced. A [link](https://x.example) and [12](https://y.example).");
   assertEquals(read.model, "openai/gpt-6-luna");
-  assertEquals(read.effort, "fast@2026-11-11.0");
+  assertEquals(read.effort, "low@2026-11-11.0");
 });
 
 Deno.test("readAgentResponse falls back to output_text and tolerates an empty response", () => {
   assertEquals(readAgentResponse({ output: [], output_text: "Plain[1]." }).content, "Plain.");
-  assertEquals(readAgentResponse(null), { content: "", citations: [], usage: undefined, model: "fast", effort: undefined });
+  assertEquals(readAgentResponse(null), { content: "", citations: [], usage: undefined, model: "low", effort: undefined });
 });
 
 Deno.test("research instructions keep the travel brief and ask for numbered citations", () => {
@@ -446,4 +446,5 @@ Deno.test("research instructions keep the travel brief and ask for numbered cita
   assert(RESEARCH_INSTRUCTIONS.includes("SOURCING instruction"));
   assert(RESEARCH_INSTRUCTIONS.includes("like [1] or [1][2]"));
   assert(RESEARCH_INSTRUCTIONS.includes("more options than it will use"));
+  assert(RESEARCH_INSTRUCTIONS.includes("search again with more specific queries"));
 });

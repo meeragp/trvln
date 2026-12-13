@@ -87,24 +87,29 @@ export async function searchWithPerplexity(
 // Perplexity's Agent API. Sonar chat completions (`model: "sonar"`) was
 // retired on 2026-09-27; Perplexity kept old requests running by converting
 // them behind the scenes, which left the model, the citations and the price
-// outside our control. `effort: "fast"` is Perplexity's stated replacement for
-// Sonar: one web search with Fast Search, then a cited answer. It names a
-// configuration Perplexity updates over time; every response reports the
-// version that ran (`effort`, e.g. "fast@2026-11-11.0"), and that is logged.
+// outside our control. `effort` names a configuration Perplexity updates over
+// time; every response reports the version that ran (e.g. "low@2026-11-11.0"),
+// and that is logged.
+//
+// Why `low` and not `fast`, Perplexity's stated replacement for Sonar: `fast`
+// runs one search and answers from whatever came back. In a blind comparison
+// against Sonar on real trip queries (Dec 2026, judged in both orders), `fast`
+// lost 14 of 16 — thin, generic answers that leaned on tour listings and said
+// "the results did not include" where Sonar named places. `low` searches again
+// when the first results are thin; it won 12 of 16, scoring higher on
+// specificity, fit and reliability, at about Sonar's price (~$0.009 a query).
+// It is slower: 19-28s a query against Sonar's ~12s.
 const PERPLEXITY_AGENT_URL = 'https://api.perplexity.ai/v1/agent';
-const PERPLEXITY_EFFORT = 'fast';
+const PERPLEXITY_EFFORT = 'low';
 
 // Our instructions replace the effort level's own system prompt, so the parts
 // of it the research depends on are restated at the end: search first, and
 // number the citations, because the itinerary prompt lists the sources by
 // number and the markers have to point at the right one. The last line asks
-// for breadth: `fast` answers briefly by default, and a live comparison on a
-// Lake Tahoe activities query (Dec 2026) gave 9 named options with 10 results
-// and no breadth line, against 17 options from 19 sources with it and
-// max_results 20 — close to Sonar's length, at about a third of its cost.
+// for breadth, which the planner needs and Agent API answers otherwise trim.
 export const RESEARCH_INSTRUCTIONS = `You are a travel research assistant. Provide specific, detailed recommendations with exact names of restaurants, hotels, tours, and activities. When researching places to stay, cover both hotels and vacation rentals (whole apartments and houses of the kind listed on Airbnb and VRBO), prioritize options within the specified price range, and include nightly rates. Recommend places to stay only in neighborhoods that are safe for visitors, including walking back after dark, and say plainly which areas have a reputation for crime or are best avoided as a base. If most options exceed the budget, explicitly note this and suggest alternatives. Include price ranges when available. Be comprehensive but concise.\n\nWhen a query carries a SOURCING instruction, treat it as part of the question rather than as advice. It asks you to attribute, not to search anywhere in particular — search as you normally would, then say where each answer came from. Where it asks you to check a published schedule, fee or rule against first-hand accounts, report both and say plainly when they disagree — a discrepancy is a finding, not something to average away. Never present a fact you found in one place as though it were corroborated, and say when you could not find something at all rather than substituting the nearest thing you could find.
 
-Search the web before answering, with one web search call that can carry several short keyword queries. Do not answer from memory when the search can tell you.
+Search the web before answering. Each web search call can carry several short keyword queries. When the first results are thin on what the question asks for (named places, prices, hours, booking), search again with more specific queries before you answer. Do not answer from memory when the search can tell you.
 
 Cite sources inline: after each sentence that uses information from the search results, put the number of the result it came from in square brackets, like [1] or [1][2], with no space before the bracket. Cite only a result that supports the statement. Do not add a separate references section.
 
@@ -972,7 +977,13 @@ export const RESEARCH_WAIT = {
   // still does not exist after this long belongs to a call that never started.
   startGraceMs: 5_000,
   readingTimeoutMs: 20_000,
-  readyTimeoutMs: 45_000,
+  // research-trip's searches take up to ~40s (six queries started 1.5s apart,
+  // each up to ~28s), more with a rate-limit retry. Giving up here makes the
+  // variant run every search again, which is slower than waiting; a failed
+  // research-trip marks its row as an error, which ends the wait at once.
+  // Not longer: a research-trip that dies without saying so costs this whole
+  // wait, then a full re-run, inside the same 150s request.
+  readyTimeoutMs: 60_000,
   // Variants opened much later still reuse the batch's research; past this
   // it is stale enough (closures, prices) to research again.
   maxAgeMs: 12 * 60 * 60 * 1000,
