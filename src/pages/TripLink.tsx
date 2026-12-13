@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
 import { useParams } from "react-router-dom";
-import { Loader2 } from "lucide-react";
+import { ArrowRight, Loader2 } from "lucide-react";
 import { ItineraryOutput } from "@/components/ItineraryOutput";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -127,26 +127,18 @@ export default function TripLink() {
   return (
     <Shell>
       <main className="mx-auto max-w-2xl pb-20">
-        {cover && <Cover cover={cover} alt={view.trip.title} />}
-
-        <header className="px-5 pt-5 pb-4">
-          <p className="text-sm text-muted-foreground">
-            {organizer ? `${organizer} wants your take` : "Your crew wants your take"}
-          </p>
-          <h1 className="font-display text-4xl leading-tight text-foreground">{view.trip.title}</h1>
-          {view.trip.dates && <p className="mt-1 text-base text-muted-foreground">{view.trip.dates}</p>}
-        </header>
+        <Hero view={view} cover={cover} />
 
         {state.status === "gated" ? (
-          <section className="px-5 pb-5">
-            <p className="mb-4 text-base text-foreground">
-              {organizer ?? "Your friend"} has a plan and wants to know what you think. Say who you are to see it.
-            </p>
-            <JoinForm token={token!} organizer={organizer} onJoined={joined => setState(toState(sanitizeDeep(joined)))} />
-          </section>
+          <>
+            <section className="relative z-10 mx-3 -mt-5 rounded-3xl bg-card px-5 pt-6 pb-5 shadow-medium">
+              <JoinForm token={token!} organizer={organizer} onJoined={joined => setState(toState(sanitizeDeep(joined)))} />
+            </section>
+            <HowItWorks organizer={organizer} />
+          </>
         ) : (
           <>
-            <section className="px-5 pb-5">
+            <section className="px-5 pt-5 pb-5">
               <p className="text-base text-foreground">Hi {state.view.me.name}. Have a look at the plan below.</p>
             </section>
 
@@ -175,30 +167,80 @@ export default function TripLink() {
   );
 }
 
-function Cover({ cover, alt }: { cover: CoverInfo; alt: string }) {
+// The trip is the headline: cover photo (or a branded stand-in) with the ask
+// and the trip laid over it. The photo credit Google requires sits under it.
+function Hero({ view, cover }: { view: LinkView; cover: CoverInfo | null }) {
+  const organizer = view.trip.organizerName;
+  const [photoFailed, setPhotoFailed] = useState(false);
+  const photo = cover && !photoFailed ? cover : null;
   return (
-    <figure className="px-4 pt-4">
-      <img
-        src={cover.imageUrl}
-        alt={alt}
-        className="aspect-[2/1] w-full rounded-2xl object-cover bg-muted"
-        referrerPolicy="no-referrer"
-      />
-      {cover.attributions.length > 0 && (
-        <figcaption className="mt-1.5 text-xs text-muted-foreground">
-          Photo:{" "}
-          {cover.attributions.map((a, i) => (
-            <span key={i}>
-              {i > 0 && ", "}
-              {a.uri
-                ? <a href={a.uri} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{a.displayName}</a>
-                : a.displayName}
-            </span>
-          ))}
-          {" "}via Google Maps
-        </figcaption>
-      )}
+    <figure>
+      <div className="relative isolate overflow-hidden bg-secondary text-secondary-foreground sm:mx-4 sm:mt-4 sm:rounded-3xl">
+        {photo ? (
+          <img
+            src={photo.imageUrl}
+            alt=""
+            onError={() => setPhotoFailed(true)}
+            className="absolute inset-0 -z-10 h-full w-full object-cover"
+            referrerPolicy="no-referrer"
+          />
+        ) : (
+          // No photo (or not loaded yet): the brand's sun over the dark ground.
+          <div aria-hidden className="absolute -right-10 -top-12 -z-10 h-44 w-44 rounded-full bg-marigold/90" />
+        )}
+        <div aria-hidden className="absolute inset-0 -z-10 bg-gradient-to-t from-black/75 via-black/30 to-black/5" />
+        <div className="flex min-h-[260px] flex-col justify-end px-5 pt-10 pb-10 sm:min-h-[300px]">
+          <p className="mb-3 inline-flex w-fit items-center gap-1.5 rounded-full bg-marigold px-3 py-1 text-sm font-semibold text-foreground">
+            {organizer ? `${organizer} wants your take` : "Your crew wants your take"}
+          </p>
+          <h1 className="font-display text-5xl leading-[0.95] text-white drop-shadow-sm">{view.trip.title}</h1>
+          {view.trip.dates && <p className="mt-2 text-base font-medium text-white/90">{view.trip.dates}</p>}
+        </div>
+        {photo && photo.attributions.length > 0 && (
+          <figcaption className="absolute right-3 top-2 max-w-[70%] truncate text-right text-[11px] text-white/80 [text-shadow:0_1px_2px_rgb(0_0_0/0.6)]">
+            Photo:{" "}
+            {photo.attributions.map((a, i) => (
+              <span key={i}>
+                {i > 0 && ", "}
+                {a.uri
+                  ? <a href={a.uri} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{a.displayName}</a>
+                  : a.displayName}
+              </span>
+            ))}
+            {" "}via Google Maps
+          </figcaption>
+        )}
+      </div>
     </figure>
+  );
+}
+
+function HowItWorks({ organizer }: { organizer: string | null }) {
+  const who = organizer ?? "The organizer";
+  const steps = [
+    { title: "Peek at the plan", body: "Every day, every stop." },
+    { title: "Say what you think", body: "Love it, tweak it, or flag a stop. Under a minute." },
+    { title: `${who} tunes it`, body: "The next version is shaped by the whole group." },
+  ];
+  return (
+    <section aria-labelledby="how-it-works" className="px-5 pt-8">
+      <h2 id="how-it-works" className="mb-4 text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+        How it works
+      </h2>
+      <ol className="space-y-4">
+        {steps.map((step, i) => (
+          <li key={i} className="flex gap-3.5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent font-display text-lg text-foreground">
+              {i + 1}
+            </span>
+            <div>
+              <p className="text-base font-semibold text-foreground">{step.title}</p>
+              <p className="text-sm text-muted-foreground">{step.body}</p>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }
 
@@ -245,10 +287,13 @@ function JoinForm({ token, organizer, onJoined }: {
   };
 
   return (
-    <form onSubmit={submit} className="space-y-3 border-t border-foreground pt-4">
-      <label htmlFor="first-name" className="block text-base font-medium text-foreground">
+    <form onSubmit={submit}>
+      <label htmlFor="first-name" className="block font-display text-[28px] leading-tight text-foreground">
         What's your first name?
       </label>
+      <p className="mt-1 text-sm text-muted-foreground">
+        {organizer ? `So ${organizer} knows who said what.` : "So the organizer knows who said what."} No account, no app.
+      </p>
       <Input
         id="first-name"
         value={name}
@@ -257,16 +302,13 @@ function JoinForm({ token, organizer, onJoined }: {
         autoCapitalize="words"
         enterKeyHint="go"
         maxLength={40}
-        placeholder="First name"
-        className="h-12 rounded-xl text-base"
+        placeholder="e.g. Sam"
+        className="mt-4 h-14 rounded-2xl text-lg"
       />
-      <Button type="submit" disabled={!name.trim() || busy} className="h-[52px] w-full rounded-xl text-base">
-        {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : "Let's go"}
+      <Button type="submit" disabled={!name.trim() || busy} className="mt-3 h-14 w-full rounded-2xl text-base font-semibold">
+        {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <>See the plan <ArrowRight className="w-4 h-4" /></>}
       </Button>
-      <p className="text-sm text-muted-foreground">
-        {organizer ? `So ${organizer} knows who said what.` : "So the organizer knows who said what."} No account needed.
-      </p>
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
     </form>
   );
 }

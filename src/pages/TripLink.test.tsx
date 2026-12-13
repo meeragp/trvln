@@ -67,7 +67,7 @@ describe("feedback link page", () => {
     renderAt(`/t/${TOKEN}`);
     const input = await screen.findByLabelText("What's your first name?");
     fireEvent.change(input, { target: { value: "Sam" } });
-    fireEvent.click(screen.getByRole("button", { name: "Let's go" }));
+    fireEvent.click(screen.getByRole("button", { name: /See the plan/ }));
 
     expect(await screen.findByText(/Hi Sam\./)).toBeInTheDocument();
     expect(screen.queryByLabelText("What's your first name?")).not.toBeInTheDocument();
