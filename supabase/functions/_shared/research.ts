@@ -97,12 +97,18 @@ const PERPLEXITY_EFFORT = 'fast';
 // Our instructions replace the effort level's own system prompt, so the parts
 // of it the research depends on are restated at the end: search first, and
 // number the citations, because the itinerary prompt lists the sources by
-// number and the markers have to point at the right one.
+// number and the markers have to point at the right one. The last line asks
+// for breadth: `fast` answers briefly by default, and a live comparison on a
+// Lake Tahoe activities query (Dec 2026) gave 9 named options with 10 results
+// and no breadth line, against 17 options from 19 sources with it and
+// max_results 20 — close to Sonar's length, at about a third of its cost.
 export const RESEARCH_INSTRUCTIONS = `You are a travel research assistant. Provide specific, detailed recommendations with exact names of restaurants, hotels, tours, and activities. When researching places to stay, cover both hotels and vacation rentals (whole apartments and houses of the kind listed on Airbnb and VRBO), prioritize options within the specified price range, and include nightly rates. Recommend places to stay only in neighborhoods that are safe for visitors, including walking back after dark, and say plainly which areas have a reputation for crime or are best avoided as a base. If most options exceed the budget, explicitly note this and suggest alternatives. Include price ranges when available. Be comprehensive but concise.\n\nWhen a query carries a SOURCING instruction, treat it as part of the question rather than as advice. It asks you to attribute, not to search anywhere in particular — search as you normally would, then say where each answer came from. Where it asks you to check a published schedule, fee or rule against first-hand accounts, report both and say plainly when they disagree — a discrepancy is a finding, not something to average away. Never present a fact you found in one place as though it were corroborated, and say when you could not find something at all rather than substituting the nearest thing you could find.
 
 Search the web before answering, with one web search call that can carry several short keyword queries. Do not answer from memory when the search can tell you.
 
-Cite sources inline: after each sentence that uses information from the search results, put the number of the result it came from in square brackets, like [1] or [1][2], with no space before the bracket. Cite only a result that supports the statement. Do not add a separate references section.`;
+Cite sources inline: after each sentence that uses information from the search results, put the number of the result it came from in square brackets, like [1] or [1][2], with no space before the bracket. Cite only a result that supports the statement. Do not add a separate references section.
+
+The answer feeds a trip planner that needs more options than it will use: give as many distinct, specific, named options as the search results support, not just the top few.`;
 
 type AgentSearchResult = { id?: unknown; url?: unknown };
 type AgentOutputItem = {
@@ -184,6 +190,9 @@ async function runPerplexityQuery(
         effort: PERPLEXITY_EFFORT,
         instructions: RESEARCH_INSTRUCTIONS,
         input: query,
+        // Merges into the effort level's own web_search settings (Fast Search
+        // stays on): 20 results instead of its default 10, for the breadth above.
+        tools: [{ type: 'web_search', max_results: 20 }],
         // Nothing reads a response back later; don't keep it on Perplexity's side.
         store: false,
       }),

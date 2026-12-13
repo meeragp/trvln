@@ -445,4 +445,5 @@ Deno.test("research instructions keep the travel brief and ask for numbered cita
   assert(RESEARCH_INSTRUCTIONS.startsWith("You are a travel research assistant."));
   assert(RESEARCH_INSTRUCTIONS.includes("SOURCING instruction"));
   assert(RESEARCH_INSTRUCTIONS.includes("like [1] or [1][2]"));
+  assert(RESEARCH_INSTRUCTIONS.includes("more options than it will use"));
 });
