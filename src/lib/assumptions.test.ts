@@ -3,6 +3,7 @@ import type { ItineraryDay } from "@/types/itinerary";
 import {
   activityNoteKey, classifyAssumption, dedupeAssumptions, diningNoteKey, groupAssumptions,
   isInternalNote, namedPlaces, organizeAssumptions, periodNoteKey,
+  priceOnly, splitSentences, withoutDayLabel, withoutLogistics,
 } from "./assumptions";
 
 // A real Lake Tahoe trip's summary.assumptions, as generated.
@@ -160,7 +161,7 @@ describe("organizeAssumptions", () => {
   it("puts a note about one stop on that stop", () => {
     expect(out.byStop.get(activityNoteKey(1, 0, 0))).toEqual([TAHOE[0]]);
     expect(out.byStop.get(activityNoteKey(3, 0, 1))).toEqual([TAHOE[2]]);
-    expect(out.byStop.get(diningNoteKey(3, 1))).toEqual([TAHOE[4]]);
+    expect(out.byStop.get(diningNoteKey(3, 1, 0))).toEqual([TAHOE[4]]);
     expect(out.byStop.get(activityNoteKey(4, 0, 0))).toEqual([TAHOE[9]]);
     expect(out.byStop.get(activityNoteKey(5, 0, 0))).toEqual([TAHOE[3], TAHOE[8]]);
   });
@@ -231,5 +232,54 @@ describe("organizeAssumptions", () => {
     });
     expect(o.byStop.size).toBe(0);
     expect(o.summary[0].items).toEqual([TAHOE[0]]);
+  });
+});
+
+// The Jardín Etnobotánico card from a real Oaxaca trip: the description,
+// the price and the note all said "book or confirm".
+const GARDEN = "A guided walk through the walled botanical garden behind the Santo Domingo complex, showcasing Oaxacan agave, copal, and medicinal plants that connect directly to the mezcal and market culture you'll spend the week in. Access is by guided tour only — book or confirm your slot through the garden's ticket office before showing up; the research flags that advance coordination has historically been needed.";
+
+describe("splitSentences", () => {
+  it("splits after a short last word but not after an abbreviation", () => {
+    expect(splitSentences(GARDEN)).toHaveLength(2);
+    expect(splitSentences("Park at D.L. Bliss by 8 a.m. Then walk. Mt. Tallac is next.")).toEqual([
+      "Park at D.L. Bliss by 8 a.m. Then walk.", "Mt. Tallac is next.",
+    ]);
+  });
+});
+
+describe("showing a note on its stop", () => {
+  it("keeps the description's first sentence and drops its booking sentence", () => {
+    expect(withoutLogistics(GARDEN)).toBe(splitSentences(GARDEN)[0]);
+  });
+
+  it("keeps sentences that are about the visit", () => {
+    const d = "A two-hour paddle along the cliffs. The water is calmest before 10 a.m.";
+    expect(withoutLogistics(d)).toBe(d);
+    expect(withoutLogistics("Book ahead: it is the best table in town.")).toBe("Book ahead: it is the best table in town.");
+  });
+
+  it("trims advice off a price but keeps ranges whole", () => {
+    expect(priceOnly("~MXN 100–150/person; confirm current fee at the gate")).toBe("~MXN 100–150/person");
+    expect(priceOnly("$10 per vehicle (verify at the kiosk)")).toBe("$10 per vehicle");
+    expect(priceOnly("$25–$60 per hour")).toBe("$25–$60 per hour");
+    expect(priceOnly("$15; cash only")).toBe("$15; cash only");
+  });
+
+  it("drops the day label a note does not need on its own day", () => {
+    expect(withoutDayLabel("Day 3: rent a kayak early.")).toBe("Rent a kayak early.");
+    expect(withoutDayLabel("Day 3 and Day 6: water is cold.")).toBe("Water is cold.");
+    expect(withoutDayLabel("Whole trip: smoke can close trails.")).toBe("Whole trip: smoke can close trails.");
+  });
+
+  it("keys a meal note to the restaurant it names", () => {
+    const note = "Day 1: Antica Forma takes no reservations; arrive before 7 p.m.";
+    const o = organizeAssumptions({
+      summary: { destination: "Moab", duration: "", recommendedDates: "", totalBudget: "", highlights: [], assumptions: [note] },
+      days: [day(1, "Moab", [{ label: "Evening", activities: [act("Sunset walk")], dining: [
+        { name: "Desert Bistro", description: "" }, { name: "Antica Forma", description: "" },
+      ] }])],
+    });
+    expect(o.byStop.get(diningNoteKey(0, 0, 1))).toEqual([note]);
   });
 });
