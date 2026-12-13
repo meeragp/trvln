@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { AlertCircle, Loader2, RefreshCw, Sparkles } from "lucide-react";
+import { AlertCircle, Loader2, RefreshCw } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -95,7 +95,7 @@ export function CrewFeedbackBody({ tripId, variantId, themeLabel }: { tripId: st
             </p>
           ) : (
             <>
-              <SummaryCard state={summary} onRetry={() => setAttempt(a => a + 1)} />
+              <SummaryCard state={summary} onRetry={() => setAttempt(a => a + 1)} weighedIn={load.data.counts.weighedIn} />
               <Tallies data={load.data} />
             </>
           )}
@@ -128,15 +128,19 @@ function SectionTitle({ children }: { children: ReactNode }) {
   return <h3 className="mb-3 text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">{children}</h3>;
 }
 
-const Who = ({ names }: { names: string[] }) =>
-  names.length ? <span className="text-muted-foreground"> · {names.join(", ")}</span> : null;
+// "2 of 5" plus the names, so the organizer sees weight and who at a glance.
+const Who = ({ names, of }: { names: string[]; of: number }) => (
+  <span className="mt-0.5 block text-xs text-muted-foreground">
+    <span className="font-semibold text-foreground/80">{names.length} of {of}</span> · {names.join(", ")}
+  </span>
+);
 
-function SummaryCard({ state, onRetry }: { state: SummaryState; onRetry: () => void }) {
+function SummaryCard({ state, onRetry, weighedIn }: { state: SummaryState; onRetry: () => void; weighedIn: number }) {
   if (state.status === "idle") return null;
   return (
     <section aria-label="AI summary" className="rounded-3xl border border-border bg-card p-5 shadow-medium">
       <p className="mb-3 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.14em] text-primary">
-        <Sparkles className="h-3.5 w-3.5" /> Summary
+        The gist
       </p>
       {state.status === "loading" && (
         <p className="flex items-center gap-2 text-base text-muted-foreground">
@@ -151,60 +155,66 @@ function SummaryCard({ state, onRetry }: { state: SummaryState; onRetry: () => v
           <Button size="sm" variant="outline" onClick={onRetry} className="gap-1.5"><RefreshCw className="h-3.5 w-3.5" /> Retry</Button>
         </div>
       )}
-      {state.status === "ready" && <SummaryContent summary={state.summary} />}
+      {state.status === "ready" && <SummaryContent summary={state.summary} weighedIn={weighedIn} />}
     </section>
   );
 }
 
-function SummaryContent({ summary }: { summary: CrewSummary }) {
+function Group({ title, dot, children }: { title: string; dot: string; children: ReactNode }) {
+  return (
+    <div>
+      <h3 className="mb-2 flex items-center gap-2 font-sans text-sm font-semibold text-foreground">
+        <span aria-hidden className={`h-2 w-2 rounded-full ${dot}`} /> {title}
+      </h3>
+      <ul className="divide-y divide-border/60 rounded-2xl bg-muted/40">{children}</ul>
+    </div>
+  );
+}
+
+function SummaryContent({ summary, weighedIn }: { summary: CrewSummary; weighedIn: number }) {
+  const of = Math.max(weighedIn, 1);
   return (
     <div className="space-y-5">
-      <p className="font-display text-2xl leading-snug text-foreground">{summary.headline}</p>
-      {summary.agreements.length > 0 && (
-        <div>
-          <SectionTitle>Where you agree</SectionTitle>
-          <ul className="space-y-2">
-            {summary.agreements.map((a, i) => (
-              <li key={i} className="flex gap-2.5 text-sm text-foreground">
-                <span aria-hidden className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-success" />
-                <span>{a.point}<Who names={a.who} /></span>
-              </li>
-            ))}
-          </ul>
-        </div>
+      <p className="font-display text-2xl leading-snug text-foreground">{summary.verdict}</p>
+      {summary.change.length > 0 && (
+        <Group title="Change" dot="bg-marigold">
+          {summary.change.map((c, i) => (
+            <li key={i} className="px-3.5 py-2.5 text-sm">
+              <p className="font-semibold text-foreground">{c.what}</p>
+              <p className="text-foreground/80">{c.why}</p>
+              <Who names={c.who} of={of} />
+            </li>
+          ))}
+        </Group>
       )}
-      {summary.disagreements.length > 0 && (
-        <div>
-          <SectionTitle>Where you're split</SectionTitle>
-          <ul className="space-y-3">
-            {summary.disagreements.map((d, i) => (
-              <li key={i} className="rounded-2xl bg-muted/40 p-3">
-                <p className="text-sm font-semibold text-foreground">{d.topic}</p>
-                <ul className="mt-1.5 space-y-1">
-                  {d.sides.map((side, j) => (
-                    <li key={j} className="text-sm text-foreground">
-                      <span aria-hidden className="mr-1.5 text-muted-foreground">{j === 0 ? "↗" : "↘"}</span>
-                      {side.view}<Who names={side.who} />
-                    </li>
-                  ))}
-                </ul>
-              </li>
-            ))}
-          </ul>
-        </div>
+      {summary.decide.length > 0 && (
+        <Group title="Your call" dot="bg-primary">
+          {summary.decide.map((d, i) => (
+            <li key={i} className="px-3.5 py-2.5 text-sm">
+              <p className="font-semibold text-foreground">{d.what}</p>
+              <ul className="mt-1 space-y-1">
+                {d.options.map((o, j) => (
+                  <li key={j} className="text-foreground/80">
+                    <span aria-hidden className="mr-1.5 text-muted-foreground">•</span>
+                    {o.choice}
+                    <Who names={o.who} of={of} />
+                  </li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </Group>
       )}
-      {summary.unresolved.length > 0 && (
-        <div>
-          <SectionTitle>Still open</SectionTitle>
-          <ul className="space-y-2">
-            {summary.unresolved.map((u, i) => (
-              <li key={i} className="flex gap-2.5 text-sm text-foreground">
-                <span aria-hidden className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-marigold" />
-                <span>{u.point}<Who names={u.who} /></span>
-              </li>
-            ))}
-          </ul>
-        </div>
+      {summary.keep.length > 0 && (
+        <Group title="Keep" dot="bg-success">
+          {summary.keep.map((k, i) => (
+            <li key={i} className="px-3.5 py-2.5 text-sm">
+              <p className="font-semibold text-foreground">{k.what}</p>
+              {k.why && <p className="text-foreground/80">{k.why}</p>}
+              <Who names={k.who} of={of} />
+            </li>
+          ))}
+        </Group>
       )}
     </div>
   );

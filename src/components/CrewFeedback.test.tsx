@@ -42,10 +42,10 @@ const data = (n: number, takes: number) => ({
   hasFeedback: takes > 0,
 });
 const SUMMARY = {
-  headline: "6 of 8 like it; the Sintra hike splits the group",
-  agreements: [{ point: "Keep Belém Tower", who: ["Sam", "Priya"] }],
-  disagreements: [{ topic: "Sintra hike", sides: [{ view: "Keep it", who: ["Leo"] }, { view: "Drop it", who: ["Sam"] }] }],
-  unresolved: [{ point: "Budget for dinners", who: ["Ana"] }],
+  verdict: "Mostly a yes. Rethink the Sintra hike.",
+  keep: [{ what: "Belém Tower", why: "Everyone's favorite", who: ["Sam", "Priya"] }],
+  change: [{ what: "Fado night", why: "Too late after the hike", who: ["Ana"] }],
+  decide: [{ what: "Sintra hike", options: [{ choice: "Keep it", who: ["Leo"] }, { choice: "Drop it", who: ["Sam"] }] }],
 };
 
 const open = () => render(<CrewFeedbackSheet open onOpenChange={() => {}} tripId="trip-1" variantId="slow" themeLabel="🌿 Slow Lisbon" />);
@@ -60,7 +60,7 @@ describe("crew's take (organizer)", () => {
   });
 
   it("1 person: their take, note, vibe and stop reaction under their name", async () => {
-    respond = c => ({ status: 200, body: c.body.action === "get" ? data(1, 1) : { summary: { ...SUMMARY, headline: "Sam mostly likes it" } } });
+    respond = c => ({ status: 200, body: c.body.action === "get" ? data(1, 1) : { summary: { ...SUMMARY, verdict: "Sam mostly likes it" } } });
     open();
     expect(await screen.findByText("Sam mostly likes it")).toBeInTheDocument();
     const sam = screen.getByText("Sam", { selector: "p" }).closest("li")!;
@@ -76,10 +76,11 @@ describe("crew's take (organizer)", () => {
   it("8 people: everyone listed by status, summary sections shown", async () => {
     respond = c => ({ status: 200, body: c.body.action === "get" ? data(8, 6) : { summary: SUMMARY } });
     open();
-    expect(await screen.findByText(SUMMARY.headline)).toBeInTheDocument();
-    expect(screen.getByText("Where you agree")).toBeInTheDocument();
-    expect(screen.getByText("Where you're split")).toBeInTheDocument();
-    expect(screen.getByText("Still open")).toBeInTheDocument();
+    expect(await screen.findByText(SUMMARY.verdict)).toBeInTheDocument();
+    expect(screen.getByText("Keep")).toBeInTheDocument();
+    expect(screen.getByText("Change")).toBeInTheDocument();
+    expect(screen.getByText("Your call")).toBeInTheDocument();
+    expect(screen.getByText("Too late after the hike")).toBeInTheDocument();
     const everyone = screen.getByText("Everyone").closest("section")!;
     expect(within(everyone).getAllByRole("listitem").filter(li => li.parentElement?.parentElement === everyone)).toHaveLength(8);
     expect(within(everyone).getAllByText("Weighed in")).toHaveLength(6);
@@ -93,7 +94,7 @@ describe("crew's take (organizer)", () => {
       ? { status: 200, body: { ...data(1, 1), summary: SUMMARY } }
       : { status: 502, body: { error: "summary_failed" } });
     open();
-    expect(await screen.findByText(SUMMARY.headline)).toBeInTheDocument();
+    expect(await screen.findByText(SUMMARY.verdict)).toBeInTheDocument();
   });
 
   it("a summary that fails offers a retry", async () => {

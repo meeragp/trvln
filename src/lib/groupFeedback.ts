@@ -52,10 +52,10 @@ export const unshareTheme = async (tripId: string, variantId: string) =>
 
 // What the group said about one shared theme, for its organizer only.
 export type CrewSummary = {
-  headline: string;
-  agreements: { point: string; who: string[] }[];
-  disagreements: { topic: string; sides: { view: string; who: string[] }[] }[];
-  unresolved: { point: string; who: string[] }[];
+  verdict: string;
+  keep: { what: string; why: string; who: string[] }[];
+  change: { what: string; why: string; who: string[] }[];
+  decide: { what: string; options: { choice: string; who: string[] }[] }[];
 };
 
 export type CrewPerson = {

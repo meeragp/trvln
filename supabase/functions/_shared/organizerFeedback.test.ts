@@ -26,8 +26,8 @@ async function setup(joiners: number) {
   const stopId = (name: string) => listStops(store.versions[0].itinerary).find(s => s.name === name)!.id;
   let calls = 0;
   let answer: unknown = {
-    headline: "2 of 3 like the plan", agreements: [{ point: "Belém Tower is a keeper", who: ["sam", "Priya", "Maya", "Nobody"] }],
-    disagreements: [], unresolved: [],
+    verdict: "Mostly a yes", keep: [{ what: "Belém Tower", why: "", who: ["sam", "Priya", "Maya", "Nobody"] }],
+    change: [], decide: [],
   };
   const summarize: Summarize = async () => { calls++; return { raw: answer, model: "test" }; };
   const organizer = (input: Record<string, unknown>, user: string | null = "organizer-1") =>
@@ -109,10 +109,10 @@ Deno.test("the summary is cached per feedback state, names checked, and summary_
   await invitee(0, { action: "overall", sentiment: "love" });
   const first = (await organizer({ action: "summary" })).body as any;
   // "sam" is matched to Sam; the organizer and unknown names are dropped.
-  assertEquals(first.summary.agreements, [{ point: "Belém Tower is a keeper", who: ["Sam"] }]);
+  assertEquals(first.summary.keep, [{ what: "Belém Tower", why: "", who: ["Sam"] }]);
   await organizer({ action: "summary" });
   strictEqual(calls(), 1);
-  strictEqual(((await organizer({ action: "get" })).body as any).summary.headline, "2 of 3 like the plan");
+  strictEqual(((await organizer({ action: "get" })).body as any).summary.verdict, "Mostly a yes");
 
   await invitee(1, { action: "overall", sentiment: "needs_changes", note: "Too much walking" });
   strictEqual(((await organizer({ action: "get" })).body as any).summary, null);
@@ -126,26 +126,30 @@ Deno.test("the summary is cached per feedback state, names checked, and summary_
 Deno.test("a summary that doesn't fit the shape is retried once, then reported", async () => {
   const { organizer, invitee, calls, setAnswer } = await setup(1);
   await invitee(0, { action: "overall", sentiment: "love" });
-  setAnswer({ agreements: [] });
+  setAnswer({ keep: [] });
   strictEqual((await organizer({ action: "summary" })).status, 502);
   strictEqual(calls(), 2);
 });
 
-Deno.test("cleanSummary drops one-sided splits, caps lists, keeps only participants", () => {
+Deno.test("cleanSummary keeps it short: caps, no em dashes, only participants, no empty or one-sided items", () => {
   const s = cleanSummary({
-    headline: "  Mostly happy  ",
-    agreements: Array.from({ length: 9 }, (_, i) => ({ point: `p${i}`, who: ["Ana"] })),
-    disagreements: [
-      { topic: "Hikes", sides: [{ view: "More", who: ["Ana"] }, { view: "Fewer", who: ["Leo", "Maya"] }] },
-      { topic: "Solo", sides: [{ view: "Only one", who: ["Ana"] }] },
+    verdict: "  Mostly a yes \u2014 rethink the hike  ",
+    keep: Array.from({ length: 9 }, (_, i) => ({ what: `Stop ${i}`, who: ["Ana"] })),
+    change: [
+      { what: "Sintra hike", why: "Too early", who: ["Leo", "Maya"] },
+      { what: "No reason", why: "", who: ["Ana"] },
+      { what: "Nobody said it", why: "Made up", who: ["Maya"] },
     ],
-    unresolved: [{ point: "Budget?", who: "Ana" }],
+    decide: [
+      { what: "Nightlife", options: [{ choice: "More", who: ["Ana"] }, { choice: "Less", who: ["Leo"] }] },
+      { what: "Solo", options: [{ choice: "Only one", who: ["Ana"] }] },
+    ],
   }, ["Ana", "Leo"])!;
-  strictEqual(s.headline, "Mostly happy");
-  strictEqual(s.agreements.length, 5);
-  assertEquals(s.disagreements, [{ topic: "Hikes", sides: [{ view: "More", who: ["Ana"] }, { view: "Fewer", who: ["Leo"] }] }]);
-  assertEquals(s.unresolved, [{ point: "Budget?", who: [] }]);
-  strictEqual(cleanSummary({ headline: "" }, []), null);
+  strictEqual(s.verdict, "Mostly a yes, rethink the hike");
+  strictEqual(s.keep.length, 4);
+  assertEquals(s.change, [{ what: "Sintra hike", why: "Too early", who: ["Leo"] }]);
+  assertEquals(s.decide.map(d => d.what), ["Nightlife"]);
+  strictEqual(cleanSummary({ verdict: "" }, []), null);
 });
 
 Deno.test("the prompt carries names, notes, reasons and the food scale, fenced as data", () => {
