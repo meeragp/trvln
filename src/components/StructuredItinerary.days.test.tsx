@@ -135,3 +135,34 @@ describe("assumptions", () => {
     expect(screen.getByText(/Delicate Arch trail has no shade/)).toBeInTheDocument();
   });
 });
+
+describe("a note on a stop", () => {
+  it("is said once, at the foot of the stop's card", () => {
+    const data = makeItinerary();
+    const drive = data.days[0].periods[1].activities[0];
+    drive.description = "A loop past Balanced Rock and the Windows. Timed entry is required — book your slot ahead; the research says slots sell out.";
+    drive.cost = "$30/vehicle; confirm current fee at the gate";
+    data.summary.assumptions = ["Day 1: Arches scenic drive pullouts fill by 10 a.m. in spring, so start early."];
+    render(<StructuredItinerary data={data} />);
+    openDays();
+
+    const card = document.getElementById("stop-d0-p1-a0")!;
+    const text = card.textContent ?? "";
+    // The note, without its "Day 1:" label, inside the card.
+    expect(within(card).getByText("Arches scenic drive pullouts fill by 10 a.m. in spring, so start early.")).toBeInTheDocument();
+    // The description and the price no longer repeat it.
+    expect(text).toContain("A loop past Balanced Rock and the Windows.");
+    expect(text).not.toContain("book your slot ahead");
+    expect(text).toContain("$30/vehicle");
+    expect(text).not.toContain("confirm current fee");
+  });
+
+  it("is not shown when the Bookings tab already has it", () => {
+    const data = makeItinerary();
+    data.summary.assumptions = ["Day 1: Book the Arches timed entry as soon as slots open."];
+    render(<StructuredItinerary data={data} />);
+    expect(screen.queryByText(/Book the Arches timed entry/)).not.toBeInTheDocument();
+    openDays();
+    expect(screen.queryByText(/Book the Arches timed entry/)).not.toBeInTheDocument();
+  });
+});

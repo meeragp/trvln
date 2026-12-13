@@ -3,6 +3,7 @@ import type { ItineraryDay } from "@/types/itinerary";
 import {
   activityNoteKey, classifyAssumption, dedupeAssumptions, diningNoteKey, groupAssumptions,
   isInternalNote, namedPlaces, organizeAssumptions, periodNoteKey,
+  priceOnly, splitSentences, withoutDayLabel, withoutLogistics, coveredByBooking,
 } from "./assumptions";
 
 // A real Lake Tahoe trip's summary.assumptions, as generated.
@@ -160,7 +161,7 @@ describe("organizeAssumptions", () => {
   it("puts a note about one stop on that stop", () => {
     expect(out.byStop.get(activityNoteKey(1, 0, 0))).toEqual([TAHOE[0]]);
     expect(out.byStop.get(activityNoteKey(3, 0, 1))).toEqual([TAHOE[2]]);
-    expect(out.byStop.get(diningNoteKey(3, 1))).toEqual([TAHOE[4]]);
+    expect(out.byStop.get(diningNoteKey(3, 1, 0))).toEqual([TAHOE[4]]);
     expect(out.byStop.get(activityNoteKey(4, 0, 0))).toEqual([TAHOE[9]]);
     expect(out.byStop.get(activityNoteKey(5, 0, 0))).toEqual([TAHOE[3], TAHOE[8]]);
   });
@@ -198,6 +199,23 @@ describe("organizeAssumptions", () => {
     expect(o.summary[0].items).toEqual([note]);
   });
 
+  it("leaves a note naming two days in the summary, even when one is locked", () => {
+    const note = "Day 2 and Day 5: park fees are about $10 at Emerald Bay State Park; verify before you go.";
+    const o = organizeAssumptions({
+      summary: { destination: "Lake Tahoe", duration: "", recommendedDates: "", totalBudget: "", highlights: [], assumptions: [note] },
+      days: DAYS.map(d => d.dayNumber === 5 ? { ...d, periods: [], locked: true } : d),
+    });
+    expect(o.byStop.size + o.byDay.size + o.byPeriod.size).toBe(0);
+    expect(o.summary[0].items).toEqual([note]);
+  });
+
+  it("treats the word after a 'Day 3:' label as a sentence start", () => {
+    expect(namedPlaces("Day 3: Kayak rentals sell out early.")).not.toContain("Kayak");
+    expect(namedPlaces("Whole trip: Wildfire smoke can close Sand Harbor.")).toContain("Sand Harbor");
+    // A label that is itself a place is still a place.
+    expect(namedPlaces("Emerald Bay: parking fills by 9 a.m.")).toContain("Emerald Bay");
+  });
+
   it("does not pin a note to a stop by its capitalised first word", () => {
     const o = organizeAssumptions({
       summary: { destination: "Lake Tahoe", duration: "", recommendedDates: "", totalBudget: "", highlights: [], assumptions: ["Kayak rentals sell out on July weekends at most beaches."] },
@@ -214,5 +232,104 @@ describe("organizeAssumptions", () => {
     });
     expect(o.byStop.size).toBe(0);
     expect(o.summary[0].items).toEqual([TAHOE[0]]);
+  });
+});
+
+// The Jardín Etnobotánico card from a real Oaxaca trip: the description,
+// the price and the note all said "book or confirm".
+const GARDEN = "A guided walk through the walled botanical garden behind the Santo Domingo complex, showcasing Oaxacan agave, copal, and medicinal plants that connect directly to the mezcal and market culture you'll spend the week in. Access is by guided tour only — book or confirm your slot through the garden's ticket office before showing up; the research flags that advance coordination has historically been needed.";
+
+describe("splitSentences", () => {
+  it("splits after a short last word but not after an abbreviation", () => {
+    expect(splitSentences(GARDEN)).toHaveLength(2);
+    expect(splitSentences("Park at D.L. Bliss by 8 a.m. Then walk. Mt. Tallac is next.")).toEqual([
+      "Park at D.L. Bliss by 8 a.m. Then walk.", "Mt. Tallac is next.",
+    ]);
+  });
+});
+
+describe("showing a note on its stop", () => {
+  it("keeps the description's first sentence and drops its booking sentence", () => {
+    expect(withoutLogistics(GARDEN)).toBe(splitSentences(GARDEN)[0]);
+  });
+
+  it("keeps sentences that are about the visit", () => {
+    const d = "A two-hour paddle along the cliffs. The water is calmest before 10 a.m.";
+    expect(withoutLogistics(d)).toBe(d);
+    expect(withoutLogistics("Book ahead: it is the best table in town.")).toBe("Book ahead: it is the best table in town.");
+  });
+
+  it("trims advice off a price but keeps ranges whole", () => {
+    expect(priceOnly("~MXN 100–150/person; confirm current fee at the gate")).toBe("~MXN 100–150/person");
+    expect(priceOnly("$10 per vehicle (verify at the kiosk)")).toBe("$10 per vehicle");
+    expect(priceOnly("$25–$60 per hour")).toBe("$25–$60 per hour");
+    expect(priceOnly("$15; cash only")).toBe("$15; cash only");
+  });
+
+  it("drops the day label a note does not need on its own day", () => {
+    expect(withoutDayLabel("Day 3: rent a kayak early.")).toBe("Rent a kayak early.");
+    expect(withoutDayLabel("Day 3 and Day 6: water is cold.")).toBe("Water is cold.");
+    expect(withoutDayLabel("Whole trip: smoke can close trails.")).toBe("Whole trip: smoke can close trails.");
+  });
+
+  it("keys a meal note to the restaurant it names", () => {
+    const note = "Day 1: Antica Forma takes no reservations; arrive before 7 p.m.";
+    const o = organizeAssumptions({
+      summary: { destination: "Moab", duration: "", recommendedDates: "", totalBudget: "", highlights: [], assumptions: [note] },
+      days: [day(1, "Moab", [{ label: "Evening", activities: [act("Sunset walk")], dining: [
+        { name: "Desert Bistro", description: "" }, { name: "Antica Forma", description: "" },
+      ] }])],
+    });
+    expect(o.byStop.get(diningNoteKey(0, 0, 1))).toEqual([note]);
+  });
+});
+
+// The Bookings tab of the second live Lake Tahoe trip.
+const TAHOE_BOOKINGS = [
+  { item: "Hotel Azure, South Lake Tahoe (4 nights, Days 1-4)" },
+  { item: "Tahoe City Inn, Tahoe City (3 nights, Days 5-7)" },
+  { item: "Sand Harbor vehicle entry reservation (Day 6)" },
+  { item: "Flights SFO to RNO (United nonstop)" },
+  { item: "Rental car at Reno-Tahoe Airport (RNO)" },
+];
+const TAHOE_AREAS = new Set(["lake", "tahoe", "south", "city"]);
+
+describe("coveredByBooking", () => {
+  it("drops notes that repeat a Bookings item", () => {
+    expect(coveredByBooking("Day 6: Reserve Sand Harbor vehicle entry for the 8 to 10:30 a.m. window or take the East Shore Express shuttle; verify both with Nevada State Parks before you go.", TAHOE_BOOKINGS, TAHOE_AREAS)).toBe(true);
+    expect(coveredByBooking("Day 1: Fly SFO to RNO and rent a car at the airport; a car is needed for trailheads, beaches and the move between shores.", TAHOE_BOOKINGS, TAHOE_AREAS)).toBe(true);
+  });
+
+  it("keeps notes that only share a place or a topic with one", () => {
+    for (const note of [
+      "Day 3 and Day 6: Park fees are about $10 per vehicle at D.L. Bliss and Emerald Bay, and $10 to $15 at Sand Harbor. Chimney Beach is reported at $12. These come from tourism sources, so verify before you go.",
+      "Lodging: July hotel rates in the budget range of $170 to $220 a night are tight, so expect midweek dates to be the only way to hit that target and some nights to run higher. Hotels beat whole rentals for two people on this budget.",
+      "South Lake Tahoe's July rates regularly exceed the $170–$220/night target — book the earliest available refundable rate and monitor for midweek drops.",
+      "Day 3: Rent a kayak from a local outfitter near Lester Beach and paddle self-guided; confirm availability and arrive early because D.L. Bliss parking fills.",
+    ]) expect(coveredByBooking(note, TAHOE_BOOKINGS, TAHOE_AREAS)).toBe(false);
+  });
+
+  // The first live trip's Bookings had "Sand Harbor timed-entry reservation
+  // (Day 7 kayak morning)"; these two notes are not that booking.
+  it("keeps a different booking at the same place, and a passing mention", () => {
+    const bookings = [{ item: "Sand Harbor timed-entry reservation (Day 7 kayak morning)" }];
+    expect(coveredByBooking("Day 7: Kayak rentals at Sand Harbor are operated by Clearly Tahoe Rentals — no 2026 prices were published at the time of research; confirm rates and availability directly with them and reserve as soon as possible for July.", bookings, TAHOE_AREAS)).toBe(false);
+    expect(coveredByBooking("Day 4: Sand Harbor parking can fill by 9 a.m. on summer weekends — the day is anchored at Chimney Beach and Secret Cove instead, which are quieter and free. If you want Sand Harbor, arrive at opening time and confirm Nevada State Parks' 2026 timed-entry reservation window before you go.", bookings, TAHOE_AREAS)).toBe(false);
+    expect(coveredByBooking("Day 7: Reserve the Sand Harbor timed entry the day slots open.", bookings, TAHOE_AREAS)).toBe(true);
+  });
+
+  it("needs the note to ask for a booking", () => {
+    expect(coveredByBooking("Sand Harbor vehicle entry closes when the lot is full.", TAHOE_BOOKINGS, TAHOE_AREAS)).toBe(false);
+  });
+
+  it("is applied when sorting a trip's notes", () => {
+    const reserve = "Day 4: Reserve Christy Hill for a Friday table.";
+    const o = organizeAssumptions({
+      summary: { destination: "Lake Tahoe", duration: "", recommendedDates: "", totalBudget: "", highlights: [], assumptions: [reserve, "Smoke can close trails on any day."] },
+      days: DAYS,
+      bookingChecklist: [{ item: "Christy Hill dinner reservation (Day 4)" }],
+    });
+    expect(o.byStop.size).toBe(0);
+    expect(o.summary.flatMap(g => g.items)).toEqual(["Smoke can close trails on any day."]);
   });
 });
