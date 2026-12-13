@@ -446,5 +446,6 @@ Deno.test("research instructions keep the travel brief and ask for numbered cita
   assert(RESEARCH_INSTRUCTIONS.includes("SOURCING instruction"));
   assert(RESEARCH_INSTRUCTIONS.includes("like [1] or [1][2]"));
   assert(RESEARCH_INSTRUCTIONS.includes("more options than it will use"));
+  assert(RESEARCH_INSTRUCTIONS.includes("marked as an estimate"));
   assert(RESEARCH_INSTRUCTIONS.includes("search again with more specific queries"));
 });

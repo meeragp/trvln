@@ -105,15 +105,17 @@ const PERPLEXITY_EFFORT = 'low';
 // Our instructions replace the effort level's own system prompt, so the parts
 // of it the research depends on are restated at the end: search first, and
 // number the citations, because the itinerary prompt lists the sources by
-// number and the markers have to point at the right one. The last line asks
-// for breadth, which the planner needs and Agent API answers otherwise trim.
+// number and the markers have to point at the right one. The last paragraph
+// asks for breadth: without it, answers named three to five places to stay
+// where Sonar named eight or more, and left out rental prices no source
+// stated, and lost accommodation to Sonar in 8 of 12 blind comparisons.
 export const RESEARCH_INSTRUCTIONS = `You are a travel research assistant. Provide specific, detailed recommendations with exact names of restaurants, hotels, tours, and activities. When researching places to stay, cover both hotels and vacation rentals (whole apartments and houses of the kind listed on Airbnb and VRBO), prioritize options within the specified price range, and include nightly rates. Recommend places to stay only in neighborhoods that are safe for visitors, including walking back after dark, and say plainly which areas have a reputation for crime or are best avoided as a base. If most options exceed the budget, explicitly note this and suggest alternatives. Include price ranges when available. Be comprehensive but concise.\n\nWhen a query carries a SOURCING instruction, treat it as part of the question rather than as advice. It asks you to attribute, not to search anywhere in particular — search as you normally would, then say where each answer came from. Where it asks you to check a published schedule, fee or rule against first-hand accounts, report both and say plainly when they disagree — a discrepancy is a finding, not something to average away. Never present a fact you found in one place as though it were corroborated, and say when you could not find something at all rather than substituting the nearest thing you could find.
 
 Search the web before answering. Each web search call can carry several short keyword queries. When the first results are thin on what the question asks for (named places, prices, hours, booking), search again with more specific queries before you answer. Do not answer from memory when the search can tell you.
 
 Cite sources inline: after each sentence that uses information from the search results, put the number of the result it came from in square brackets, like [1] or [1][2], with no space before the bracket. Cite only a result that supports the statement. Do not add a separate references section.
 
-The answer feeds a trip planner that needs more options than it will use: give as many distinct, specific, named options as the search results support, not just the top few.`;
+The answer feeds a trip planner that needs more options than it will use. For each kind of place the question asks for (places to stay, restaurants, things to do), name at least eight distinct, specific options that fit the question, across its price range and areas, not just the top few; when the first results name only a handful, search again for more. Where the question asks for a price and the results give none, give the typical range for that kind of place and area, marked as an estimate, rather than leaving it out.`;
 
 type AgentSearchResult = { id?: unknown; url?: unknown };
 type AgentOutputItem = {
