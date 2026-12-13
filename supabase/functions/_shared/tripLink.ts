@@ -74,6 +74,25 @@ export async function handleTripLink(
     return { status: 200, body: { trip: headerFor(link, trip.title, trip.preferences, current.itinerary) } };
   }
 
+  // The plan itself is only for people who have said who they are: until
+  // this device has joined with a first name, view returns the header (whose
+  // trip, where, when) and nothing of the itinerary.
+  const planFor = (shown: TripVersionRow, me: { display_name: string }) => ({
+    trip: {
+      ...headerFor(link, trip.title, trip.preferences, current.itinerary),
+      preferences: publicPreferences(trip.preferences),
+    },
+    version: {
+      number: shown.version_number,
+      isCurrent: shown.id === current.id,
+      publishedAt: shown.published_at,
+      itinerary: shown.itinerary,
+      changelog: publicChangelog(shown.changelog),
+    },
+    versions: published(versions).map(v => ({ number: v.version_number, publishedAt: v.published_at })),
+    me: { name: me.display_name },
+  });
+
   if (input.action === "join") {
     if (!deviceHash) return fail(400, "device_required");
     const name = cleanDisplayName(input.name);
@@ -81,7 +100,7 @@ export async function handleTripLink(
     const existing = await store.findParticipant(trip.id, deviceHash);
     if (existing) {
       if (existing.display_name !== name) await store.updateParticipant(existing.id, { display_name: name });
-      return { status: 200, body: { me: { name } } };
+      return { status: 200, body: planFor(current, { display_name: name }) };
     }
     if (await store.countParticipants(trip.id) >= MAX_PARTICIPANTS) return fail(429, "group_full");
     const { row, created } = await store.insertParticipant({ trip_id: trip.id, display_name: name, device_token_hash: deviceHash });
@@ -96,17 +115,17 @@ export async function handleTripLink(
         properties: { variant_id: link.variant_id },
       });
     }
-    return { status: 200, body: { me: { name: row.display_name } } };
+    // The plan comes back with the join, so the page needn't ask again (and
+    // log a second open).
+    return { status: 200, body: planFor(current, row) };
   }
 
   // view
-  const visible = published(versions);
-  const shown = input.version !== undefined
-    ? visible.find(v => v.version_number === input.version)
+  const me = deviceHash ? await store.findParticipant(trip.id, deviceHash) : null;
+  const shown = !me ? current
+    : input.version !== undefined ? published(versions).find(v => v.version_number === input.version)
     : current;
   if (!shown) return fail(404, "version_not_found");
-
-  const me = deviceHash ? await store.findParticipant(trip.id, deviceHash) : null;
   if (me) await store.updateParticipant(me.id, { last_seen_at: now().toISOString() });
 
   await store.logEvent({
@@ -121,22 +140,8 @@ export async function handleTripLink(
     properties: { variant_id: link.variant_id, device: deviceHash, joined: !!me },
   });
 
-  return {
-    status: 200,
-    body: {
-      trip: {
-        ...headerFor(link, trip.title, trip.preferences, current.itinerary),
-        preferences: publicPreferences(trip.preferences),
-      },
-      version: {
-        number: shown.version_number,
-        isCurrent: shown.id === current.id,
-        publishedAt: shown.published_at,
-        itinerary: shown.itinerary,
-        changelog: publicChangelog(shown.changelog),
-      },
-      versions: visible.map(v => ({ number: v.version_number, publishedAt: v.published_at })),
-      me: me ? { name: me.display_name } : null,
-    },
-  };
+  if (!me) {
+    return { status: 200, body: { trip: headerFor(link, trip.title, trip.preferences, current.itinerary), version: null, versions: [], me: null } };
+  }
+  return { status: 200, body: planFor(shown, me) };
 }

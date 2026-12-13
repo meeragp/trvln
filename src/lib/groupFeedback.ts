@@ -61,7 +61,8 @@ export type LinkHeader = {
 
 export type ChangelogEntry = { changeType: string | null; summary: string; reason: string };
 
-export type LinkView = {
+/** The plan, as someone who has joined with a first name sees it. */
+export type JoinedView = {
   trip: LinkHeader & { preferences: SharedTripPreferences };
   version: {
     number: number;
@@ -71,8 +72,16 @@ export type LinkView = {
     changelog: ChangelogEntry[];
   };
   versions: { number: number; publishedAt: string | null }[];
-  me: { name: string } | null;
+  me: { name: string };
 };
+
+/** Before joining the server sends only whose trip it is, where and when: the
+ *  plan itself waits for a first name. */
+export type GatedView = { trip: LinkHeader; version: null; versions: []; me: null };
+
+export type LinkView = JoinedView | GatedView;
+
+export const isJoined = (view: LinkView): view is JoinedView => view.me != null;
 
 const inviteeHeaders = (): Record<string, string> => ({
   "Content-Type": "application/json",
@@ -84,7 +93,7 @@ export const viewLink = (token: string, version?: number) =>
   post<LinkView>("trip-link", { action: "view", token, ...(version ? { version } : {}) }, inviteeHeaders());
 
 export const joinLink = (token: string, name: string) =>
-  post<{ me: { name: string } }>("trip-link", { action: "join", token, name }, inviteeHeaders());
+  post<JoinedView>("trip-link", { action: "join", token, name }, inviteeHeaders());
 
 export type CoverInfo = { imageUrl: string; attributions: { displayName: string; uri?: string }[] };
 

@@ -7,20 +7,43 @@ import { Input } from "@/components/ui/input";
 import { sanitizeDeep } from "@/lib/share";
 import { isRenderableItinerary } from "@/lib/itineraryEdit";
 import {
-  coverInfo, isFeedbackToken, joinLink, viewLink,
-  type CoverInfo, type LinkView,
+  coverInfo, isFeedbackToken, isJoined, joinLink, viewLink,
+  type CoverInfo, type JoinedView, type LinkView,
 } from "@/lib/groupFeedback";
+import type { LockedNote } from "@/components/StructuredItinerary";
 import type { ItineraryData } from "@/types/itinerary";
 
 type LoadState =
   | { status: "loading" }
   | { status: "missing" }
   | { status: "error" }
-  | { status: "ready"; view: LinkView; itinerary: ItineraryData };
+  | { status: "gated"; view: LinkView }
+  | { status: "ready"; view: JoinedView; itinerary: ItineraryData };
+
+// Joined views carry the plan; check it's one we can draw before showing it.
+const toState = (view: LinkView): LoadState => {
+  if (!isJoined(view)) return { status: "gated", view };
+  const itinerary = view.version.itinerary;
+  return isRenderableItinerary(itinerary) ? { status: "ready", view, itinerary } : { status: "missing" };
+};
+
+// Locked days are the organizer's preview: say so, since friends can't unlock.
+const lockedNoteFor = (organizer: string | null): LockedNote => {
+  const who = organizer ?? "Whoever shared this";
+  // Saying why matters: otherwise a half-empty day reads as a broken plan.
+  return {
+    day: {
+      title: "Not planned yet",
+      body: `${who} is planning on a preview, which maps out the first days in full. This day fills in once the whole trip is unlocked.`,
+    },
+    bookings: `More to book shows up once ${organizer ?? "the organizer"} unlocks the whole trip.`,
+  };
+};
 
 // A theme someone shared for feedback, as their friends see it: mobile first,
-// no account. The visitor gives a first name once (remembered on this device),
-// then sees the plan and, from M2, says what they think.
+// no account. The visitor gives a first name once (remembered on this device)
+// before the server sends any of the plan, then sees it and, from M2, says
+// what they think.
 export default function TripLink() {
   const { token } = useParams<{ token: string }>();
   const [state, setState] = useState<LoadState>({ status: "loading" });
@@ -34,8 +57,7 @@ export default function TripLink() {
       try {
         const view = sanitizeDeep(await viewLink(token, version));
         if (cancelled) return;
-        if (!isRenderableItinerary(view.version.itinerary)) { setState({ status: "missing" }); return; }
-        setState({ status: "ready", view, itinerary: view.version.itinerary });
+        setState(toState(view));
       } catch (e) {
         if (cancelled) return;
         setState({ status: (e as { status?: number }).status === 404 ? "missing" : "error" });
@@ -44,7 +66,7 @@ export default function TripLink() {
     return () => { cancelled = true; };
   }, [token, version]);
 
-  const hasCover = state.status === "ready" && state.view.trip.hasCover;
+  const hasCover = (state.status === "ready" || state.status === "gated") && state.view.trip.hasCover;
   useEffect(() => {
     if (!hasCover || !token) return;
     let cancelled = false;
@@ -61,7 +83,7 @@ export default function TripLink() {
     return () => { meta.remove(); };
   }, []);
 
-  const pageTitle = state.status === "ready" ? state.view.trip.title : null;
+  const pageTitle = state.status === "ready" || state.status === "gated" ? state.view.trip.title : null;
   useEffect(() => {
     if (!pageTitle) return;
     const previous = document.title;
@@ -79,7 +101,7 @@ export default function TripLink() {
     );
   }
 
-  if (state.status !== "ready") {
+  if (state.status !== "ready" && state.status !== "gated") {
     return (
       <Shell>
         <div className="px-5 py-24 text-center">
@@ -99,38 +121,13 @@ export default function TripLink() {
     );
   }
 
-  const { view, itinerary } = state;
+  const { view } = state;
   const organizer = view.trip.organizerName;
-  const setMe = (me: { name: string }) =>
-    setState(s => (s.status === "ready" ? { ...s, view: { ...s.view, me } } : s));
 
   return (
     <Shell>
       <main className="mx-auto max-w-2xl pb-20">
-        {cover && (
-          <figure className="px-4 pt-4">
-            <img
-              src={cover.imageUrl}
-              alt={view.trip.title}
-              className="aspect-[2/1] w-full rounded-2xl object-cover bg-muted"
-              referrerPolicy="no-referrer"
-            />
-            {cover.attributions.length > 0 && (
-              <figcaption className="mt-1.5 text-xs text-muted-foreground">
-                Photo:{" "}
-                {cover.attributions.map((a, i) => (
-                  <span key={i}>
-                    {i > 0 && ", "}
-                    {a.uri
-                      ? <a href={a.uri} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{a.displayName}</a>
-                      : a.displayName}
-                  </span>
-                ))}
-                {" "}via Google Maps
-              </figcaption>
-            )}
-          </figure>
-        )}
+        {cover && <Cover cover={cover} alt={view.trip.title} />}
 
         <header className="px-5 pt-5 pb-4">
           <p className="text-sm text-muted-foreground">
@@ -140,32 +137,68 @@ export default function TripLink() {
           {view.trip.dates && <p className="mt-1 text-base text-muted-foreground">{view.trip.dates}</p>}
         </header>
 
-        <section className="px-5 pb-5">
-          {view.me
-            ? <p className="text-base text-foreground">Hi {view.me.name}. Have a look at the plan below.</p>
-            : <JoinForm token={token!} organizer={organizer} onJoined={setMe} />}
-        </section>
+        {state.status === "gated" ? (
+          <section className="px-5 pb-5">
+            <p className="mb-4 text-base text-foreground">
+              {organizer ?? "Your friend"} has a plan and wants to know what you think. Say who you are to see it.
+            </p>
+            <JoinForm token={token!} organizer={organizer} onJoined={joined => setState(toState(sanitizeDeep(joined)))} />
+          </section>
+        ) : (
+          <>
+            <section className="px-5 pb-5">
+              <p className="text-base text-foreground">Hi {state.view.me.name}. Have a look at the plan below.</p>
+            </section>
 
-        <VersionBar view={view} onPick={setVersion} />
+            <VersionBar view={state.view} onPick={setVersion} />
 
-        <div
-          className="mx-2 bg-card rounded-2xl shadow-medium sm:mx-4"
-          style={{ '--itinerary-sticky-top': '57px' } as CSSProperties}
-        >
-          <div className="p-4 sm:p-6">
-            <ItineraryOutput
-              key={view.version.number}
-              itinerary={JSON.stringify(itinerary)}
-              structuredData={itinerary}
-              isLoading={false}
-              tripPreferences={view.trip.preferences}
-              readOnly
-              lockedLabel="Not unlocked yet"
-            />
-          </div>
-        </div>
+            <div
+              className="mx-2 bg-card rounded-2xl shadow-medium sm:mx-4"
+              style={{ '--itinerary-sticky-top': '57px' } as CSSProperties}
+            >
+              <div className="p-4 sm:p-6">
+                <ItineraryOutput
+                  key={state.view.version.number}
+                  itinerary={JSON.stringify(state.itinerary)}
+                  structuredData={state.itinerary}
+                  isLoading={false}
+                  tripPreferences={state.view.trip.preferences}
+                  readOnly
+                  lockedNote={lockedNoteFor(organizer)}
+                />
+              </div>
+            </div>
+          </>
+        )}
       </main>
     </Shell>
+  );
+}
+
+function Cover({ cover, alt }: { cover: CoverInfo; alt: string }) {
+  return (
+    <figure className="px-4 pt-4">
+      <img
+        src={cover.imageUrl}
+        alt={alt}
+        className="aspect-[2/1] w-full rounded-2xl object-cover bg-muted"
+        referrerPolicy="no-referrer"
+      />
+      {cover.attributions.length > 0 && (
+        <figcaption className="mt-1.5 text-xs text-muted-foreground">
+          Photo:{" "}
+          {cover.attributions.map((a, i) => (
+            <span key={i}>
+              {i > 0 && ", "}
+              {a.uri
+                ? <a href={a.uri} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{a.displayName}</a>
+                : a.displayName}
+            </span>
+          ))}
+          {" "}via Google Maps
+        </figcaption>
+      )}
+    </figure>
   );
 }
 
@@ -191,7 +224,7 @@ function Shell({ children }: { children: React.ReactNode }) {
 function JoinForm({ token, organizer, onJoined }: {
   token: string;
   organizer: string | null;
-  onJoined: (me: { name: string }) => void;
+  onJoined: (view: JoinedView) => void;
 }) {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -203,8 +236,7 @@ function JoinForm({ token, organizer, onJoined }: {
     setBusy(true);
     setError(null);
     try {
-      const { me } = await joinLink(token, name);
-      onJoined(me);
+      onJoined(await joinLink(token, name));
     } catch {
       setError("That didn't go through. Try again?");
     } finally {
@@ -239,7 +271,7 @@ function JoinForm({ token, organizer, onJoined }: {
   );
 }
 
-function VersionBar({ view, onPick }: { view: LinkView; onPick: (n: number | undefined) => void }) {
+function VersionBar({ view, onPick }: { view: JoinedView; onPick: (n: number | undefined) => void }) {
   if (view.versions.length < 2) return null;
   const latest = view.versions[view.versions.length - 1].number;
   return (

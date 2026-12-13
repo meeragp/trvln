@@ -31,9 +31,29 @@ Deno.test("an unknown or revoked link is not found", async () => {
   strictEqual((await handleTripLink({ store }, DEVICE_A, { action: "join", token, name: "Sam" })).status, 404);
 });
 
-Deno.test("view shows the shared theme's current version and header, and nothing private", async () => {
+Deno.test("before joining, view returns only the header: no plan, no versions, no preferences", async () => {
   const { store, token } = await sharedTrip();
-  const res = await handleTripLink({ store }, null, { action: "view", token });
+  for (const device of [null, DEVICE_A]) {
+    const res = await handleTripLink({ store }, device, { action: "view", token });
+    strictEqual(res.status, 200);
+    assertEquals(res.body, {
+      trip: { title: "Lisbon", dates: "Mar 3 – 9, 2027", organizerName: "Maya", hasCover: true },
+      version: null,
+      versions: [],
+      me: null,
+    });
+  }
+  // Asking for a specific version doesn't get round the gate.
+  const asked = await handleTripLink({ store }, DEVICE_A, { action: "view", token, version: 1 });
+  strictEqual((asked.body as any).version, null);
+  const all = strings(asked.body);
+  for (const stop of ["Belém Tower", "LX Factory", "Time Out Market"]) assert(!all.includes(stop), `leaks ${stop}`);
+});
+
+Deno.test("once joined, view shows the shared theme's current version and header, and nothing private", async () => {
+  const { store, token } = await sharedTrip();
+  await handleTripLink({ store }, DEVICE_A, { action: "join", token, name: "Sam" });
+  const res = await handleTripLink({ store }, DEVICE_A, { action: "view", token });
   strictEqual(res.status, 200);
   const body = res.body as any;
   assertEquals(
@@ -44,7 +64,7 @@ Deno.test("view shows the shared theme's current version and header, and nothing
   strictEqual(body.version.isCurrent, true);
   assertEquals(body.version.itinerary.days[0].periods[0].activities.map((a: any) => a.name), ["Belém Tower", "LX Factory"]);
   assertEquals(body.versions.map((v: any) => v.number), [1]);
-  strictEqual(body.me, null);
+  assertEquals(body.me, { name: "Sam" });
 
   const all = strings(body);
   for (const secret of ["organizer-1", "trip-1", "Boston", "private notes", "Lisbon After Dark", "place-1", token]) {
@@ -67,9 +87,13 @@ Deno.test("join needs a device and a name, creates the participant once, and log
   strictEqual((await handleTripLink({ store }, DEVICE_A, { action: "join", token, name: "   " })).status, 400);
 
   const joined = await handleTripLink({ store }, DEVICE_A, { action: "join", token, name: " Sam " });
-  assertEquals(joined, { status: 200, body: { me: { name: "Sam" } } });
+  strictEqual(joined.status, 200);
+  // The join hands back the plan, so the page doesn't have to ask again.
+  assertEquals((joined.body as any).me, { name: "Sam" });
+  strictEqual((joined.body as any).version.number, 1);
+  assertEquals((joined.body as any).version.itinerary.days[0].periods[0].activities.map((a: any) => a.name), ["Belém Tower", "LX Factory"]);
   const renamed = await handleTripLink({ store }, DEVICE_A, { action: "join", token, name: "Sammy" });
-  assertEquals(renamed.body, { me: { name: "Sammy" } });
+  assertEquals((renamed.body as any).me, { name: "Sammy" });
 
   strictEqual(store.participants.length, 1);
   strictEqual(store.participants[0].display_name, "Sammy");
@@ -118,14 +142,15 @@ Deno.test("an earlier version can be opened by number; drafts can't", async () =
   await store.insertVersion({ trip_id: "trip-1", variant_id: "slow", version_number: 2, itinerary: { days: [] }, changelog: [{ change_type: "cut", summary: "Cut LX Factory", reason: "3 people wanted more downtime", feedback_refs: { stop: ["fb-1"] } }], status: "published", published_at: "2026-12-02T00:00:00Z" });
   await store.insertVersion({ trip_id: "trip-1", variant_id: "slow", version_number: 3, itinerary: { days: [] }, changelog: [], status: "draft", published_at: null });
 
-  const current = (await handleTripLink({ store }, null, { action: "view", token })).body as any;
+  await handleTripLink({ store }, DEVICE_A, { action: "join", token, name: "Sam" });
+  const current = (await handleTripLink({ store }, DEVICE_A, { action: "view", token })).body as any;
   strictEqual(current.version.number, 2);
   assertEquals(current.versions.map((v: any) => v.number), [1, 2]);
   // Changelog entries are reduced to change, summary and reason: no feedback refs.
   assertEquals(current.version.changelog, [{ changeType: "cut", summary: "Cut LX Factory", reason: "3 people wanted more downtime" }]);
 
-  const v1 = (await handleTripLink({ store }, null, { action: "view", token, version: 1 })).body as any;
+  const v1 = (await handleTripLink({ store }, DEVICE_A, { action: "view", token, version: 1 })).body as any;
   strictEqual(v1.version.number, 1);
   strictEqual(v1.version.isCurrent, false);
-  strictEqual((await handleTripLink({ store }, null, { action: "view", token, version: 3 })).status, 404);
+  strictEqual((await handleTripLink({ store }, DEVICE_A, { action: "view", token, version: 3 })).status, 404);
 });

@@ -101,6 +101,9 @@ interface FeedbackState {
   updatedDescription?: string;
 }
 
+/** Why locked parts are locked, for viewers who can't unlock them. */
+export type LockedNote = { day: { title: string; body: string }; bookings: string };
+
 interface Props {
   data: ItineraryData;
   rawItinerary?: string;
@@ -126,6 +129,9 @@ interface Props {
   /** Overrides the locked panels' button text (e.g. on a shared trip, where
    *  the viewer can't unlock someone else's trip). */
   lockedLabel?: string;
+  /** For viewers who can't unlock (a friend on a shared link): why the
+   *  locked parts are locked, shown in place of the unlock button. */
+  lockedNote?: LockedNote;
   /** Hides the per-item feedback controls, which regenerate items — a shared
    *  trip is view-only. */
   readOnly?: boolean;
@@ -139,7 +145,7 @@ const shortDate = (iso: string) => {
   return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 };
 
-export function StructuredItinerary({ data, rawItinerary, tripPreferences, editButton, editPanel, onUnlockRequest, lockedLabel, readOnly, stayPagesLoading }: Props) {
+export function StructuredItinerary({ data, rawItinerary, tripPreferences, editButton, editPanel, onUnlockRequest, lockedLabel, lockedNote, readOnly, stayPagesLoading }: Props) {
   const [activeTab, setActiveTab] = useState<Tab>('overview');
   const [activeDayIdx, setActiveDayIdx] = useState(0);
   const [activeStopKey, setActiveStopKey] = useState<ActivityKey | null>(null);
@@ -1182,8 +1188,8 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
           {/* Locked day: the header card above already teases title/location;
               the plan itself was never generated, so a blurred placeholder
               stands in for the period selector and activities. */}
-          {activeDay?.locked && onUnlockRequest && (
-            <LockedPanel onUnlock={onUnlockRequest} rows={2} label={lockedLabel} />
+          {activeDay?.locked && (onUnlockRequest || lockedNote) && (
+            <LockedPanel onUnlock={onUnlockRequest} note={lockedNote?.day} rows={2} label={lockedLabel} />
           )}
 
           {/* This day's generation call failed — say so rather than showing an
@@ -1365,8 +1371,14 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                       )}
                     </div>
                   ))}
-                  {lockedCount > 0 && onUnlockRequest && (
-                    <LockedPanel onUnlock={onUnlockRequest} rows={lockedCount} compact label={lockedLabel} />
+                  {lockedCount > 0 && (onUnlockRequest || lockedNote) && (
+                    <LockedPanel
+                      onUnlock={onUnlockRequest}
+                      note={lockedNote && { body: lockedNote.bookings }}
+                      rows={Math.max(lockedCount, 2)}
+                      compact
+                      label={lockedLabel}
+                    />
                   )}
                 </div>
               </div>
