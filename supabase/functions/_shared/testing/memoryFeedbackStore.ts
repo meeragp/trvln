@@ -3,7 +3,8 @@
 // the database enforces with unique indexes.
 
 import type {
-  EventInput, FeedbackStore, ParticipantRow, SavedTripRow, ShareLinkRow, TripVersionRow,
+  EventInput, FeedbackStore, OverallRow, ParticipantRow, SavedTripRow, ShareLinkRow, StopReactionRow,
+  TripVersionRow, VibeRow,
 } from "../feedbackStore.ts";
 
 let seq = 0;
@@ -17,6 +18,9 @@ export interface MemoryFeedbackStore extends FeedbackStore {
   participants: ParticipantRow[];
   events: EventInput[];
   legacyTokensCleared: string[];
+  overall: (OverallRow & { created_at: string })[];
+  vibes: VibeRow[];
+  stopReactions: StopReactionRow[];
 }
 
 export function memoryFeedbackStore(trips: SavedTripRow[] = []): MemoryFeedbackStore {
@@ -27,6 +31,9 @@ export function memoryFeedbackStore(trips: SavedTripRow[] = []): MemoryFeedbackS
     participants: [],
     events: [],
     legacyTokensCleared: [],
+    overall: [],
+    vibes: [],
+    stopReactions: [],
 
     getSavedTrip: async tripId => structuredClone(s.trips.find(t => t.id === tripId) ?? null),
     async setSavedTripVariants(tripId, variants) {
@@ -77,6 +84,33 @@ export function memoryFeedbackStore(trips: SavedTripRow[] = []): MemoryFeedbackS
       if (p) Object.assign(p, patch);
     },
     countParticipants: async tripId => s.participants.filter(p => p.trip_id === tripId).length,
+
+    async getMyFeedback(pid, vid) {
+      const mine = <T extends { participant_id: string; trip_version_id: string }>(rows: T[]) =>
+        structuredClone(rows.filter(r => r.participant_id === pid && r.trip_version_id === vid));
+      const [overall] = mine(s.overall);
+      return { overall: overall ?? null, vibes: mine(s.vibes), stops: mine(s.stopReactions) };
+    },
+    async upsertOverall(row) {
+      const i = s.overall.findIndex(o => o.participant_id === row.participant_id && o.trip_version_id === row.trip_version_id);
+      if (i >= 0) s.overall[i] = { ...s.overall[i], ...row, updated_at: stamp() };
+      else s.overall.push({ ...row, created_at: stamp(), updated_at: stamp() });
+    },
+    async replaceVibes(pid, vid, rows) {
+      s.vibes = s.vibes.filter(v => !(v.participant_id === pid && v.trip_version_id === vid));
+      s.vibes.push(...rows.map(r => ({ ...r, updated_at: stamp() })));
+    },
+    async upsertStopReaction(row) {
+      await s.deleteStopReaction(row.participant_id, row.trip_version_id, row.stop_id);
+      s.stopReactions.push({ ...structuredClone(row), updated_at: stamp() });
+    },
+    async deleteStopReaction(pid, vid, stopId) {
+      s.stopReactions = s.stopReactions.filter(r => !(r.participant_id === pid && r.trip_version_id === vid && r.stop_id === stopId));
+    },
+    listWeighedIn: async vid =>
+      s.overall.filter(o => o.trip_version_id === vid)
+        .sort((a, b) => a.created_at.localeCompare(b.created_at))
+        .map(o => ({ participant_id: o.participant_id, display_name: s.participants.find(p => p.id === o.participant_id)?.display_name ?? "" })),
 
     async logEvent(event) { s.events.push(structuredClone(event)); },
   };

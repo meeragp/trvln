@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { makeItinerary } from "@/test/fixtures/itinerary";
 
@@ -17,11 +17,21 @@ let respond: (call: Call) => { status: number; body: unknown };
 const header = { title: "Lisbon", dates: "Mar 3 – 9, 2027", organizerName: "Maya", hasCover: false };
 // Before joining, the server sends only the header.
 const gated = () => ({ trip: header, version: null, versions: [], me: null });
+const noFeedback = () => ({ mine: { overall: null, vibes: {}, stops: {} }, status: { weighedIn: 0, joined: 1, names: [] } });
+const withIds = () => {
+  const it = makeItinerary();
+  it.days.forEach((d, di) => d.periods.forEach((p, pi) => {
+    p.activities.forEach((a, ai) => { a.id = `s${di}${pi}${ai}aaaaaaa`; });
+    p.dining?.forEach((x, xi) => { x.id = `s${di}${pi}${xi}ddddddd`; });
+  }));
+  return it;
+};
 const view = (me: { name: string }, extra: Record<string, unknown> = {}) => ({
   trip: { ...header, preferences: {} },
-  version: { number: 1, isCurrent: true, publishedAt: "2026-12-01T00:00:00Z", itinerary: makeItinerary(), changelog: [] },
+  version: { number: 1, isCurrent: true, publishedAt: "2026-12-01T00:00:00Z", itinerary: withIds(), changelog: [] },
   versions: [{ number: 1, publishedAt: "2026-12-01T00:00:00Z" }],
   me,
+  feedback: { open: true, vibeSections: [{ key: "food", examples: ["Moab Diner"] }, { key: "outdoors", examples: [] }], ...noFeedback() },
   ...extra,
 });
 const DAY_ONE = "Arrival and Arches at golden hour";
@@ -69,7 +79,7 @@ describe("feedback link page", () => {
     fireEvent.change(input, { target: { value: "Sam" } });
     fireEvent.click(screen.getByRole("button", { name: /See the plan/ }));
 
-    expect(await screen.findByText(/Hi Sam\./)).toBeInTheDocument();
+    expect(await screen.findByText(/Hi Sam/)).toBeInTheDocument();
     expect(screen.queryByLabelText("What's your first name?")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^Days \(/ }));
     expect(screen.getAllByText(DAY_ONE).length).toBeGreaterThan(0);
@@ -84,7 +94,7 @@ describe("feedback link page", () => {
   it("skips the name step for a returning visitor", async () => {
     respond = () => ({ status: 200, body: view({ name: "Sam" }) });
     renderAt(`/t/${TOKEN}`);
-    expect(await screen.findByText(/Hi Sam\./)).toBeInTheDocument();
+    expect(await screen.findByText(/Hi Sam/)).toBeInTheDocument();
     expect(screen.queryByLabelText("What's your first name?")).not.toBeInTheDocument();
   });
 
@@ -132,5 +142,89 @@ describe("feedback link page", () => {
     expect(await screen.findByText("Not planned yet")).toBeInTheDocument();
     expect(screen.getByText(/Maya is planning on a preview/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /unlock/i })).not.toBeInTheDocument();
+  });
+
+  it("takes an overall take in two taps, then a skippable vibe check, then shows a summary", async () => {
+    let state = noFeedback();
+    respond = call => {
+      if (call.body.action === "overall") {
+        state = { mine: { ...state.mine, overall: { sentiment: call.body.sentiment as string, note: call.body.note as string | null } as never }, status: { weighedIn: 1, joined: 1, names: ["Sam"] } as never };
+        return { status: 200, body: state };
+      }
+      if (call.body.action === "vibes") {
+        state = { ...state, mine: { ...state.mine, vibes: call.body.vibes as never } };
+        return { status: 200, body: state };
+      }
+      return { status: 200, body: view({ name: "Sam" }) };
+    };
+    renderAt(`/t/${TOKEN}`);
+    expect(await screen.findByText("Nobody has weighed in yet. Be the first!")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: /Mostly good/ }));
+    fireEvent.change(screen.getByLabelText(/What would you tweak/), { target: { value: "One less hike" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send my take" }));
+
+    expect(await screen.findByText("Dial the vibe")).toBeInTheDocument();
+    expect(calls.find(c => c.body.action === "overall")!.body).toEqual({ action: "overall", token: TOKEN, sentiment: "mostly_good", note: "One less hike" });
+    expect(screen.getByText("1 of 1 has weighed in")).toBeInTheDocument();
+
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: /Food & drink/ })).getByRole("radio", { name: "More" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(await screen.findByText("Thanks, Sam!")).toBeInTheDocument();
+    expect(calls.find(c => c.body.action === "vibes")!.body).toEqual({ action: "vibes", token: TOKEN, vibes: { food: "more" } });
+    expect(screen.getByRole("button", { name: "Change your vibe check" })).toHaveTextContent("More food & drink");
+
+    // Changing the take goes back to step 1 with the answer filled in.
+    fireEvent.click(screen.getByRole("button", { name: "Change your take" }));
+    expect(screen.getByRole("radio", { name: /Mostly good/ })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("skipping the vibe check still lands on the summary", async () => {
+    respond = call => call.body.action === "overall"
+      ? { status: 200, body: { mine: { overall: { sentiment: "love", note: null }, vibes: {}, stops: {} }, status: { weighedIn: 1, joined: 3, names: ["Sam"] } } }
+      : { status: 200, body: view({ name: "Sam" }) };
+    renderAt(`/t/${TOKEN}`);
+    fireEvent.click(await screen.findByRole("radio", { name: /Love it/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Send my take" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Skip" }));
+    expect(await screen.findByText("Thanks, Sam!")).toBeInTheDocument();
+    expect(screen.getByText("1 of 3 have weighed in")).toBeInTheDocument();
+    expect(calls.some(c => c.body.action === "vibes")).toBe(false);
+  });
+
+  it("reacts to a stop; 'not for me' opens reasons and a note", async () => {
+    let stops: Record<string, unknown> = {};
+    respond = call => {
+      if (call.body.action === "react") {
+        stops = call.body.reaction === null ? {} : { [call.body.stopId as string]: { reaction: call.body.reaction, reasons: call.body.reasons ?? [], note: call.body.note ?? null } };
+        return { status: 200, body: { mine: { overall: null, vibes: {}, stops }, status: noFeedback().status } };
+      }
+      return { status: 200, body: view({ name: "Sam" }) };
+    };
+    renderAt(`/t/${TOKEN}`);
+    fireEvent.click(await screen.findByRole("button", { name: /^Days \(/ }));
+    const bar = screen.getAllByRole("group", { name: /^Your reaction to / })[0];
+    fireEvent.click(within(bar).getByRole("button", { name: /Not for me/ }));
+    await screen.findByText("What's the catch?");
+    const react = calls.filter(c => c.body.action === "react");
+    expect(react[0].body).toMatchObject({ reaction: "not_for_me", stopId: expect.stringMatching(/^s0/) });
+
+    fireEvent.click(screen.getByRole("button", { name: "Too pricey" }));
+    fireEvent.change(screen.getByLabelText(/^Note about/), { target: { value: "Pricey" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByText("What's the catch?")).not.toBeInTheDocument());
+    expect(calls.filter(c => c.body.action === "react")[1].body).toMatchObject({ reaction: "not_for_me", reasons: ["too_pricey"], note: "Pricey" });
+
+    // Tapping the chosen reaction again takes it back.
+    fireEvent.click(within(bar).getByRole("button", { name: /Not for me/ }));
+    await waitFor(() => expect(calls.filter(c => c.body.action === "react")[2].body).toMatchObject({ reaction: null }));
+  });
+
+  it("an earlier version shows no feedback controls", async () => {
+    respond = () => ({ status: 200, body: view({ name: "Sam" }, { feedback: { open: false, vibeSections: [], ...noFeedback() } }) });
+    renderAt(`/t/${TOKEN}`);
+    expect(await screen.findByText(/This is an earlier version/)).toBeInTheDocument();
+    expect(screen.queryByText("How's the plan looking?")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Days \(/ }));
+    expect(screen.queryByRole("group", { name: /^Your reaction to / })).not.toBeInTheDocument();
   });
 });

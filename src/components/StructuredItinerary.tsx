@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useMemo, lazy, Suspense, Fragment } from "react";
+import { useState, useCallback, useEffect, useMemo, lazy, Suspense, Fragment, type ReactNode } from "react";
 import { ItineraryData } from "@/types/itinerary";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -132,6 +132,8 @@ interface Props {
   /** For viewers who can't unlock (a friend on a shared link): why the
    *  locked parts are locked, shown in place of the unlock button. */
   lockedNote?: LockedNote;
+  /** Extra controls under each stop that has a stable id (a friend's reactions). */
+  renderStopFooter?: (stop: { id: string; name: string }) => ReactNode;
   /** Hides the per-item feedback controls, which regenerate items — a shared
    *  trip is view-only. */
   readOnly?: boolean;
@@ -145,7 +147,7 @@ const shortDate = (iso: string) => {
   return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 };
 
-export function StructuredItinerary({ data, rawItinerary, tripPreferences, editButton, editPanel, onUnlockRequest, lockedLabel, lockedNote, readOnly, stayPagesLoading }: Props) {
+export function StructuredItinerary({ data, rawItinerary, tripPreferences, editButton, editPanel, onUnlockRequest, lockedLabel, lockedNote, renderStopFooter, readOnly, stayPagesLoading }: Props) {
   const [activeTab, setActiveTab] = useState<Tab>('overview');
   const [activeDayIdx, setActiveDayIdx] = useState(0);
   const [activeStopKey, setActiveStopKey] = useState<ActivityKey | null>(null);
@@ -537,6 +539,8 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
           </a>
         )}
 
+        {renderStopFooter && activity.id && renderStopFooter({ id: activity.id, name: activity.name })}
+
         {/* Inline feedback comment box */}
         {isOpen && (
           <div className="mt-3 pt-3 border-t border-border/50 space-y-2">
@@ -672,6 +676,8 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             )}
           </div>
         </div>
+
+        {renderStopFooter && dining.id && renderStopFooter({ id: dining.id, name: dining.name })}
 
         {isOpen && (
           <div className="mt-3 pt-3 border-t border-border/50 space-y-2">

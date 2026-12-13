@@ -61,6 +61,26 @@ export type LinkHeader = {
 
 export type ChangelogEntry = { changeType: string | null; summary: string; reason: string };
 
+export type Sentiment = "love" | "mostly_good" | "needs_changes";
+export type Reaction = "love" | "fine" | "not_for_me";
+export type ReactionReason = "too_pricey" | "not_my_vibe" | "timing" | "been_there";
+export type VibeKey = "food" | "culture" | "outdoors" | "nightlife" | "downtime";
+export type VibeDirection = "more" | "just_right" | "less";
+
+export type StopReaction = { reaction: Reaction; reasons: ReactionReason[]; note: string | null };
+
+/** This person's own feedback on the version they're looking at. Never anyone else's. */
+export type MyFeedback = {
+  overall: { sentiment: Sentiment; note: string | null } | null;
+  vibes: Partial<Record<VibeKey, VibeDirection>>;
+  stops: Record<string, StopReaction>;
+};
+
+/** Who has weighed in (first names) out of everyone who has joined. No content. */
+export type Participation = { weighedIn: number; joined: number; names: string[] };
+
+export type FeedbackState = { mine: MyFeedback; status: Participation };
+
 /** The plan, as someone who has joined with a first name sees it. */
 export type JoinedView = {
   trip: LinkHeader & { preferences: SharedTripPreferences };
@@ -73,6 +93,11 @@ export type JoinedView = {
   };
   versions: { number: number; publishedAt: string | null }[];
   me: { name: string };
+  feedback: FeedbackState & {
+    /** False on an earlier version: feedback goes on the latest only. */
+    open: boolean;
+    vibeSections: { key: VibeKey; examples: string[] }[];
+  };
 };
 
 /** Before joining the server sends only whose trip it is, where and when: the
@@ -94,6 +119,20 @@ export const viewLink = (token: string, version?: number) =>
 
 export const joinLink = (token: string, name: string) =>
   post<JoinedView>("trip-link", { action: "join", token, name }, inviteeHeaders());
+
+export const sendOverall = (token: string, sentiment: Sentiment, note: string | null) =>
+  post<FeedbackState>("trip-link", { action: "overall", token, sentiment, note }, inviteeHeaders());
+
+export const sendVibes = (token: string, vibes: Partial<Record<VibeKey, VibeDirection>>) =>
+  post<FeedbackState>("trip-link", { action: "vibes", token, vibes }, inviteeHeaders());
+
+/** A null reaction takes the reaction back. */
+export const sendReaction = (
+  token: string,
+  stopId: string,
+  reaction: Reaction | null,
+  details: { reasons?: ReactionReason[]; note?: string | null } = {},
+) => post<FeedbackState>("trip-link", { action: "react", token, stopId, reaction, ...details }, inviteeHeaders());
 
 export type CoverInfo = { imageUrl: string; attributions: { displayName: string; uri?: string }[] };
 

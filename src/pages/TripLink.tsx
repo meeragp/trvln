@@ -8,8 +8,9 @@ import { sanitizeDeep } from "@/lib/share";
 import { isRenderableItinerary } from "@/lib/itineraryEdit";
 import {
   coverInfo, isFeedbackToken, isJoined, joinLink, viewLink,
-  type CoverInfo, type JoinedView, type LinkView,
+  type CoverInfo, type FeedbackState, type JoinedView, type LinkView,
 } from "@/lib/groupFeedback";
+import { StopReactionBar, TakeCard } from "@/components/InviteeFeedback";
 import type { LockedNote } from "@/components/StructuredItinerary";
 import type { ItineraryData } from "@/types/itinerary";
 
@@ -42,8 +43,8 @@ const lockedNoteFor = (organizer: string | null): LockedNote => {
 
 // A theme someone shared for feedback, as their friends see it: mobile first,
 // no account. The visitor gives a first name once (remembered on this device)
-// before the server sends any of the plan, then sees it and, from M2, says
-// what they think.
+// before the server sends any of the plan, then sees it and says what they
+// think: an overall take, a vibe check, and reactions on single stops.
 export default function TripLink() {
   const { token } = useParams<{ token: string }>();
   const [state, setState] = useState<LoadState>({ status: "loading" });
@@ -123,6 +124,10 @@ export default function TripLink() {
 
   const { view } = state;
   const organizer = view.trip.organizerName;
+  const setFeedback = (next: FeedbackState) =>
+    setState(s => (s.status === "ready"
+      ? { ...s, view: { ...s.view, feedback: { ...s.view.feedback, mine: next.mine, status: next.status } } }
+      : s));
 
   return (
     <Shell>
@@ -132,16 +137,31 @@ export default function TripLink() {
         {state.status === "gated" ? (
           <>
             <section className="relative z-10 mx-3 -mt-5 rounded-3xl bg-card px-5 pt-6 pb-5 shadow-medium">
-              <JoinForm token={token!} organizer={organizer} onJoined={joined => setState(toState(sanitizeDeep(joined)))} />
+              <JoinForm token={token!} onJoined={joined => setState(toState(sanitizeDeep(joined)))} />
             </section>
             <HowItWorks organizer={organizer} />
           </>
         ) : (
           <>
-            <section className="px-5 pt-5 pb-5">
-              <p className="text-base text-foreground">Hi {state.view.me.name}. Have a look at the plan below.</p>
-            </section>
+            {state.view.feedback.open ? (
+              <TakeCard
+                key={state.view.version.number}
+                token={token!}
+                organizer={organizer}
+                name={state.view.me.name}
+                feedback={state.view.feedback}
+                vibeSections={state.view.feedback.vibeSections}
+                onChange={setFeedback}
+              />
+            ) : (
+              <section className="relative z-10 mx-3 -mt-5 rounded-3xl bg-card px-5 py-5 shadow-medium">
+                <p className="text-base text-foreground">
+                  This is an earlier version. Feedback goes on the latest one.
+                </p>
+              </section>
+            )}
 
+            <h2 className="px-5 pt-8 pb-3 font-display text-2xl text-foreground">The plan</h2>
             <VersionBar view={state.view} onPick={setVersion} />
 
             <div
@@ -157,6 +177,15 @@ export default function TripLink() {
                   tripPreferences={state.view.trip.preferences}
                   readOnly
                   lockedNote={lockedNoteFor(organizer)}
+                  renderStopFooter={state.view.feedback.open ? stop => (
+                    <StopReactionBar
+                      token={token!}
+                      stopId={stop.id}
+                      stopName={stop.name}
+                      current={state.view.feedback.mine.stops[stop.id]}
+                      onChange={setFeedback}
+                    />
+                  ) : undefined}
                 />
               </div>
             </div>
@@ -263,9 +292,8 @@ function Shell({ children }: { children: React.ReactNode }) {
   );
 }
 
-function JoinForm({ token, organizer, onJoined }: {
+function JoinForm({ token, onJoined }: {
   token: string;
-  organizer: string | null;
   onJoined: (view: JoinedView) => void;
 }) {
   const [name, setName] = useState("");
@@ -291,9 +319,6 @@ function JoinForm({ token, organizer, onJoined }: {
       <label htmlFor="first-name" className="block font-display text-[28px] leading-tight text-foreground">
         What's your first name?
       </label>
-      <p className="mt-1 text-sm text-muted-foreground">
-        {organizer ? `So ${organizer} knows who said what.` : "So the organizer knows who said what."} No account, no app.
-      </p>
       <Input
         id="first-name"
         value={name}

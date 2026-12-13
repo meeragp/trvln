@@ -5,8 +5,8 @@ import { supabaseFeedbackStore } from "../_shared/feedbackStore.ts";
 import { hashDeviceToken, isDeviceToken } from "../_shared/shareLink.ts";
 import { handleTripLink } from "../_shared/tripLink.ts";
 
-// The invitee's side of a feedback link: open it, enter a first name, and (from
-// M2) give feedback. No account: the invitee is the device token their browser
+// The invitee's side of a feedback link: open it, enter a first name, and give
+// feedback. No account: the invitee is the device token their browser
 // sends in x-device-token, stored only as a hash. All logic, and every privacy
 // rule, is in _shared/tripLink.ts.
 
@@ -26,6 +26,13 @@ const RequestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("view"), token: Token, version: z.number().int().min(1).max(10_000).optional() }),
   z.object({ action: z.literal("join"), token: Token, name: z.string().max(200) }),
   z.object({ action: z.literal("preview"), token: Token }),
+  // Feedback: values are checked against the plan in the handler; here only shape and size.
+  z.object({ action: z.literal("overall"), token: Token, sentiment: z.string().max(40), note: z.string().max(2000).nullable().optional() }),
+  z.object({ action: z.literal("vibes"), token: Token, vibes: z.record(z.string().max(40), z.string().max(40)) }),
+  z.object({
+    action: z.literal("react"), token: Token, stopId: z.string().max(40), reaction: z.string().max(40).nullable(),
+    reasons: z.array(z.string().max(40)).max(10).optional(), note: z.string().max(2000).nullable().optional(),
+  }),
 ]);
 
 serve(async (req) => {

@@ -49,6 +49,45 @@ export interface ParticipantRow {
   last_seen_at: string;
 }
 
+export type Sentiment = "love" | "mostly_good" | "needs_changes";
+export type Reaction = "love" | "fine" | "not_for_me";
+export type ReactionReason = "too_pricey" | "not_my_vibe" | "timing" | "been_there";
+
+export interface OverallRow {
+  participant_id: string;
+  trip_version_id: string;
+  sentiment: Sentiment;
+  note: string | null;
+  updated_at: string;
+}
+
+export interface VibeRow {
+  participant_id: string;
+  trip_version_id: string;
+  vibe_key: string;
+  direction: "more" | "just_right" | "less";
+  updated_at: string;
+}
+
+export interface StopReactionRow {
+  participant_id: string;
+  trip_version_id: string;
+  stop_id: string;
+  reaction: Reaction;
+  reasons: ReactionReason[];
+  note: string | null;
+  updated_at: string;
+}
+
+/** One participant's feedback on one version. */
+export interface MyFeedback {
+  overall: OverallRow | null;
+  vibes: VibeRow[];
+  stops: StopReactionRow[];
+}
+
+type Written<T> = Omit<T, "updated_at">;
+
 export const EVENT_NAMES = [
   "trip_shared", "link_opened", "participant_joined", "overall_submitted",
   "vibe_submitted", "stop_reacted", "summary_viewed", "revision_requested",
@@ -186,6 +225,55 @@ export function supabaseFeedbackStore(db: Client): FeedbackStore {
       return count ?? 0;
     },
 
+    async getMyFeedback(participantId, versionId) {
+      const by = (table: string) =>
+        db.from(table).select("*").eq("participant_id", participantId).eq("trip_version_id", versionId);
+      const [overall, vibes, stops] = await Promise.all([
+        one(by("feedback_overall").maybeSingle()),
+        one(by("feedback_vibe")),
+        one(by("feedback_stop")),
+      ]);
+      return {
+        overall: (overall ?? null) as OverallRow | null,
+        vibes: (vibes ?? []) as VibeRow[],
+        stops: (stops ?? []) as StopReactionRow[],
+      };
+    },
+    async upsertOverall(row) {
+      const { error } = await db.from("feedback_overall")
+        .upsert({ ...row, updated_at: new Date().toISOString() }, { onConflict: "participant_id,trip_version_id" });
+      if (error) throw new Error(error.message);
+    },
+    async replaceVibes(participantId, versionId, rows) {
+      const keep = rows.map(r => r.vibe_key);
+      let del = db.from("feedback_vibe").delete().eq("participant_id", participantId).eq("trip_version_id", versionId);
+      if (keep.length) del = del.not("vibe_key", "in", `(${keep.join(",")})`);
+      const { error: delError } = await del;
+      if (delError) throw new Error(delError.message);
+      if (!rows.length) return;
+      const now = new Date().toISOString();
+      const { error } = await db.from("feedback_vibe")
+        .upsert(rows.map(r => ({ ...r, updated_at: now })), { onConflict: "participant_id,trip_version_id,vibe_key" });
+      if (error) throw new Error(error.message);
+    },
+    async upsertStopReaction(row) {
+      const { error } = await db.from("feedback_stop")
+        .upsert({ ...row, updated_at: new Date().toISOString() }, { onConflict: "participant_id,trip_version_id,stop_id" });
+      if (error) throw new Error(error.message);
+    },
+    async deleteStopReaction(participantId, versionId, stopId) {
+      const { error } = await db.from("feedback_stop").delete()
+        .eq("participant_id", participantId).eq("trip_version_id", versionId).eq("stop_id", stopId);
+      if (error) throw new Error(error.message);
+    },
+    async listWeighedIn(versionId) {
+      const rows = await one(db.from("feedback_overall")
+        .select("participant_id, created_at, participants(display_name)")
+        .eq("trip_version_id", versionId)
+        .order("created_at", { ascending: true }));
+      return ((rows ?? []) as { participant_id: string; participants: { display_name: string } | null }[])
+        .map(r => ({ participant_id: r.participant_id, display_name: r.participants?.display_name ?? "" }));
+    },
     // Instrumentation must never break the action it records.
     async logEvent(event) {
       try {
