@@ -1,7 +1,18 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
-    { "source": "/t/:token", "destination": "/api/trip-preview?token=:token" },
+    {
+      "source": "/t/:token",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": "(?i).*(bot|crawler|spider|facebookexternalhit|facebot|whatsapp|slack|discord|telegram|linkedin|skype|embedly|iframely|vkshare|pinterest|snapchat|viber|preview).*"
+        }
+      ],
+      "missing": [{ "type": "query", "key": "app" }],
+      "destination": "/api/trip-preview?token=:token"
+    },
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ]
 }
