@@ -4,6 +4,7 @@ import { Lock } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { ItineraryOutput } from "@/components/ItineraryOutput";
 import { ItinerarySwitcher } from "@/components/ItinerarySwitcher";
+import { TripCompare } from "@/components/TripCompare";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { isShareToken, normalizeSharedTrip, type SharedTrip as SharedTripData } from "@/lib/share";
@@ -24,6 +25,7 @@ export default function SharedTrip() {
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [activeVariant, setActiveVariant] = useState(0);
   const [showLockedInfo, setShowLockedInfo] = useState(false);
+  const [comparing, setComparing] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -125,15 +127,37 @@ export default function SharedTrip() {
           </div>
 
           {trip.variants.length > 1 && (
-            <ItinerarySwitcher
+            <div className="space-y-3">
+              <div className="flex justify-end">
+                <button
+                  onClick={() => setComparing(c => !c)}
+                  aria-pressed={comparing}
+                  className="text-sm font-medium text-primary underline underline-offset-4 hover:text-foreground transition-colors"
+                >
+                  {comparing ? "Back to one trip" : "Compare side by side"}
+                </button>
+              </div>
+              <ItinerarySwitcher
+                variants={switcherVariants}
+                activeIndex={activeVariant}
+                onSelect={(i) => { setComparing(false); setActiveVariant(i); }}
+                loadingVariants={{}}
+                noneActive={comparing}
+              />
+            </div>
+          )}
+
+          {comparing && trip.variants.length > 1 && (
+            <TripCompare
               variants={switcherVariants}
-              activeIndex={activeVariant}
-              onSelect={setActiveVariant}
               loadingVariants={{}}
+              onOpen={(i) => { setComparing(false); setActiveVariant(i); }}
+              readOnly
             />
           )}
 
           <div
+            hidden={comparing && trip.variants.length > 1}
             className="bg-card rounded-2xl shadow-medium"
             style={{ '--itinerary-sticky-top': '57px' } as CSSProperties}
           >

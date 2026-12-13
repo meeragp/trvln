@@ -1,0 +1,97 @@
+import { deepStrictEqual as assertEquals, ok as assert } from "node:assert/strict";
+import { CostTracker } from "./costs.ts";
+import { findPlacePhotos, namesMatch, pickPhoto, pickPlace, toPlacePhoto } from "./placePhotos.ts";
+
+const photo = (id: string, w = 1600, h = 1000, by = "Ana") => ({
+  name: `places/P/photos/${id}`,
+  widthPx: w,
+  heightPx: h,
+  authorAttributions: [{ displayName: by, uri: "https://maps.google.com/maps/contrib/1" }],
+});
+
+Deno.test("namesMatch: shares a real word with the place part of the query", () => {
+  assert(namesMatch("Laguna Miscanti, Antofagasta, Chile", "Laguna Miscanti"));
+  assert(namesMatch("El Tatio Geysers, Chile", "Geysers del Tatio"));
+  // Filler words alone are not a match.
+  assert(!namesMatch("Valle de la Luna, Chile", "Parque de la Ciudad"));
+  assert(!namesMatch("Isla Incahuasi, Bolivia", "Hostal Los Andes"));
+});
+
+Deno.test("pickPlace: skips businesses named after the sight", () => {
+  const places = [
+    { id: "agency", displayName: { text: "Valle de la Luna Tours" }, types: ["travel_agency", "point_of_interest"], photos: [photo("a")] },
+    { id: "hotel", displayName: { text: "Hotel Valle de la Luna" }, primaryType: "hotel", photos: [photo("b")] },
+    { id: "sight", displayName: { text: "Valle de la Luna" }, types: ["tourist_attraction"], photos: [photo("c")] },
+  ];
+  assertEquals(pickPlace(places, "Valle de la Luna, San Pedro de Atacama, Chile")?.id, "sight");
+});
+
+Deno.test("pickPlace: trusts Google's top answer under another language's name only when it is a sight", () => {
+  const sight = { id: "trains", displayName: { text: "Cementerio de Trenes" }, types: ["tourist_attraction"], photos: [photo("t")] };
+  assertEquals(pickPlace([sight], "Train cemetery, Uyuni, Bolivia")?.id, "trains");
+  // The same name mismatch further down the list is not trusted...
+  const other = { id: "museum", displayName: { text: "Museo Ferroviario" }, types: ["museum"], photos: [photo("m")] };
+  assertEquals(pickPlace([{ id: "x", displayName: { text: "Uyuni" }, types: ["locality"], photos: [] }, other], "Train cemetery, Uyuni"), null);
+  // ...nor a top answer that is not a sight.
+  assertEquals(pickPlace([{ id: "road", displayName: { text: "Ruta 5" }, types: ["route"], photos: [photo("r")] }], "Train cemetery, Uyuni"), null);
+});
+
+Deno.test("pickPlace: a place without photos is passed over", () => {
+  const places = [
+    { id: "bare", displayName: { text: "Laguna Colorada" }, types: ["natural_feature"], photos: [] },
+    { id: "full", displayName: { text: "Laguna Colorada" }, types: ["natural_feature"], photos: [photo("f")] },
+  ];
+  assertEquals(pickPlace(places, "Laguna Colorada, Bolivia")?.id, "full");
+});
+
+Deno.test("pickPhoto: prefers the first landscape photo among the first few", () => {
+  assertEquals(pickPhoto([photo("tall", 800, 1200), photo("square", 1000, 1000), photo("wide", 1600, 900)])?.name, "places/P/photos/wide");
+  assertEquals(pickPhoto([photo("tall", 800, 1200)])?.name, "places/P/photos/tall");
+  assertEquals(pickPhoto([]), null);
+});
+
+Deno.test("toPlacePhoto: keeps the credit and refuses anything but a photo name", () => {
+  const place = { id: "P" };
+  assertEquals(toPlacePhoto(place, photo("ok")), {
+    name: "places/P/photos/ok",
+    placeId: "P",
+    width: 1600,
+    height: 1000,
+    attributions: [{ displayName: "Ana", uri: "https://maps.google.com/maps/contrib/1" }],
+  });
+  assertEquals(toPlacePhoto(place, { name: "https://evil.example/x.jpg" }), null);
+});
+
+Deno.test("findPlacePhotos: searches each place once, biased to the trip, and counts the cost", async () => {
+  const seen: { query: string; bias: unknown; mask: string | null }[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = ((_url: string, init: RequestInit) => {
+    const body = JSON.parse(init.body as string);
+    seen.push({ query: body.textQuery, bias: body.locationBias, mask: new Headers(init.headers).get("X-Goog-FieldMask") });
+    const places = body.textQuery.startsWith("Nowhere")
+      ? []
+      : [{ id: "S", displayName: { text: body.textQuery.split(",")[0] }, types: ["tourist_attraction"], photos: [photo("p")] }];
+    return Promise.resolve(new Response(JSON.stringify({ places })));
+  }) as typeof fetch;
+  try {
+    const costs = new CostTracker();
+    const out = await findPlacePhotos(
+      ["Laguna Miscanti, Chile", "Laguna Miscanti, Chile", "Nowhere Special"],
+      { apiKey: "k", near: { lat: -23.7, lng: -67.8 }, deadline: Date.now() + 5_000, costs },
+    );
+    assertEquals(seen.length, 2);
+    assert(seen[0].mask?.includes("places.photos"));
+    assertEquals(seen[0].bias, { circle: { center: { latitude: -23.7, longitude: -67.8 }, radius: 50_000 } });
+    assertEquals(out.get("Laguna Miscanti, Chile")?.name, "places/P/photos/p");
+    assertEquals(out.get("Nowhere Special"), null);
+    // Two Text Searches at the Pro tier.
+    assertEquals(costs.summary().by_phase.trip_photos, 0.07);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+Deno.test("findPlacePhotos: no key, no searches", async () => {
+  const out = await findPlacePhotos(["Machu Picchu"], { apiKey: undefined, deadline: Date.now() + 1_000 });
+  assertEquals(out.size, 0);
+});

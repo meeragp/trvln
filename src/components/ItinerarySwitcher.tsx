@@ -1,26 +1,47 @@
+import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 import { Loader2 } from "lucide-react";
 import type { ItineraryVariant } from "@/pages/Index";
+import { TripPhoto } from "@/components/TripPhoto";
+import { coverPhoto, momentsFor, variantPlace } from "@/lib/tripPictures";
 
 interface ItinerarySwitcherProps {
   variants: ItineraryVariant[];
   activeIndex: number;
   onSelect: (index: number) => void;
   loadingVariants: Record<string, boolean>;
+  // In the side-by-side view no single trip is open, so none is marked.
+  noneActive?: boolean;
 }
 
-export function ItinerarySwitcher({ 
-  variants, 
-  activeIndex, 
+/** One card per trip option: a photo of its signature moment, its name and
+ *  where it goes. A trip not written yet shows its tagline in place of the
+ *  photo. */
+export function ItinerarySwitcher({
+  variants,
+  activeIndex,
   onSelect,
-  loadingVariants 
+  loadingVariants,
+  noneActive,
 }: ItinerarySwitcherProps) {
+  // On a phone the cards scroll sideways: keep the open trip's card in view.
+  const rowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = rowRef.current;
+    const card = row?.children[activeIndex] as HTMLElement | undefined;
+    if (!row || !card || row.scrollWidth <= row.clientWidth) return;
+    row.scrollTo?.({ left: card.offsetLeft - row.offsetLeft, behavior: "smooth" });
+  }, [activeIndex]);
+
   return (
-    <div className="flex gap-2.5 overflow-x-auto pb-1" style={{ scrollbarWidth: 'none' }}>
+    <div ref={rowRef} className="flex gap-2.5 overflow-x-auto pb-1 snap-x md:grid md:grid-cols-3 md:overflow-visible" style={{ scrollbarWidth: 'none' }}>
       {variants.map((variant, index) => {
-        const isActive = index === activeIndex;
+        const isActive = !noneActive && index === activeIndex;
         const isLoading = loadingVariants[variant.id];
         const hasContent = variant.content.length > 0;
+        const place = variantPlace(variant);
+        const cover = coverPhoto(variant.structuredData);
+        const coverAlt = momentsFor(variant.structuredData)?.find(m => m.photo === cover)?.title ?? place;
 
         return (
           <button
@@ -28,20 +49,39 @@ export function ItinerarySwitcher({
             onClick={() => onSelect(index)}
             aria-pressed={isActive}
             className={cn(
-              "flex-1 min-w-fit flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl text-[15px] font-medium border transition-colors whitespace-nowrap",
+              "group flex w-[72%] shrink-0 snap-start flex-col overflow-hidden rounded-xl border bg-card text-left transition-colors md:w-auto",
               isActive
-                ? "bg-foreground text-background border-foreground"
-                : "bg-transparent text-foreground border-input hover:border-foreground"
+                ? "border-foreground ring-1 ring-foreground"
+                : "border-input hover:border-foreground"
             )}
           >
-            <span className="text-base leading-none">{variant.emoji}</span>
-            <span className="truncate">{variant.name}</span>
-            {isLoading && (
-              <Loader2 className="w-3 h-3 animate-spin shrink-0" />
-            )}
-            {!isLoading && hasContent && !isActive && (
-              <span aria-label="Ready" className="w-2 h-2 bg-marigold shrink-0" />
-            )}
+            <TripPhoto
+              photo={cover}
+              alt={coverAlt}
+              width={800}
+              credit={false}
+              className="h-28 w-full md:h-36"
+              fallback={
+                <div className="flex h-28 w-full items-center bg-accent px-4 md:h-36">
+                  {isLoading ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+                  ) : (
+                    <p className="text-sm leading-snug text-muted-foreground line-clamp-3">{variant.tagline}</p>
+                  )}
+                </div>
+              }
+            />
+            <div className="flex flex-col gap-0.5 px-3.5 py-3">
+              <span className="flex items-center gap-2 text-[15px] font-medium text-foreground">
+                <span className="text-base leading-none">{variant.emoji}</span>
+                <span className="truncate">{variant.name}</span>
+                {isLoading && hasContent && <Loader2 className="ml-auto h-3 w-3 shrink-0 animate-spin" />}
+                {!isLoading && hasContent && !isActive && (
+                  <span aria-label="Ready" className="ml-auto h-2 w-2 shrink-0 bg-marigold" />
+                )}
+              </span>
+              {place && <span className="truncate text-[13px] text-muted-foreground">{place}</span>}
+            </div>
           </button>
         );
       })}
