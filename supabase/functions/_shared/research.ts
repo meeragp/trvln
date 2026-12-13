@@ -47,7 +47,7 @@ export type SharedResearch = {
 
 const PERPLEXITY_STAGGER_MS = 1500;
 
-// Helper function to call Perplexity for grounded web search.
+// Grounded web search through Perplexity's Agent API (see runPerplexityQuery).
 //
 // Every query is retried on 429. All six searches fire at once, and Perplexity
 // rate-limits the burst: production logs showed one query succeeding and five
@@ -59,7 +59,7 @@ export async function searchWithPerplexity(
   query: string,
   apiKey: string,
   label = "search",
-): Promise<{ content: string; citations: string[]; usage?: Record<string, unknown> }> {
+): Promise<{ content: string; citations: string[]; usage?: Record<string, unknown>; model?: string }> {
   const maxAttempts = 4;
   let retryAfterMs = 0;
 
@@ -84,32 +84,124 @@ export async function searchWithPerplexity(
   return { content: '', citations: [] };
 }
 
+// Perplexity's Agent API. Sonar chat completions (`model: "sonar"`) was
+// retired on 2026-09-27; Perplexity kept old requests running by converting
+// them behind the scenes, which left the model, the citations and the price
+// outside our control. `effort` names a configuration Perplexity updates over
+// time; every response reports the version that ran (e.g. "low@2026-11-11.0"),
+// and that is logged.
+//
+// Why `low` and not `fast`, Perplexity's stated replacement for Sonar: `fast`
+// runs one search and answers from whatever came back. In a blind comparison
+// against Sonar on real trip queries (Dec 2026, judged in both orders), `fast`
+// lost 14 of 16 — thin, generic answers that leaned on tour listings and said
+// "the results did not include" where Sonar named places. `low` searches again
+// when the first results are thin; it won 12 of 16, scoring higher on
+// specificity, fit and reliability, at about Sonar's price (~$0.009 a query).
+// It is slower: 19-28s a query against Sonar's ~12s.
+const PERPLEXITY_AGENT_URL = 'https://api.perplexity.ai/v1/agent';
+const PERPLEXITY_EFFORT = 'low';
+
+// Our instructions replace the effort level's own system prompt, so the parts
+// of it the research depends on are restated at the end: search first, and
+// number the citations, because the itinerary prompt lists the sources by
+// number and the markers have to point at the right one. The last paragraph
+// asks for breadth: without it, answers named three to five places to stay
+// where Sonar named eight or more, and left out rental prices no source
+// stated, and lost accommodation to Sonar in 8 of 12 blind comparisons.
+export const RESEARCH_INSTRUCTIONS = `You are a travel research assistant. Provide specific, detailed recommendations with exact names of restaurants, hotels, tours, and activities. When researching places to stay, cover both hotels and vacation rentals (whole apartments and houses of the kind listed on Airbnb and VRBO), prioritize options within the specified price range, and include nightly rates. Recommend places to stay only in neighborhoods that are safe for visitors, including walking back after dark, and say plainly which areas have a reputation for crime or are best avoided as a base. If most options exceed the budget, explicitly note this and suggest alternatives. Include price ranges when available. Be comprehensive but concise.\n\nWhen a query carries a SOURCING instruction, treat it as part of the question rather than as advice. It asks you to attribute, not to search anywhere in particular — search as you normally would, then say where each answer came from. Where it asks you to check a published schedule, fee or rule against first-hand accounts, report both and say plainly when they disagree — a discrepancy is a finding, not something to average away. Never present a fact you found in one place as though it were corroborated, and say when you could not find something at all rather than substituting the nearest thing you could find.
+
+Search the web before answering. Each web search call can carry several short keyword queries. When the first results are thin on what the question asks for (named places, prices, hours, booking), search again with more specific queries before you answer. Do not answer from memory when the search can tell you.
+
+Cite sources inline: after each sentence that uses information from the search results, put the number of the result it came from in square brackets, like [1] or [1][2], with no space before the bracket. Cite only a result that supports the statement. Do not add a separate references section.
+
+The answer feeds a trip planner that needs more options than it will use. For each kind of place the question asks for (places to stay, restaurants, things to do), name at least eight distinct, specific options that fit the question, across its price range and areas, not just the top few; when the first results name only a handful, search again for more. Where the question asks for a price and the results give none, give the typical range for that kind of place and area, marked as an estimate, rather than leaving it out.`;
+
+type AgentSearchResult = { id?: unknown; url?: unknown };
+type AgentOutputItem = {
+  type?: string;
+  results?: AgentSearchResult[];
+  content?: { type?: string; text?: unknown }[];
+};
+
+/** The answer, its sources and usage from an Agent API response. Citations
+ *  are the search results' URLs ordered by result id, and the answer's [n]
+ *  markers are renumbered to match, so [n] is always citations[n - 1]; a
+ *  marker that points at no result is dropped. */
+export function readAgentResponse(data: unknown): {
+  content: string;
+  citations: string[];
+  usage?: Record<string, unknown>;
+  model: string;
+  effort?: string;
+} {
+  const d = (data ?? {}) as {
+    output?: unknown; output_text?: unknown; usage?: Record<string, unknown> | null;
+    model?: unknown; effort?: unknown;
+  };
+  const output: AgentOutputItem[] = Array.isArray(d.output) ? d.output : [];
+
+  const urlById = new Map<number, string>();
+  for (const item of output) {
+    if (item?.type !== 'search_results' || !Array.isArray(item.results)) continue;
+    for (const r of item.results) {
+      if (typeof r?.id === 'number' && Number.isInteger(r.id) && typeof r.url === 'string' && r.url && !urlById.has(r.id)) {
+        urlById.set(r.id, r.url);
+      }
+    }
+  }
+  const ids = [...urlById.keys()].sort((a, b) => a - b);
+  const numberFor = new Map(ids.map((id, i) => [id, i + 1]));
+
+  let text = output
+    .filter(item => item?.type === 'message' && Array.isArray(item.content))
+    .flatMap(item => item.content!)
+    .filter(part => typeof part?.text === 'string' && (part.type === undefined || part.type === 'output_text'))
+    .map(part => part.text as string)
+    .join('');
+  if (!text && typeof d.output_text === 'string') text = d.output_text;
+
+  // [12] but not a markdown link's [12](...)
+  const content = text.replace(/\[(\d+)\](?!\()/g, (_m, n: string) => {
+    const to = numberFor.get(Number(n));
+    return to ? `[${to}]` : '';
+  });
+
+  return {
+    content,
+    citations: ids.map(id => urlById.get(id)!),
+    usage: d.usage ?? undefined,
+    model: typeof d.model === 'string' && d.model ? d.model : PERPLEXITY_EFFORT,
+    effort: typeof d.effort === 'string' ? d.effort : undefined,
+  };
+}
+
 async function runPerplexityQuery(
   query: string,
   apiKey: string,
   label: string,
 ): Promise<
-  | { ok: true; value: { content: string; citations: string[]; usage?: Record<string, unknown> } }
+  | { ok: true; value: { content: string; citations: string[]; usage?: Record<string, unknown>; model: string } }
   | { ok: false; retryable: boolean; retryAfterMs?: number }
 > {
   try {
     console.log("Perplexity search query:", query);
 
-    const response = await fetch('https://api.perplexity.ai/chat/completions', {
+    const response = await fetch(PERPLEXITY_AGENT_URL, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'sonar',
-        messages: [
-          { 
-            role: 'system', 
-            content: 'You are a travel research assistant. Provide specific, detailed recommendations with exact names of restaurants, hotels, tours, and activities. When researching places to stay, cover both hotels and vacation rentals (whole apartments and houses of the kind listed on Airbnb and VRBO), prioritize options within the specified price range, and include nightly rates. Recommend places to stay only in neighborhoods that are safe for visitors, including walking back after dark, and say plainly which areas have a reputation for crime or are best avoided as a base. If most options exceed the budget, explicitly note this and suggest alternatives. Include price ranges when available. Be comprehensive but concise.\n\nWhen a query carries a SOURCING instruction, treat it as part of the question rather than as advice. It asks you to attribute, not to search anywhere in particular — search as you normally would, then say where each answer came from. Where it asks you to check a published schedule, fee or rule against first-hand accounts, report both and say plainly when they disagree — a discrepancy is a finding, not something to average away. Never present a fact you found in one place as though it were corroborated, and say when you could not find something at all rather than substituting the nearest thing you could find.'
-          },
-          { role: 'user', content: query }
-        ],
+        effort: PERPLEXITY_EFFORT,
+        instructions: RESEARCH_INSTRUCTIONS,
+        input: query,
+        // Merges into the effort level's own web_search settings (Fast Search
+        // stays on): 20 results instead of its default 10, for the breadth above.
+        tools: [{ type: 'web_search', max_results: 20 }],
+        // Nothing reads a response back later; don't keep it on Perplexity's side.
+        store: false,
       }),
     });
 
@@ -132,14 +224,18 @@ async function runPerplexityQuery(
     }
 
     const data = await response.json();
-    return {
-      ok: true,
-      value: {
-        content: data.choices?.[0]?.message?.content || '',
-        citations: data.citations || [],
-        usage: data.usage,
-      },
-    };
+    // A run can fail after the HTTP response started (status "failed", with
+    // an error object); an "incomplete" run still carries a usable answer.
+    if (data?.status === 'failed' || (data?.error && !Array.isArray(data?.output))) {
+      console.error(`Perplexity run failed (${label}):`, JSON.stringify(data?.error ?? data?.status).slice(0, 300));
+      return { ok: false, retryable: true };
+    }
+    if (data?.status && data.status !== 'completed') {
+      console.warn(`[research] ${label} ended ${data.status}; using what it wrote`);
+    }
+    const read = readAgentResponse(data);
+    console.log(`[research] ${label}: ${read.effort ?? read.model}, ${read.citations.length} source(s), ${read.content.length} chars`);
+    return { ok: true, value: read };
   } catch (error) {
     console.error(`Perplexity search error (${label}):`, error);
     return { ok: false, retryable: true };
@@ -784,7 +880,7 @@ export async function runResearch(args: {
       const delay = (i + slot) * PERPLEXITY_STAGGER_MS;
       if (delay > 0) await new Promise(r => setTimeout(r, delay));
       return searchWithPerplexity(spec.query, args.perplexityKey, spec.key).then(r => {
-        if (r.usage) costs.addPerplexity(`research_${spec.key}`, "sonar", r.usage);
+        if (r.usage) costs.addPerplexity(`research_${spec.key}`, r.model ?? "openai/gpt-6-luna", r.usage);
         return r;
       });
     })));
@@ -883,7 +979,13 @@ export const RESEARCH_WAIT = {
   // still does not exist after this long belongs to a call that never started.
   startGraceMs: 5_000,
   readingTimeoutMs: 20_000,
-  readyTimeoutMs: 45_000,
+  // research-trip's searches take up to ~40s (six queries started 1.5s apart,
+  // each up to ~28s), more with a rate-limit retry. Giving up here makes the
+  // variant run every search again, which is slower than waiting; a failed
+  // research-trip marks its row as an error, which ends the wait at once.
+  // Not longer: a research-trip that dies without saying so costs this whole
+  // wait, then a full re-run, inside the same 150s request.
+  readyTimeoutMs: 60_000,
   // Variants opened much later still reuse the batch's research; past this
   // it is stale enough (closures, prices) to research again.
   maxAgeMs: 12 * 60 * 60 * 1000,

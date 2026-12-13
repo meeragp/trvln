@@ -32,15 +32,22 @@ const PRICE: Record<string, TokenPrice> = {
     inPerM: 0.10, outPerM: 0.50, cacheWritePerM: 0.125, cacheReadPerM: 0.01,
     longPrompt: { overPromptTokens: 100_000, inPerM: 0.50, outPerM: 2.50, cacheWritePerM: 0.625, cacheReadPerM: 0.05 },
   },
-  "sonar": { inPerM: 1.0, outPerM: 1.0 },
+  // Perplexity Agent API, `effort: "fast"`: GPT-6 Luna on the priority service
+  // tier, which bills 2x the listed $0.10 / $0.50. Used only when a response
+  // carries no cost of its own (Perplexity's usage.cost.total_cost wins).
+  // The fallback model, GPT-5.6 Luna, is listed $0.20 / $1.20, so 2x again.
+  "openai/gpt-6-luna": { inPerM: 0.20, outPerM: 1.00, cacheReadPerM: 0.02 },
+  "openai/gpt-5.6-luna": { inPerM: 0.40, outPerM: 2.40, cacheReadPerM: 0.04 },
   // Output includes thinking tokens on both.
   "gemini-4-hydrogen": { inPerM: 1.50, outPerM: 7.50 },
   "gemini-3.5-flash-lite": { inPerM: 0.30, outPerM: 2.50 },
 };
 
-// Perplexity bills a per-request search fee on top of tokens: $5 per 1,000
-// requests at the default "low" search context tier.
+// Perplexity Search API (/search): $5 per 1,000 requests, no tokens.
 const PERPLEXITY_REQUEST_FEE_USD = 0.005;
+// Agent API web_search with Fast Search, as `effort: "fast"` runs it: $1 per
+// 1,000 invocations, on top of the model's tokens.
+const PERPLEXITY_FAST_SEARCH_FEE_USD = 0.001;
 
 // Google Places API (New) Text Search at the Pro field tier (display name,
 // rating, review count, price level): $35 per 1,000 requests. No tokens —
@@ -109,26 +116,33 @@ export class CostTracker {
     });
   }
 
-  // Perplexity chat completion. Newer responses carry usage.cost.total_cost in
-  // dollars — when present it is the vendor's own number and wins over ours.
+  // Perplexity Agent API. usage.cost.total_cost is Perplexity's own figure,
+  // search fees included, and wins over ours when present. Without it the
+  // tokens are priced at the model's rate and each web search at the Fast
+  // Search fee.
   addPerplexity(phase: string, model: string, usage: Record<string, unknown> | undefined | null) {
-    const u = (usage ?? {}) as { prompt_tokens?: number; completion_tokens?: number; cost?: { total_cost?: number } };
+    const u = (usage ?? {}) as {
+      input_tokens?: number; output_tokens?: number;
+      input_tokens_details?: { cache_read_input_tokens?: number; cached_tokens?: number };
+      cost?: { total_cost?: number };
+      tool_calls_details?: Record<string, { invocation?: number }>;
+    };
+    const cacheRead = u.input_tokens_details?.cache_read_input_tokens ?? u.input_tokens_details?.cached_tokens ?? 0;
+    const tokens = {
+      // input_tokens counts cached tokens too; price them once, as cache reads.
+      inputTokens: Math.max(0, (u.input_tokens ?? 0) - cacheRead),
+      outputTokens: u.output_tokens ?? 0,
+      cacheWriteTokens: 0,
+      cacheReadTokens: cacheRead,
+    };
     const vendorTotal = typeof u.cost?.total_cost === "number" ? u.cost.total_cost : null;
     if (vendorTotal !== null) {
-      this.entries.push({
-        phase, vendor: "perplexity", model,
-        inputTokens: u.prompt_tokens ?? 0, outputTokens: u.completion_tokens ?? 0,
-        cacheWriteTokens: 0, cacheReadTokens: 0, requests: 1,
-        usd: round6(vendorTotal),
-      });
+      this.entries.push({ phase, vendor: "perplexity", model, ...tokens, requests: 1, usd: round6(vendorTotal) });
       return;
     }
-    this.push({
-      phase, vendor: "perplexity", model,
-      inputTokens: u.prompt_tokens ?? 0,
-      outputTokens: u.completion_tokens ?? 0,
-      cacheWriteTokens: 0, cacheReadTokens: 0, requests: 1,
-    }, PERPLEXITY_REQUEST_FEE_USD);
+    const searches = Object.values(u.tool_calls_details ?? {})
+      .reduce((n, t) => n + (typeof t?.invocation === "number" ? t.invocation : 0), 0);
+    this.push({ phase, vendor: "perplexity", model, ...tokens, requests: 1 }, searches * PERPLEXITY_FAST_SEARCH_FEE_USD);
   }
 
   // Perplexity Search API: raw results, no model, flat per-request pricing.
