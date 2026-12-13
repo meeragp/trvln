@@ -3,7 +3,7 @@ import type { ItineraryDay } from "@/types/itinerary";
 import {
   activityNoteKey, classifyAssumption, dedupeAssumptions, diningNoteKey, groupAssumptions,
   isInternalNote, namedPlaces, organizeAssumptions, periodNoteKey,
-  priceOnly, splitSentences, withoutDayLabel, withoutLogistics,
+  priceOnly, splitSentences, withoutDayLabel, withoutLogistics, coveredByBooking,
 } from "./assumptions";
 
 // A real Lake Tahoe trip's summary.assumptions, as generated.
@@ -281,5 +281,55 @@ describe("showing a note on its stop", () => {
       ] }])],
     });
     expect(o.byStop.get(diningNoteKey(0, 0, 1))).toEqual([note]);
+  });
+});
+
+// The Bookings tab of the second live Lake Tahoe trip.
+const TAHOE_BOOKINGS = [
+  { item: "Hotel Azure, South Lake Tahoe (4 nights, Days 1-4)" },
+  { item: "Tahoe City Inn, Tahoe City (3 nights, Days 5-7)" },
+  { item: "Sand Harbor vehicle entry reservation (Day 6)" },
+  { item: "Flights SFO to RNO (United nonstop)" },
+  { item: "Rental car at Reno-Tahoe Airport (RNO)" },
+];
+const TAHOE_AREAS = new Set(["lake", "tahoe", "south", "city"]);
+
+describe("coveredByBooking", () => {
+  it("drops notes that repeat a Bookings item", () => {
+    expect(coveredByBooking("Day 6: Reserve Sand Harbor vehicle entry for the 8 to 10:30 a.m. window or take the East Shore Express shuttle; verify both with Nevada State Parks before you go.", TAHOE_BOOKINGS, TAHOE_AREAS)).toBe(true);
+    expect(coveredByBooking("Day 1: Fly SFO to RNO and rent a car at the airport; a car is needed for trailheads, beaches and the move between shores.", TAHOE_BOOKINGS, TAHOE_AREAS)).toBe(true);
+  });
+
+  it("keeps notes that only share a place or a topic with one", () => {
+    for (const note of [
+      "Day 3 and Day 6: Park fees are about $10 per vehicle at D.L. Bliss and Emerald Bay, and $10 to $15 at Sand Harbor. Chimney Beach is reported at $12. These come from tourism sources, so verify before you go.",
+      "Lodging: July hotel rates in the budget range of $170 to $220 a night are tight, so expect midweek dates to be the only way to hit that target and some nights to run higher. Hotels beat whole rentals for two people on this budget.",
+      "South Lake Tahoe's July rates regularly exceed the $170–$220/night target — book the earliest available refundable rate and monitor for midweek drops.",
+      "Day 3: Rent a kayak from a local outfitter near Lester Beach and paddle self-guided; confirm availability and arrive early because D.L. Bliss parking fills.",
+    ]) expect(coveredByBooking(note, TAHOE_BOOKINGS, TAHOE_AREAS)).toBe(false);
+  });
+
+  // The first live trip's Bookings had "Sand Harbor timed-entry reservation
+  // (Day 7 kayak morning)"; these two notes are not that booking.
+  it("keeps a different booking at the same place, and a passing mention", () => {
+    const bookings = [{ item: "Sand Harbor timed-entry reservation (Day 7 kayak morning)" }];
+    expect(coveredByBooking("Day 7: Kayak rentals at Sand Harbor are operated by Clearly Tahoe Rentals — no 2026 prices were published at the time of research; confirm rates and availability directly with them and reserve as soon as possible for July.", bookings, TAHOE_AREAS)).toBe(false);
+    expect(coveredByBooking("Day 4: Sand Harbor parking can fill by 9 a.m. on summer weekends — the day is anchored at Chimney Beach and Secret Cove instead, which are quieter and free. If you want Sand Harbor, arrive at opening time and confirm Nevada State Parks' 2026 timed-entry reservation window before you go.", bookings, TAHOE_AREAS)).toBe(false);
+    expect(coveredByBooking("Day 7: Reserve the Sand Harbor timed entry the day slots open.", bookings, TAHOE_AREAS)).toBe(true);
+  });
+
+  it("needs the note to ask for a booking", () => {
+    expect(coveredByBooking("Sand Harbor vehicle entry closes when the lot is full.", TAHOE_BOOKINGS, TAHOE_AREAS)).toBe(false);
+  });
+
+  it("is applied when sorting a trip's notes", () => {
+    const reserve = "Day 4: Reserve Christy Hill for a Friday table.";
+    const o = organizeAssumptions({
+      summary: { destination: "Lake Tahoe", duration: "", recommendedDates: "", totalBudget: "", highlights: [], assumptions: [reserve, "Smoke can close trails on any day."] },
+      days: DAYS,
+      bookingChecklist: [{ item: "Christy Hill dinner reservation (Day 4)" }],
+    });
+    expect(o.byStop.size).toBe(0);
+    expect(o.summary.flatMap(g => g.items)).toEqual(["Smoke can close trails on any day."]);
   });
 });

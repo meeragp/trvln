@@ -237,7 +237,8 @@ function redactChecklist(items: unknown, tier: Tier): {
 const ASSUMPTION_RULES = `Each entry is one sentence the traveler can act on or has to accept, said once:
 - Say where it applies. A note about one stop or meal names the day ("Day 4") and the stop or restaurant exactly as the itinerary names it, so it can be shown beside that stop. A note about the whole trip (smoke, storms, prices across the trip) names no day.
 - Say what to do, not how the plan was researched. Never list places that were left out or why ("X showed conflicting hours and was excluded"), and never report that the research was thin. Say what the traveler should do instead: "Day 7 dinner is left open: eat at the airport or pack food for the drive."
-- Reservations, permits and tickets with a lead time belong in bookingChecklist. Put one here only for a condition the checklist cannot carry (a cancellation rule, a self-issued day permit).
+- Never tell the traveler to reserve, book, buy or rent anything. Every flight, stay, car, ticket, permit and reservation belongs in bookingChecklist, which another call writes; a note that repeats one is removed.
+- Never restate the itinerary: not the flight, the rental car, or what an activity is. A note adds a condition the plan does not state, such as "the D.L. Bliss lot fills by 9 a.m.".
 - One entry per caveat. Never restate the same parking limit, opening date or permit in other words.
 - Keep it to what changes what the traveler does: usually three to six entries, never a list of everything that could go wrong.`;
 

@@ -9,7 +9,7 @@
 //   - sorts what is left, the trip-wide notes, into groups to act on.
 // It runs on the client so saved trips benefit too.
 
-import type { ItineraryData } from "@/types/itinerary";
+import type { BookingItem, ItineraryData } from "@/types/itinerary";
 
 export type AssumptionGroupId = 'check' | 'book' | 'conditions' | 'costs' | 'notes';
 
@@ -228,6 +228,10 @@ export function namedPlaces(text: string): string[] {
           out.add(run[0]);
         }
         for (let n = 2; n <= run.length; n++) out.add(run.slice(0, n).join(' '));
+        // The first word of a sentence may be capitalised only for grammar
+        // ("Reserve Sand Harbor…", "Visit Emerald Bay…"), so the run without
+        // it is tried too.
+        if (runAtSentenceStart) for (let n = 3; n <= run.length; n++) out.add(run.slice(1, n).join(' '));
         run = [];
       };
       clause.trim().split(/\s+/).forEach((raw, wordIdx) => {
@@ -266,7 +270,53 @@ interface Stop { day: number; key: string; text: string; name: string }
 
 /** Split a trip's assumptions into trip-wide groups and notes placed on the
  *  stop, part of a day, or day they are about. */
-export function organizeAssumptions(data: Pick<ItineraryData, 'summary' | 'days'>): OrganizedAssumptions {
+// ── Notes the Bookings tab already covers ────────────────────────────────
+// Reservations belong in Bookings. The pass that writes the notes cannot see
+// the checklist (they are written side by side), so it sometimes repeats an
+// item: "Day 6: Reserve Sand Harbor vehicle entry…" beside the checklist's
+// "Sand Harbor vehicle entry reservation (Day 6)".
+
+// A note that tells the traveler to arrange something: the verbs, not the
+// nouns, so "confirm the reservation window" or "kayak rentals are run by…"
+// is not an instruction to book.
+const BOOKING_ACTION = /\b(reserve|reserving|book|buy|buying|purchase|rent|renting)\b|\bget (a|an|your) (permit|ticket|pass)/i;
+
+// Words every checklist item shares, which say nothing about which item it is.
+const BOOKING_FILLER = new Set([
+  'day', 'night', 'book', 'reserv', 'reservation', 'ahead', 'month', 'week', 'per', 'person',
+  'trip', 'round', 'one', 'way', 'nonstop', 'entry', 'ticket', 'permit', 'pass', 'rate',
+  'dinner', 'lunch', 'breakfast', 'table', 'meal', 'tour', 'visit', 'slot',
+]);
+
+// Rough stems, so "rental" meets "rent" and "flights" meets "flight".
+const stem = (w: string) => w.replace(/(ations?|als?|ings?|ed|es|s)$/, '') || w;
+const stems = (text: string, skip: Set<string>) =>
+  new Set([...tokens(text)].map(stem).filter(w => w.length > 1 && !BOOKING_FILLER.has(w) && !skip.has(w)));
+
+// Nearly all of the item's name: sharing a place ("Sand Harbor") is not
+// enough when the item is about something else there (its timed entry, not
+// its kayak rentals).
+const BOOKING_COVERED = 0.75;
+
+/** The note asks the traveler to book, reserve, buy or rent something, and
+ *  most of what names one checklist item is in it. `areaWords` (the
+ *  destination's and each day's town) are left out of the comparison. */
+export function coveredByBooking(note: string, checklist: Pick<BookingItem, 'item'>[], areaWords: Set<string> = new Set()): boolean {
+  if (!BOOKING_ACTION.test(note) || checklist.length === 0) return false;
+  const noteWords = stems(note, areaWords);
+  return checklist.some(({ item }) => {
+    // "(Day 7 kayak morning)" says when, not what.
+    const itemWords = stems((item ?? '').replace(/\([^)]*\)/g, ' '), areaWords);
+    if (itemWords.size < 2) return false;
+    let shared = 0;
+    for (const w of itemWords) if (noteWords.has(w)) shared++;
+    return shared / itemWords.size >= BOOKING_COVERED;
+  });
+}
+
+export function organizeAssumptions(
+  data: Pick<ItineraryData, 'summary' | 'days'> & { bookingChecklist?: Pick<BookingItem, 'item'>[] },
+): OrganizedAssumptions {
   const result: OrganizedAssumptions = {
     summary: [], byStop: new Map(), byPeriod: new Map(), byDay: new Map(), placedDays: [],
   };
@@ -296,7 +346,10 @@ export function organizeAssumptions(data: Pick<ItineraryData, 'summary' | 'days'
   const placedDays = new Set<number>();
   const rest: string[] = [];
 
-  for (const text of dedupeAssumptions(list.filter(a => !isInternalNote(a)))) {
+  const areaWords = new Set([...tokens(areas)].map(stem));
+  const covered = (a: string) => coveredByBooking(a, data.bookingChecklist ?? [], areaWords);
+
+  for (const text of dedupeAssumptions(list.filter(a => !isInternalNote(a) && !covered(a)))) {
     const kind = classifyAssumption(text);
     // A note about several days ("Days 2, 3, and 4", "Day 3 and Day 6")
     // belongs to none of them alone. Counted from the text, not from the
