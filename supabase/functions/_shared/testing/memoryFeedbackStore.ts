@@ -3,8 +3,8 @@
 // the database enforces with unique indexes.
 
 import type {
-  EventInput, FeedbackStore, OverallRow, ParticipantRow, SavedTripRow, ShareLinkRow, StopReactionRow,
-  TripVersionRow, VibeRow,
+  EventInput, FeedbackStore, OverallRow, ParticipantRow, RevisionProposalRow, SavedTripRow, ShareLinkRow,
+  StopReactionRow, TripVersionRow, VibeRow,
 } from "../feedbackStore.ts";
 
 let seq = 0;
@@ -22,6 +22,7 @@ export interface MemoryFeedbackStore extends FeedbackStore {
   vibes: VibeRow[];
   stopReactions: StopReactionRow[];
   summaries: { trip_version_id: string; feedback_fingerprint: string; summary: unknown }[];
+  proposals: RevisionProposalRow[];
 }
 
 export function memoryFeedbackStore(trips: SavedTripRow[] = []): MemoryFeedbackStore {
@@ -36,6 +37,7 @@ export function memoryFeedbackStore(trips: SavedTripRow[] = []): MemoryFeedbackS
     vibes: [],
     stopReactions: [],
     summaries: [],
+    proposals: [],
 
     getSavedTrip: async tripId => structuredClone(s.trips.find(t => t.id === tripId) ?? null),
     async setSavedTripVariants(tripId, variants) {
@@ -129,6 +131,22 @@ export function memoryFeedbackStore(trips: SavedTripRow[] = []): MemoryFeedbackS
       if (!s.summaries.some(x => x.trip_version_id === vid && x.feedback_fingerprint === fp)) {
         s.summaries.push({ trip_version_id: vid, feedback_fingerprint: fp, summary: structuredClone(summary) });
       }
+    },
+
+    async insertProposal(row) {
+      for (const p of s.proposals) if (p.base_version_id === row.base_version_id && p.status === "pending") p.status = "superseded";
+      const at = stamp();
+      const proposal: RevisionProposalRow = {
+        ...structuredClone(row), id: id("proposal"), status: "pending", result_version_id: null, created_at: at, updated_at: at,
+      };
+      s.proposals.push(proposal);
+      return structuredClone(proposal);
+    },
+    latestProposal: async vid =>
+      structuredClone([...s.proposals].reverse().find(p => p.base_version_id === vid) ?? null),
+    async updateProposal(pid, patch) {
+      const p = s.proposals.find(p => p.id === pid);
+      if (p) Object.assign(p, structuredClone(patch), { updated_at: stamp() });
     },
 
     async logEvent(event) { s.events.push(structuredClone(event)); },

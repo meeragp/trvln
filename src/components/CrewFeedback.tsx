@@ -1,12 +1,13 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { AlertCircle, Loader2, RefreshCw } from "lucide-react";
+import { AlertCircle, ArrowRightLeft, Check, Clock, Loader2, MapPin, MoveRight, Plus, RefreshCw, Scissors, X } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { REACTION_OPTIONS, REASON_OPTIONS, SENTIMENT_OPTIONS, VIBE_LABELS } from "@/lib/feedbackLabels";
 import {
-  crewFeedback, crewSummary,
-  type CrewFeedback as CrewFeedbackData, type CrewPerson, type CrewSummary, type VibeDirection, type VibeKey,
+  crewFeedback, crewSummary, decideChange, publishRevision, reviseTheme,
+  type ChangeType, type CrewFeedback as CrewFeedbackData, type CrewPerson, type CrewSummary, type Proposal,
+  type ProposedChange, type Published, type VibeDirection, type VibeKey,
 } from "@/lib/groupFeedback";
 
 // The organizer's view of what the group said about one shared theme: who has
@@ -25,45 +26,54 @@ type SummaryState =
   | { status: "error" }
   | { status: "ready"; summary: CrewSummary };
 
-export function CrewFeedbackSheet({ open, onOpenChange, tripId, variantId, themeLabel }: {
+export function CrewFeedbackSheet({ open, onOpenChange, tripId, variantId, themeLabel, onPublished }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   tripId: string;
   variantId: string;
   themeLabel: string;
+  onPublished?: (published: Published) => void;
 }) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right" className="w-full overflow-y-auto p-0 sm:max-w-xl">
-        {open && <CrewFeedbackBody tripId={tripId} variantId={variantId} themeLabel={themeLabel} />}
+        {open && <CrewFeedbackBody tripId={tripId} variantId={variantId} themeLabel={themeLabel} onPublished={onPublished} />}
       </SheetContent>
     </Sheet>
   );
 }
 
-export function CrewFeedbackBody({ tripId, variantId, themeLabel }: { tripId: string; variantId: string; themeLabel: string }) {
+export function CrewFeedbackBody({ tripId, variantId, themeLabel, onPublished }: {
+  tripId: string;
+  variantId: string;
+  themeLabel: string;
+  onPublished?: (published: Published) => void;
+}) {
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [summary, setSummary] = useState<SummaryState>({ status: "idle" });
   const [attempt, setAttempt] = useState(0);
+  // undefined: the current version.
+  const [version, setVersion] = useState<number | undefined>(undefined);
+  const [justPublished, setJustPublished] = useState<Published | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setLoad({ status: "loading" });
     setSummary({ status: "idle" });
-    crewFeedback(tripId, variantId)
+    crewFeedback(tripId, variantId, version)
       .then(data => {
         if (cancelled) return;
         setLoad({ status: "ready", data });
         if (!data.hasFeedback) return;
         // Cached summaries come straight back; a new one takes a few seconds.
         setSummary(data.summary ? { status: "ready", summary: data.summary } : { status: "loading" });
-        crewSummary(tripId, variantId)
+        crewSummary(tripId, variantId, version)
           .then(r => { if (!cancelled) setSummary(r.summary ? { status: "ready", summary: r.summary } : { status: "idle" }); })
           .catch(() => { if (!cancelled) setSummary(s => (s.status === "ready" ? s : { status: "error" })); });
       })
       .catch(() => { if (!cancelled) setLoad({ status: "error" }); });
     return () => { cancelled = true; };
-  }, [tripId, variantId, attempt]);
+  }, [tripId, variantId, attempt, version]);
 
   return (
     <div className="pb-10">
@@ -88,14 +98,33 @@ export function CrewFeedbackBody({ tripId, variantId, themeLabel }: { tripId: st
       )}
       {load.status === "ready" && (
         <div className="space-y-8 px-6 pt-6">
+          <VersionPicker data={load.data} onPick={v => { setJustPublished(null); setVersion(v); }} />
+          {justPublished && <PublishedNote published={justPublished} />}
           <Counts counts={load.data.counts} />
           {!load.data.hasFeedback ? (
             <p className="rounded-2xl bg-accent px-5 py-4 text-base text-foreground">
-              No one has weighed in yet. Once friends open your link and add their take, it shows up here.
+              {justPublished
+                ? "Feedback on this version starts fresh. It shows up here as friends weigh in."
+                : "No one has weighed in yet. Once friends open your link and add their take, it shows up here."}
             </p>
           ) : (
             <>
               <SummaryCard state={summary} onRetry={() => setAttempt(a => a + 1)} weighedIn={load.data.counts.weighedIn} />
+              {load.data.version.isCurrent && (
+                <Revise
+                  key={load.data.version.number}
+                  tripId={tripId}
+                  variantId={variantId}
+                  versionNumber={load.data.version.number}
+                  initial={load.data.proposal}
+                  onPublished={p => {
+                    setJustPublished(p);
+                    setVersion(undefined);
+                    setAttempt(a => a + 1);
+                    onPublished?.(p);
+                  }}
+                />
+              )}
               <Tallies data={load.data} />
             </>
           )}
@@ -217,6 +246,239 @@ function SummaryContent({ summary, weighedIn }: { summary: CrewSummary; weighedI
         </Group>
       )}
     </div>
+  );
+}
+
+function VersionPicker({ data, onPick }: { data: CrewFeedbackData; onPick: (v: number | undefined) => void }) {
+  if (data.versions.length < 2) return null;
+  const latest = data.versions[data.versions.length - 1].number;
+  return (
+    <div role="group" aria-label="Version" className="flex flex-wrap gap-2">
+      {data.versions.map(v => {
+        const active = v.number === data.version.number;
+        return (
+          <button
+            key={v.number}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onPick(v.number === latest ? undefined : v.number)}
+            className={cn(
+              "min-h-9 rounded-full border px-3.5 text-sm font-semibold transition-colors",
+              active ? "border-foreground bg-foreground text-background" : "border-border bg-card text-foreground hover:bg-muted",
+            )}
+          >
+            v{v.number}{v.number === latest ? " · live" : ""}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function PublishedNote({ published }: { published: Published }) {
+  const n = published.changelog.filter(c => c.change_type !== "edit").length;
+  return (
+    <div role="status" className="rounded-3xl bg-success/10 px-5 py-4 text-foreground">
+      <p className="font-display text-xl">Version {published.versionNumber} is live</p>
+      <p className="mt-1 text-sm text-foreground/80">
+        {n} {n === 1 ? "change" : "changes"} went out. Everyone with your link now sees the new plan and what changed, and their feedback starts fresh.
+      </p>
+      {(published.bookAhead.added.length > 0 || published.bookAhead.removed.length > 0) && (
+        <p className="mt-2 text-sm text-foreground/80">
+          Book-ahead list updated:
+          {published.bookAhead.added.map(b => <span key={b} className="block">+ {b}</span>)}
+          {published.bookAhead.removed.map(b => <span key={b} className="block">− {b}, no longer needed</span>)}
+        </p>
+      )}
+    </div>
+  );
+}
+
+const CHANGE_META: Record<ChangeType, { label: string; icon: typeof Plus; tone: string }> = {
+  swap: { label: "Swap", icon: ArrowRightLeft, tone: "bg-primary/10 text-primary" },
+  reorder: { label: "Move", icon: MoveRight, tone: "bg-muted text-foreground" },
+  cut: { label: "Cut", icon: Scissors, tone: "bg-destructive/10 text-destructive" },
+  add: { label: "Add", icon: Plus, tone: "bg-success/15 text-success" },
+};
+
+type ReviseState =
+  | { status: "idle"; note?: string }
+  | { status: "working" }
+  | { status: "error" }
+  | { status: "ready"; proposal: Proposal };
+
+function Revise({ tripId, variantId, versionNumber, initial, onPublished }: {
+  tripId: string;
+  variantId: string;
+  versionNumber: number;
+  initial: Proposal | null;
+  onPublished: (p: Published) => void;
+}) {
+  const [state, setState] = useState<ReviseState>(initial ? { status: "ready", proposal: initial } : { status: "idle" });
+  const [busy, setBusy] = useState(false);
+  const [publishError, setPublishError] = useState<string | null>(null);
+
+  const start = () => {
+    setState({ status: "working" });
+    setPublishError(null);
+    reviseTheme(tripId, variantId)
+      .then(r => setState(r.proposal
+        ? { status: "ready", proposal: r.proposal }
+        : { status: "idle", note: "Nothing in the feedback calls for a change. The plan can stay as it is." }))
+      .catch(() => setState({ status: "error" }));
+  };
+
+  const decide = (target: { changeId: string } | { all: true }, decision: "accepted" | "rejected" | null) => {
+    if (state.status !== "ready") return;
+    const proposal = state.proposal;
+    // Show it straight away; the server's answer replaces it.
+    const ids = "all" in target ? proposal.changes.map(c => c.id) : [target.changeId];
+    setState({ status: "ready", proposal: { ...proposal, changes: proposal.changes.map(c => (ids.includes(c.id) ? { ...c, decision } : c)) } });
+    decideChange(tripId, variantId, proposal.id, target, decision)
+      .then(r => setState({ status: "ready", proposal: r.proposal }))
+      .catch(() => setState({ status: "ready", proposal }));
+  };
+
+  const publish = () => {
+    if (state.status !== "ready") return;
+    setBusy(true);
+    setPublishError(null);
+    publishRevision(tripId, variantId, state.proposal.id)
+      .then(onPublished)
+      .catch(() => setPublishError("Couldn't publish. Try again in a moment."))
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <section aria-label="Revise with feedback" className="rounded-3xl border border-border bg-card p-5 shadow-medium">
+      <p className="mb-3 text-xs font-semibold uppercase tracking-[0.14em] text-primary">Version {versionNumber + 1}</p>
+
+      {(state.status === "idle" || state.status === "error") && (
+        <div className="space-y-4">
+          <p className="font-display text-2xl leading-snug text-foreground">Turn this into a new version</p>
+          <p className="text-sm text-foreground/80">
+            Get a list of changes based on what everyone said. You pick which ones to keep, and nothing reaches your friends until you publish.
+          </p>
+          {state.status === "idle" && state.note && <p className="rounded-2xl bg-accent px-4 py-3 text-sm text-foreground">{state.note}</p>}
+          {state.status === "error" && (
+            <p className="flex items-center gap-2 text-sm text-muted-foreground"><AlertCircle className="h-4 w-4" /> That didn't come through. Try again.</p>
+          )}
+          <Button size="lg" className="w-full" onClick={start}>Revise with feedback</Button>
+        </div>
+      )}
+
+      {state.status === "working" && (
+        <div className="space-y-2 py-2" role="status">
+          <p className="flex items-center gap-2 text-base text-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Working through everyone's feedback…</p>
+          <p className="text-sm text-muted-foreground">This takes about a minute. It also checks opening hours and travel time for anything new.</p>
+        </div>
+      )}
+
+      {state.status === "ready" && (() => {
+        const { changes } = state.proposal;
+        const accepted = changes.filter(c => c.decision === "accepted").length;
+        const undecided = changes.filter(c => !c.decision).length;
+        return (
+          <div className="space-y-4">
+            <div className="flex items-end justify-between gap-3">
+              <p className="font-display text-2xl leading-snug text-foreground">
+                {changes.length} suggested {changes.length === 1 ? "change" : "changes"}
+              </p>
+              {undecided > 0 && (
+                <button type="button" onClick={() => decide({ all: true }, "accepted")} className="min-h-9 text-sm font-semibold text-primary underline-offset-4 hover:underline">
+                  Accept all
+                </button>
+              )}
+            </div>
+            <ul className="space-y-3">
+              {changes.map(c => (
+                <ChangeCard key={c.id} change={c} onDecide={d => decide({ changeId: c.id }, d)} />
+              ))}
+            </ul>
+            {publishError && <p className="text-sm text-destructive">{publishError}</p>}
+            <Button size="lg" className="w-full" disabled={!accepted || busy} onClick={publish}>
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              {accepted ? `Publish version ${versionNumber + 1} with ${accepted} ${accepted === 1 ? "change" : "changes"}` : "Accept a change to publish"}
+            </Button>
+            <p className="text-center text-xs text-muted-foreground">
+              Friends see what changed and why, with counts, never names.{" "}
+              <button type="button" onClick={start} className="underline underline-offset-4 hover:text-primary">Start over</button>
+            </p>
+          </div>
+        );
+      })()}
+    </section>
+  );
+}
+
+function ChangeCard({ change: c, onDecide }: { change: ProposedChange; onDecide: (d: "accepted" | "rejected" | null) => void }) {
+  const meta = CHANGE_META[c.type];
+  const Icon = meta.icon;
+  return (
+    <li className={cn(
+      "rounded-2xl border p-4 transition-colors",
+      c.decision === "accepted" ? "border-success/60 bg-success/5" : c.decision === "rejected" ? "border-border bg-muted/30 opacity-70" : "border-border bg-background",
+    )}>
+      <div className="flex items-start gap-3">
+        <span className={cn("mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold", meta.tone)}>
+          <Icon aria-hidden className="h-3 w-3" /> {meta.label}
+        </span>
+        <p className={cn("text-base font-semibold text-foreground", c.decision === "rejected" && "line-through decoration-muted-foreground/60")}>{c.summary}</p>
+      </div>
+      <p className="mt-2 text-sm text-foreground/85">{c.reason}</p>
+      {c.newStop && <p className="mt-1 text-sm text-muted-foreground">{c.newStop.name}: {c.newStop.description}</p>}
+
+      {c.flags.length > 0 && (
+        <ul className="mt-3 space-y-1">
+          {c.flags.map((f, i) => (
+            <li key={i} className={cn("flex items-start gap-1.5 text-xs", f.kind === "unverified" ? "text-muted-foreground" : "text-amber-700 dark:text-amber-400")}>
+              {f.kind === "travel" ? <MapPin aria-hidden className="mt-0.5 h-3 w-3 shrink-0" /> : <Clock aria-hidden className="mt-0.5 h-3 w-3 shrink-0" />}
+              {f.text}
+            </li>
+          ))}
+        </ul>
+      )}
+      {(c.bookAhead.add.length > 0 || c.bookAhead.remove.length > 0) && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          Book-ahead:{" "}
+          {[...c.bookAhead.add.map(b => `adds ${b.item}`), ...c.bookAhead.remove.map(b => `drops ${b}`)].join("; ")}
+        </p>
+      )}
+      <details className="mt-2 text-xs text-muted-foreground">
+        <summary className="cursor-pointer select-none py-1 hover:text-foreground">Based on</summary>
+        <ul className="mt-1 space-y-1">
+          {c.refs.map(r => (
+            <li key={r.key}>
+              {r.label} <span className="font-semibold text-foreground/80">· {r.names.join(", ")}</span>
+            </li>
+          ))}
+        </ul>
+      </details>
+      <div role="group" aria-label={`Decide: ${c.summary}`} className="mt-3 grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          aria-pressed={c.decision === "accepted"}
+          onClick={() => onDecide(c.decision === "accepted" ? null : "accepted")}
+          className={cn(
+            "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl text-sm font-semibold transition-colors",
+            c.decision === "accepted" ? "bg-success text-white" : "bg-muted text-foreground hover:bg-muted/70",
+          )}
+        >
+          <Check aria-hidden className="h-4 w-4" /> Accept
+        </button>
+        <button
+          type="button"
+          aria-pressed={c.decision === "rejected"}
+          onClick={() => onDecide(c.decision === "rejected" ? null : "rejected")}
+          className={cn(
+            "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl text-sm font-semibold transition-colors",
+            c.decision === "rejected" ? "bg-foreground text-background" : "bg-muted text-foreground hover:bg-muted/70",
+          )}
+        >
+          <X aria-hidden className="h-4 w-4" /> Skip
+        </button>
+      </div>
+    </li>
   );
 }
 

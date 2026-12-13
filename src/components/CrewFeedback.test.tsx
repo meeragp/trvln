@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 vi.mock("@/lib/supabase", () => ({ supabase: {}, functionHeaders: async () => ({ Authorization: "Bearer x" }) }));
 
@@ -40,6 +40,7 @@ const data = (n: number, takes: number) => ({
   },
   summary: null,
   hasFeedback: takes > 0,
+  proposal: null as unknown,
 });
 const SUMMARY = {
   verdict: "Mostly a yes. Rethink the Sintra hike.",
@@ -102,5 +103,79 @@ describe("crew's take (organizer)", () => {
     open();
     expect(await screen.findByText("The summary didn't come through.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Retry/ })).toBeInTheDocument();
+  });
+
+  const CHANGES = [
+    {
+      id: "c1", type: "swap", stopId: "s1", stopName: "Sintra hike", newStop: { id: "sn", kind: "activity", name: "Gulbenkian", description: "Art and gardens." },
+      to: { day: 2, period: "Morning" }, summary: "Swap Sintra hike for Gulbenkian", reason: "2 of 3 said it starts too early.",
+      refs: [{ key: "stop:s1:not_for_me", count: 2, label: "Sintra hike (day 2, morning): not for me", names: ["Sam", "Ana"] }],
+      bookAhead: { add: [], remove: ["Sintra guide"] }, flags: [{ kind: "hours", text: "Closed on Monday mornings, per Google." }], decision: null,
+    },
+    {
+      id: "c2", type: "cut", stopId: "s2", stopName: "Fado night", newStop: null, to: null, summary: "Cut Fado night",
+      reason: "1 of 3 wants earlier nights.", refs: [{ key: "vibe:nightlife:less", count: 1, label: "Vibe check, Nightlife: less", names: ["Leo"] }],
+      bookAhead: { add: [], remove: [] }, flags: [], decision: null,
+    },
+  ];
+  const proposalWith = (decisions: (string | null)[]) => ({
+    id: "p1", status: "pending", createdAt: "", changes: CHANGES.map((c, i) => ({ ...c, decision: decisions[i] })),
+  });
+
+  it("revise with feedback: suggested changes, accept one, publish the next version", async () => {
+    let version = 1;
+    respond = c => {
+      switch (c.body.action) {
+        case "get": return { status: 200, body: version === 1 ? data(3, 3) : { ...data(3, 0), version: { number: 2, isCurrent: true, publishedAt: "" }, versions: [{ number: 1 }, { number: 2 }] } };
+        case "summary": return { status: 200, body: { summary: SUMMARY } };
+        case "revise": return { status: 200, body: { proposal: proposalWith([null, null]) } };
+        case "decide": return { status: 200, body: { proposal: proposalWith([c.body.decision as string, null]) } };
+        case "publish":
+          version = 2;
+          return { status: 200, body: { versionNumber: 2, itinerary: { days: [] }, changelog: [{ change_type: "swap", summary: "Swap", reason: "r" }], bookAhead: { added: [], removed: ["Sintra guide"] }, skipped: [] } };
+        default: return { status: 400, body: {} };
+      }
+    };
+    const onPublished = vi.fn();
+    render(<CrewFeedbackSheet open onOpenChange={() => {}} tripId="trip-1" variantId="slow" themeLabel="Slow" onPublished={onPublished} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Revise with feedback" }));
+    expect(await screen.findByText("Swap Sintra hike for Gulbenkian")).toBeInTheDocument();
+    expect(screen.getByText("Closed on Monday mornings, per Google.")).toBeInTheDocument();
+    expect(screen.getByText(/drops Sintra guide/)).toBeInTheDocument();
+    // Names behind each change: the organizer's view only.
+    expect(screen.getByText("· Sam, Ana")).toBeInTheDocument();
+    const publish = screen.getByRole("button", { name: "Accept a change to publish" });
+    expect(publish).toBeDisabled();
+
+    const first = screen.getByRole("group", { name: "Decide: Swap Sintra hike for Gulbenkian" });
+    fireEvent.click(within(first).getByRole("button", { name: /Accept/ }));
+    await waitFor(() => expect(calls.some(c => c.body.action === "decide" && c.body.changeId === "c1" && c.body.decision === "accepted")).toBe(true));
+    fireEvent.click(await screen.findByRole("button", { name: "Publish version 2 with 1 change" }));
+
+    expect(await screen.findByText("Version 2 is live")).toBeInTheDocument();
+    expect(onPublished).toHaveBeenCalledWith(expect.objectContaining({ versionNumber: 2 }));
+    expect(screen.getByText(/Sintra guide, no longer needed/)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "v2 · live" })).toBeInTheDocument();
+  });
+
+  it("a pending proposal comes back when the panel reopens, and accept all accepts every change", async () => {
+    respond = c => (c.body.action === "get"
+      ? { status: 200, body: { ...data(3, 3), proposal: proposalWith([null, "rejected"]) } }
+      : c.body.action === "decide" ? { status: 200, body: { proposal: proposalWith(["accepted", "accepted"]) } }
+      : { status: 200, body: { summary: SUMMARY } });
+    open();
+    expect(await screen.findByText("2 suggested changes")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Accept all" }));
+    expect(await screen.findByRole("button", { name: "Publish version 2 with 2 changes" })).toBeEnabled();
+    expect(calls.find(c => c.body.action === "decide")!.body).toMatchObject({ all: true, decision: "accepted", proposalId: "p1" });
+  });
+
+  it("nothing to change says so", async () => {
+    respond = c => (c.body.action === "get" ? { status: 200, body: data(1, 1) }
+      : c.body.action === "revise" ? { status: 200, body: { proposal: null, reason: "no_changes" } }
+      : { status: 200, body: { summary: SUMMARY } });
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Revise with feedback" }));
+    expect(await screen.findByText(/Nothing in the feedback calls for a change/)).toBeInTheDocument();
   });
 });

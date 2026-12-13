@@ -84,10 +84,52 @@ export type CrewFeedback = {
   };
   summary: CrewSummary | null;
   hasFeedback: boolean;
+  /** The pending "Revise with feedback" proposal on the current version. */
+  proposal: Proposal | null;
+};
+
+export type ChangeType = "swap" | "reorder" | "cut" | "add";
+export type ChangeFlag = { kind: "hours" | "travel" | "unverified"; text: string };
+export type ProposedChange = {
+  id: string;
+  type: ChangeType;
+  stopId: string | null;
+  stopName: string | null;
+  newStop: { id: string; kind: "activity" | "dining"; name: string; description: string; priceRange?: string; duration?: string } | null;
+  to: { day: number; period: string } | null;
+  summary: string;
+  reason: string;
+  /** The feedback behind the change, with names: the organizer's eyes only. */
+  refs: { key: string; count: number; label: string; names: string[] }[];
+  bookAhead: { add: { item: string; leadTime: string }[]; remove: string[] };
+  flags: ChangeFlag[];
+  decision: "accepted" | "rejected" | null;
+};
+export type Proposal = { id: string; status: string; createdAt: string; changes: ProposedChange[] };
+
+export type Published = {
+  versionNumber: number;
+  itinerary: ItineraryData;
+  changelog: { change_type: string; summary: string; reason: string }[];
+  bookAhead: { added: string[]; removed: string[] };
+  skipped: string[];
 };
 
 export const crewFeedback = async (tripId: string, variantId: string, version?: number) =>
   post<CrewFeedback>("trip-feedback", { action: "get", tripId, variantId, ...(version ? { version } : {}) }, await functionHeaders());
+
+export const reviseTheme = async (tripId: string, variantId: string) =>
+  post<{ proposal: Proposal | null; reason?: string }>("trip-feedback", { action: "revise", tripId, variantId }, await functionHeaders());
+
+export const decideChange = async (
+  tripId: string, variantId: string, proposalId: string,
+  target: { changeId: string } | { all: true },
+  decision: "accepted" | "rejected" | null,
+) =>
+  post<{ proposal: Proposal }>("trip-feedback", { action: "decide", tripId, variantId, proposalId, decision, ...target }, await functionHeaders());
+
+export const publishRevision = async (tripId: string, variantId: string, proposalId: string) =>
+  post<Published>("trip-feedback", { action: "publish", tripId, variantId, proposalId }, await functionHeaders());
 
 export const crewSummary = async (tripId: string, variantId: string, version?: number) =>
   post<{ summary: CrewSummary | null; reason?: string }>(

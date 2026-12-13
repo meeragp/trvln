@@ -87,12 +87,18 @@ const REASON_TEXT: Record<string, string> = {
   timing: "timing",
   been_there: "been there",
 };
-const VIBE_TEXT: Record<string, { label: string; less: string; more: string }> = {
+export const VIBE_TEXT: Record<string, { label: string; less: string; more: string }> = {
   food: { label: "Food & drink", less: "more casual meals", more: "more special meals" },
   culture: { label: "Culture & sights", less: "less", more: "more" },
   outdoors: { label: "Outdoors", less: "less", more: "more" },
   nightlife: { label: "Nightlife", less: "less", more: "more" },
   downtime: { label: "Downtime", less: "less", more: "more" },
+};
+
+/** "Food & drink: more special meals", "Outdoors: just right". */
+export const vibeText = (key: string, direction: "less" | "just_right" | "more"): string | null => {
+  const t = VIBE_TEXT[key];
+  return t ? `${t.label}: ${direction === "just_right" ? "just right" : t[direction]}` : null;
 };
 
 export interface SummaryPerson {

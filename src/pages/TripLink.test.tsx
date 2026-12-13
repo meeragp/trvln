@@ -133,6 +133,20 @@ describe("feedback link page", () => {
     await waitFor(() => expect(screen.getByText("Version 2, the latest")).toBeInTheDocument());
   });
 
+  it("shows friends what a new version changed and why", async () => {
+    const changelog = [
+      { changeType: "swap", summary: "Swap Sintra hike for Gulbenkian", reason: "2 of 5 said it starts too early." },
+      { changeType: "edit", summary: "Other updates from Maya", reason: "" },
+    ];
+    respond = () => ({ status: 200, body: view({ name: "Sam" }, { version: { number: 2, isCurrent: true, publishedAt: null, itinerary: makeItinerary(), changelog }, versions: [{ number: 1, publishedAt: null }, { number: 2, publishedAt: null }] }) });
+    renderAt(`/t/${TOKEN}`);
+    const card = await screen.findByRole("region", { name: "What changed" });
+    expect(within(card).getByText("New in version 2")).toBeInTheDocument();
+    expect(within(card).getByText("Swap Sintra hike for Gulbenkian")).toBeInTheDocument();
+    expect(within(card).getByText("2 of 5 said it starts too early.")).toBeInTheDocument();
+    expect(within(card).getByText("Other updates from Maya")).toBeInTheDocument();
+  });
+
   it("tells a friend why a day is locked instead of offering an unlock button", async () => {
     const itinerary = makeItinerary();
     itinerary.days[0] = { ...itinerary.days[0], periods: [], locked: true };

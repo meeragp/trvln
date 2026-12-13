@@ -161,6 +161,8 @@ export default function TripLink() {
               </section>
             )}
 
+            <WhatChanged view={state.view} organizer={organizer} />
+
             <h2 className="px-5 pt-8 pb-3 font-display text-2xl text-foreground">The plan</h2>
             <VersionBar view={state.view} onPick={setVersion} />
 
@@ -335,6 +337,32 @@ function JoinForm({ token, onJoined }: {
       </Button>
       {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
     </form>
+  );
+}
+
+const CHANGE_ICON: Record<string, string> = { swap: "🔁", reorder: "↪️", cut: "✂️", add: "➕", edit: "✏️" };
+
+// What a new version changed and why. Reasons cite feedback by count, never
+// by name: the server checks that before a version goes out.
+function WhatChanged({ view, organizer }: { view: JoinedView; organizer: string }) {
+  const log = view.version.changelog;
+  if (view.version.number < 2 || !log.length) return null;
+  return (
+    <section aria-label="What changed" className="mx-3 mt-4 rounded-3xl border border-border bg-card px-5 py-5">
+      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-primary">New in version {view.version.number}</p>
+      <p className="mt-1 font-display text-xl text-foreground">{organizer} updated the plan with everyone's feedback</p>
+      <ul className="mt-3 space-y-3">
+        {log.map((c, i) => (
+          <li key={i} className="flex gap-3">
+            <span aria-hidden className="mt-0.5 text-base leading-none">{CHANGE_ICON[c.changeType ?? ""] ?? "•"}</span>
+            <span className="text-sm">
+              <span className="block font-semibold text-foreground">{c.summary}</span>
+              {c.reason && <span className="block text-foreground/75">{c.reason}</span>}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

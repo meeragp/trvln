@@ -1962,6 +1962,10 @@ const Index = () => {
             tripId={crew.tripId}
             variantId={crew.variantId}
             themeLabel={(() => { const v = itineraries.find(it => it.id === crew.variantId); return v ? `${v.emoji} ${v.name}` : ""; })()}
+            // The server already saved the new version as this theme's plan;
+            // show it here too, so a later save doesn't put the old one back.
+            onPublished={p => setItineraries(prev => prev.map(it =>
+              it.id === crew.variantId ? { ...it, content: JSON.stringify(p.itinerary), structuredData: p.itinerary } : it))}
           />
         )}
         <ShareDialog

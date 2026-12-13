@@ -88,6 +88,22 @@ export interface MyFeedback {
 
 type Written<T> = Omit<T, "updated_at">;
 
+export type ProposalStatus = "pending" | "published" | "discarded" | "superseded";
+
+/** An AI revision of one version, and the organizer's decision on each change. */
+export interface RevisionProposalRow {
+  id: string;
+  trip_id: string;
+  base_version_id: string;
+  status: ProposalStatus;
+  changes: unknown;
+  book_ahead_diff: unknown;
+  result_version_id: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export const EVENT_NAMES = [
   "trip_shared", "link_opened", "participant_joined", "overall_submitted",
   "vibe_submitted", "stop_reacted", "summary_viewed", "revision_requested",
@@ -128,6 +144,31 @@ export interface FeedbackStore {
   insertParticipant(row: Pick<ParticipantRow, "trip_id" | "display_name" | "device_token_hash">): Promise<{ row: ParticipantRow; created: boolean }>;
   updateParticipant(id: string, patch: Partial<Pick<ParticipantRow, "display_name" | "last_seen_at">>): Promise<void>;
   countParticipants(tripId: string): Promise<number>;
+
+  getMyFeedback(participantId: string, versionId: string): Promise<MyFeedback>;
+  upsertOverall(row: Written<OverallRow>): Promise<void>;
+  /** Makes `rows` the participant's whole vibe check on the version. */
+  replaceVibes(participantId: string, versionId: string, rows: Written<VibeRow>[]): Promise<void>;
+  upsertStopReaction(row: Written<StopReactionRow>): Promise<void>;
+  deleteStopReaction(participantId: string, versionId: string, stopId: string): Promise<void>;
+  /** Who has given an overall take on the version, first to last. Names only. */
+  listWeighedIn(versionId: string): Promise<{ participant_id: string; display_name: string }[]>;
+
+  listParticipants(tripId: string): Promise<ParticipantRow[]>;
+  listVersionFeedback(versionId: string): Promise<{
+    overall: (OverallRow & { created_at: string })[];
+    vibes: VibeRow[];
+    stops: StopReactionRow[];
+  }>;
+  listLinkOpens(tripId: string): Promise<{ participant_id: string | null; properties: Record<string, unknown> }[]>;
+  getSummary(versionId: string, fingerprint: string): Promise<unknown>;
+  saveSummary(versionId: string, fingerprint: string, summary: unknown): Promise<void>;
+
+  /** Inserts a pending proposal and marks the base version's other pending ones superseded. */
+  insertProposal(row: Pick<RevisionProposalRow, "trip_id" | "base_version_id" | "changes" | "book_ahead_diff" | "created_by">): Promise<RevisionProposalRow>;
+  /** The newest proposal on a version, whatever its status. */
+  latestProposal(baseVersionId: string): Promise<RevisionProposalRow | null>;
+  updateProposal(id: string, patch: Partial<Pick<RevisionProposalRow, "status" | "changes" | "book_ahead_diff" | "result_version_id">>): Promise<void>;
 
   logEvent(event: EventInput): Promise<void>;
 }
@@ -301,6 +342,23 @@ export function supabaseFeedbackStore(db: Client): FeedbackStore {
     async saveSummary(versionId, fingerprint, summary) {
       const { error } = await db.from("feedback_summaries")
         .upsert({ trip_version_id: versionId, feedback_fingerprint: fingerprint, summary }, { onConflict: "trip_version_id,feedback_fingerprint", ignoreDuplicates: true });
+      if (error) throw new Error(error.message);
+    },
+    async insertProposal(row) {
+      const { error: supersedeError } = await db.from("revision_proposals")
+        .update({ status: "superseded", updated_at: new Date().toISOString() })
+        .eq("base_version_id", row.base_version_id).eq("status", "pending");
+      if (supersedeError) throw new Error(supersedeError.message);
+      const data = await one(db.from("revision_proposals").insert(row).select("*").single());
+      return data as RevisionProposalRow;
+    },
+    async latestProposal(baseVersionId) {
+      const row = await one(db.from("revision_proposals").select("*").eq("base_version_id", baseVersionId)
+        .order("created_at", { ascending: false }).limit(1).maybeSingle());
+      return (row ?? null) as RevisionProposalRow | null;
+    },
+    async updateProposal(id, patch) {
+      const { error } = await db.from("revision_proposals").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id);
       if (error) throw new Error(error.message);
     },
     // Instrumentation must never break the action it records.
