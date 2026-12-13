@@ -20,19 +20,32 @@ const SENTIMENT_OPTIONS: { value: Sentiment; emoji: string; label: string; promp
   { value: "needs_changes", emoji: "🛠️", label: "Needs changes", prompt: "What should change?" },
 ];
 
-const VIBE_LABELS: Record<VibeKey, { emoji: string; label: string }> = {
-  food: { emoji: "🍽️", label: "Food & drink" },
-  culture: { emoji: "🏛️", label: "Culture & sights" },
-  outdoors: { emoji: "🌿", label: "Outdoors" },
-  nightlife: { emoji: "🌙", label: "Nightlife" },
-  downtime: { emoji: "☕", label: "Downtime" },
+type VibeCopy = {
+  emoji: string;
+  label: string;
+  /** Shown under the label instead of the examples when the scale needs explaining. */
+  question?: string;
+  /** Segment labels for less / just right / more. */
+  scale: [string, string, string];
+  /** How a "less" / "more" answer reads back in the summary. */
+  summary: [string, string];
 };
 
-const DIRECTIONS: { value: VibeDirection; label: string }[] = [
-  { value: "less", label: "Less" },
-  { value: "just_right", label: "Just right" },
-  { value: "more", label: "More" },
-];
+// Food isn't a quantity: everyone eats the same number of meals. Its scale is
+// casual to special; stored as less = more casual, more = more special (the
+// revision step reads it that way too).
+const VIBE_LABELS: Record<VibeKey, VibeCopy> = {
+  food: {
+    emoji: "🍽️", label: "Food & drink", question: "Casual spots or special meals?",
+    scale: ["More casual", "Just right", "More special"], summary: ["More casual meals", "More special meals"],
+  },
+  culture: { emoji: "🏛️", label: "Culture & sights", scale: ["Less", "Just right", "More"], summary: ["Less culture", "More culture"] },
+  outdoors: { emoji: "🌿", label: "Outdoors", scale: ["Less", "Just right", "More"], summary: ["Less outdoors", "More outdoors"] },
+  nightlife: { emoji: "🌙", label: "Nightlife", scale: ["Less", "Just right", "More"], summary: ["Less nightlife", "More nightlife"] },
+  downtime: { emoji: "☕", label: "Downtime", scale: ["Less", "Just right", "More"], summary: ["Less downtime", "More downtime"] },
+};
+
+const DIRECTIONS: VibeDirection[] = ["less", "just_right", "more"];
 
 const REACTION_OPTIONS: { value: Reaction; emoji: string; label: string }[] = [
   { value: "love", emoji: "😍", label: "Love" },
@@ -219,38 +232,40 @@ function VibeStep({ token, sections, initial, onSaved, onSkip }: {
     <div>
       <StepLabel>Step 2 of 2 · Optional</StepLabel>
       <h2 className="mt-1 font-display text-[28px] leading-tight text-foreground">Dial the vibe</h2>
-      <p className="mt-1 text-sm text-muted-foreground">More, less, or just right? Skip any you don't mind.</p>
+      <p className="mt-1 text-sm text-muted-foreground">Tune what the trip has. Skip any you don't mind.</p>
       <ul className="mt-4 space-y-4">
         {sections.map(({ key, examples }) => {
-          const { emoji, label } = VIBE_LABELS[key];
+          const { emoji, label, question, scale } = VIBE_LABELS[key];
           return (
             <li key={key}>
               <p id={`vibe-${key}`} className="flex items-center gap-2 text-base font-semibold text-foreground">
                 <span aria-hidden>{emoji}</span>{label}
               </p>
-              {examples.length > 0 && (
+              {question ? (
+                <p className="text-xs text-muted-foreground">{question}</p>
+              ) : examples.length > 0 && (
                 <p className="truncate text-xs text-muted-foreground">Like {examples.join(", ")}</p>
               )}
               <div role="radiogroup" aria-labelledby={`vibe-${key}`} className="mt-2 grid grid-cols-3 gap-1 rounded-2xl bg-muted/60 p-1">
-                {DIRECTIONS.map(d => {
-                  const on = vibes[key] === d.value;
+                {DIRECTIONS.map((d, i) => {
+                  const on = vibes[key] === d;
                   return (
                     <button
-                      key={d.value}
+                      key={d}
                       type="button"
                       role="radio"
                       aria-checked={on}
                       onClick={() => setVibes(v => {
                         const next = { ...v };
-                        if (on) delete next[key]; else next[key] = d.value;
+                        if (on) delete next[key]; else next[key] = d;
                         return next;
                       })}
                       className={cn(
-                        "min-h-11 rounded-xl text-sm font-semibold transition-colors",
+                        "min-h-11 rounded-xl px-1 text-sm font-semibold leading-tight transition-colors",
                         on ? "bg-foreground text-background shadow-sm" : "text-muted-foreground hover:text-foreground",
                       )}
                     >
-                      {d.label}
+                      {scale[i]}
                     </button>
                   );
                 })}
@@ -281,7 +296,7 @@ function Summary({ who, name, mine, hasVibes, onEditOverall, onEditVibes }: {
   const take = SENTIMENT_OPTIONS.find(o => o.value === mine.overall?.sentiment);
   const vibes = (Object.entries(mine.vibes) as [VibeKey, VibeDirection][])
     .filter(([, d]) => d !== "just_right")
-    .map(([k, d]) => `${d === "more" ? "More" : "Less"} ${VIBE_LABELS[k].label.toLowerCase()}`);
+    .map(([k, d]) => VIBE_LABELS[k].summary[d === "more" ? 1 : 0]);
   const vibeLine = vibes.length ? vibes.join(" · ") : Object.keys(mine.vibes).length ? "Vibes just right" : null;
 
   return (

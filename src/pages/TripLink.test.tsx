@@ -167,11 +167,11 @@ describe("feedback link page", () => {
     expect(calls.find(c => c.body.action === "overall")!.body).toEqual({ action: "overall", token: TOKEN, sentiment: "mostly_good", note: "One less hike" });
     expect(screen.getByText("1 of 1 has weighed in")).toBeInTheDocument();
 
-    fireEvent.click(within(screen.getByRole("radiogroup", { name: /Food & drink/ })).getByRole("radio", { name: "More" }));
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: /Food & drink/ })).getByRole("radio", { name: "More special" }));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(await screen.findByText("Thanks, Sam!")).toBeInTheDocument();
     expect(calls.find(c => c.body.action === "vibes")!.body).toEqual({ action: "vibes", token: TOKEN, vibes: { food: "more" } });
-    expect(screen.getByRole("button", { name: "Change your vibe check" })).toHaveTextContent("More food & drink");
+    expect(screen.getByRole("button", { name: "Change your vibe check" })).toHaveTextContent("More special meals");
 
     // Changing the take goes back to step 1 with the answer filled in.
     fireEvent.click(screen.getByRole("button", { name: "Change your take" }));

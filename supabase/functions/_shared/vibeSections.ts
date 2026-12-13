@@ -11,6 +11,9 @@ import { listStops, type StopRef } from "./stopIds.ts";
 
 export const VIBE_KEYS = ["food", "culture", "outdoors", "nightlife", "downtime"] as const;
 export type VibeKey = typeof VIBE_KEYS[number];
+// For most sections "more" and "less" mean more or less of it. Food is the
+// exception: meals are fixed, so its scale is casual ("less") to special
+// ("more"). Anything reading vibe answers (the revision prompt) must say so.
 export const VIBE_DIRECTIONS = ["more", "just_right", "less"] as const;
 export type VibeDirection = typeof VIBE_DIRECTIONS[number];
 
