@@ -274,6 +274,35 @@ export function supabaseFeedbackStore(db: Client): FeedbackStore {
       return ((rows ?? []) as { participant_id: string; participants: { display_name: string } | null }[])
         .map(r => ({ participant_id: r.participant_id, display_name: r.participants?.display_name ?? "" }));
     },
+    async listParticipants(tripId) {
+      const rows = await one(db.from("participants").select("*").eq("trip_id", tripId).order("created_at", { ascending: true }));
+      return (rows ?? []) as ParticipantRow[];
+    },
+    async listVersionFeedback(versionId) {
+      const all = (table: string) => one(db.from(table).select("*").eq("trip_version_id", versionId).order("created_at", { ascending: true }));
+      const [overall, vibes, stops] = await Promise.all([all("feedback_overall"), all("feedback_vibe"), all("feedback_stop")]);
+      return {
+        overall: (overall ?? []) as (OverallRow & { created_at: string })[],
+        vibes: (vibes ?? []) as VibeRow[],
+        stops: (stops ?? []) as StopReactionRow[],
+      };
+    },
+    async listLinkOpens(tripId) {
+      const rows = await one(db.from("events").select("participant_id, properties")
+        .eq("trip_id", tripId).eq("name", "link_opened")
+        .order("created_at", { ascending: false }).limit(5000));
+      return (rows ?? []) as { participant_id: string | null; properties: Record<string, unknown> }[];
+    },
+    async getSummary(versionId, fingerprint) {
+      const row = await one(db.from("feedback_summaries").select("summary")
+        .eq("trip_version_id", versionId).eq("feedback_fingerprint", fingerprint).maybeSingle()) as { summary: unknown } | null;
+      return row?.summary ?? null;
+    },
+    async saveSummary(versionId, fingerprint, summary) {
+      const { error } = await db.from("feedback_summaries")
+        .upsert({ trip_version_id: versionId, feedback_fingerprint: fingerprint, summary }, { onConflict: "trip_version_id,feedback_fingerprint", ignoreDuplicates: true });
+      if (error) throw new Error(error.message);
+    },
     // Instrumentation must never break the action it records.
     async logEvent(event) {
       try {

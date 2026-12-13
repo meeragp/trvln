@@ -50,6 +50,50 @@ export const shareTheme = async (tripId: string, variantId: string, organizerNam
 export const unshareTheme = async (tripId: string, variantId: string) =>
   post<{ ok: true }>("share-trip", { action: "unshare", tripId, variantId }, await functionHeaders());
 
+// What the group said about one shared theme, for its organizer only.
+export type CrewSummary = {
+  headline: string;
+  agreements: { point: string; who: string[] }[];
+  disagreements: { topic: string; sides: { view: string; who: string[] }[] }[];
+  unresolved: { point: string; who: string[] }[];
+};
+
+export type CrewPerson = {
+  name: string;
+  joinedAt: string;
+  lastSeenAt: string;
+  openedThisTheme: boolean;
+  overall: { sentiment: Sentiment; note: string | null; at: string } | null;
+  vibes: Partial<Record<VibeKey, VibeDirection>>;
+  stops: { stopId: string; name: string; dayNumber: number; reaction: Reaction; reasons: ReactionReason[]; note: string | null }[];
+};
+
+export type CrewFeedback = {
+  version: { number: number; isCurrent: boolean; publishedAt: string | null };
+  versions: { number: number; publishedAt: string | null }[];
+  linkToken: string | null;
+  counts: { opened: number; joined: number; weighedIn: number };
+  people: CrewPerson[];
+  tallies: {
+    sentiments: Record<Sentiment, number>;
+    vibes: ({ key: VibeKey } & Record<VibeDirection, number>)[];
+    stops: {
+      stopId: string; name: string; dayNumber: number; periodLabel: string;
+      love: string[]; fine: string[]; notForMe: string[]; reasons: Partial<Record<ReactionReason, number>>;
+    }[];
+  };
+  summary: CrewSummary | null;
+  hasFeedback: boolean;
+};
+
+export const crewFeedback = async (tripId: string, variantId: string, version?: number) =>
+  post<CrewFeedback>("trip-feedback", { action: "get", tripId, variantId, ...(version ? { version } : {}) }, await functionHeaders());
+
+export const crewSummary = async (tripId: string, variantId: string, version?: number) =>
+  post<{ summary: CrewSummary | null; reason?: string }>(
+    "trip-feedback", { action: "summary", tripId, variantId, ...(version ? { version } : {}) }, await functionHeaders(),
+  );
+
 // ── Invitee ──────────────────────────────────────────────────────────────────
 
 export type LinkHeader = {

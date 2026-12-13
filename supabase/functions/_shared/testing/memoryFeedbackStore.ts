@@ -21,6 +21,7 @@ export interface MemoryFeedbackStore extends FeedbackStore {
   overall: (OverallRow & { created_at: string })[];
   vibes: VibeRow[];
   stopReactions: StopReactionRow[];
+  summaries: { trip_version_id: string; feedback_fingerprint: string; summary: unknown }[];
 }
 
 export function memoryFeedbackStore(trips: SavedTripRow[] = []): MemoryFeedbackStore {
@@ -34,6 +35,7 @@ export function memoryFeedbackStore(trips: SavedTripRow[] = []): MemoryFeedbackS
     overall: [],
     vibes: [],
     stopReactions: [],
+    summaries: [],
 
     getSavedTrip: async tripId => structuredClone(s.trips.find(t => t.id === tripId) ?? null),
     async setSavedTripVariants(tripId, variants) {
@@ -111,6 +113,23 @@ export function memoryFeedbackStore(trips: SavedTripRow[] = []): MemoryFeedbackS
       s.overall.filter(o => o.trip_version_id === vid)
         .sort((a, b) => a.created_at.localeCompare(b.created_at))
         .map(o => ({ participant_id: o.participant_id, display_name: s.participants.find(p => p.id === o.participant_id)?.display_name ?? "" })),
+
+    listParticipants: async tripId => s.participants.filter(p => p.trip_id === tripId),
+    listVersionFeedback: async vid => ({
+      overall: s.overall.filter(o => o.trip_version_id === vid).sort((a, b) => a.created_at.localeCompare(b.created_at)),
+      vibes: s.vibes.filter(v => v.trip_version_id === vid),
+      stops: s.stopReactions.filter(r => r.trip_version_id === vid),
+    }),
+    listLinkOpens: async tripId =>
+      s.events.filter(e => e.trip_id === tripId && e.name === "link_opened").reverse()
+        .map(e => ({ participant_id: e.participant_id ?? null, properties: e.properties ?? {} })),
+    getSummary: async (vid, fp) =>
+      structuredClone(s.summaries.find(x => x.trip_version_id === vid && x.feedback_fingerprint === fp)?.summary ?? null),
+    async saveSummary(vid, fp, summary) {
+      if (!s.summaries.some(x => x.trip_version_id === vid && x.feedback_fingerprint === fp)) {
+        s.summaries.push({ trip_version_id: vid, feedback_fingerprint: fp, summary: structuredClone(summary) });
+      }
+    },
 
     async logEvent(event) { s.events.push(structuredClone(event)); },
   };

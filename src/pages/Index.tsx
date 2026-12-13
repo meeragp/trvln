@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useMemo, useRef, type CSSProperties } from "react";
-import { ChevronLeft, Plus, Bookmark, BookmarkCheck, Loader2 as BookmarkLoader, RefreshCw, Share2 } from "lucide-react";
+import { ChevronLeft, Plus, Bookmark, BookmarkCheck, Loader2 as BookmarkLoader, RefreshCw, Share2, Users } from "lucide-react";
 import { TripInputForm, TripPreferences } from "@/components/TripInputForm";
 import { isKnownAirport } from "@/components/AirportSelector";
 import type { MediaSource } from "@/components/MediaDropZone";
@@ -12,7 +12,8 @@ import { HomeLink } from "@/components/HomeLink";
 import { SavedTripsList } from "@/components/SavedTripsList";
 import { ShareDialog } from "@/components/ShareDialog";
 import { shareableVariants } from "@/lib/share";
-import { feedbackUrlFor, shareTheme, unshareTheme } from "@/lib/groupFeedback";
+import { crewFeedback, feedbackUrlFor, shareTheme, unshareTheme } from "@/lib/groupFeedback";
+import { CrewFeedbackSheet } from "@/components/CrewFeedback";
 import { ensureStopIds } from "@/lib/stopIds";
 import { supabase, functionHeaders } from "@/lib/supabase";
 import { startCheckout, savePendingCheckout, consumePendingCheckout, clearPendingCheckout, waitForPurchase, type CreditPack } from "@/lib/checkout";
@@ -1401,6 +1402,22 @@ const Index = () => {
     if (share && itineraries[activeVariant]?.id !== share.variantId) setShare(null);
   }, [share, itineraries, activeVariant]);
 
+  // Whether the theme on screen has been shared, and how many have weighed
+  // in: drives the "Crew's take" button. A theme that was never shared is a
+  // 404, which just means no button.
+  const [crew, setCrew] = useState<{ tripId: string; variantId: string; weighedIn: number; joined: number } | null>(null);
+  const [showCrew, setShowCrew] = useState(false);
+  const crewVariantId = shareCandidate?.id;
+  useEffect(() => {
+    const tripId = savedTripIdRef.current;
+    if (!user || !isSaved || !tripId || !crewVariantId) { setCrew(null); return; }
+    let cancelled = false;
+    crewFeedback(tripId, crewVariantId)
+      .then(d => { if (!cancelled) setCrew({ tripId, variantId: crewVariantId, weighedIn: d.counts.weighedIn, joined: d.counts.joined }); })
+      .catch(() => { if (!cancelled) setCrew(null); });
+    return () => { cancelled = true; };
+  }, [user, isSaved, crewVariantId, share?.token, showCrew]);
+
   // A locked-content tap on an already-unlocked trip (e.g. the resume failed
   // or the purchase landed on another tab) re-runs the resume instead of
   // asking for money again.
@@ -1852,14 +1869,28 @@ const Index = () => {
                     )}
                     {isSaved ? "Saved" : "Save trip"}
                   </button>
-                  <button
-                    onClick={handleShareTrip}
-                    disabled={isSaving || !canShare}
-                    className="flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors disabled:opacity-40"
-                  >
-                    <Share2 className="w-4 h-4" />
-                    Share
-                  </button>
+                  <div className="flex items-center gap-4">
+                    {crew && crew.variantId === crewVariantId && (
+                      <button
+                        onClick={() => setShowCrew(true)}
+                        className="flex items-center gap-2 text-sm font-semibold text-foreground hover:text-primary transition-colors"
+                      >
+                        <Users className="w-4 h-4" />
+                        Crew's take
+                        {crew.weighedIn > 0 && (
+                          <span className="rounded-full bg-marigold px-1.5 text-xs font-bold text-foreground">{crew.weighedIn}</span>
+                        )}
+                      </button>
+                    )}
+                    <button
+                      onClick={handleShareTrip}
+                      disabled={isSaving || !canShare}
+                      className="flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors disabled:opacity-40"
+                    >
+                      <Share2 className="w-4 h-4" />
+                      Share
+                    </button>
+                  </div>
                 </div>
                 <ItinerarySwitcher variants={itineraries} activeIndex={activeVariant} onSelect={handleSelectVariant} loadingVariants={loadingVariants} />
               </div>
@@ -1924,6 +1955,15 @@ const Index = () => {
           onSignInStart={() => { authInitiatedRef.current = true; }}
           purpose={authPurpose}
         />
+        {crew && (
+          <CrewFeedbackSheet
+            open={showCrew}
+            onOpenChange={setShowCrew}
+            tripId={crew.tripId}
+            variantId={crew.variantId}
+            themeLabel={(() => { const v = itineraries.find(it => it.id === crew.variantId); return v ? `${v.emoji} ${v.name}` : ""; })()}
+          />
+        )}
         <ShareDialog
           open={showShareDialog}
           onOpenChange={setShowShareDialog}
