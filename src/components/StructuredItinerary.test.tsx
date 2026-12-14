@@ -32,7 +32,7 @@ describe("StructuredItinerary design", () => {
     expect(screen.getByText(/A soft landing: check in first/)).toBeInTheDocument();
 
     // Day 2 has its own explanation
-    fireEvent.click(screen.getByRole("button", { name: /^Day\s?2$/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Day\s?2(?!\d)/ }));
     expect(screen.getByText(/The big mesa day/)).toBeInTheDocument();
   });
 
@@ -42,7 +42,7 @@ describe("StructuredItinerary design", () => {
     render(<StructuredItinerary data={data} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Days (2)" }));
-    expect(screen.getByText("Arrival and Arches at golden hour")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Arrival and Arches at golden hour" })).toBeInTheDocument();
     expect(screen.queryByText(/A soft landing/)).not.toBeInTheDocument();
   });
 

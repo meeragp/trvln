@@ -1,0 +1,108 @@
+import { describe, expect, it } from "vitest";
+import { makeItinerary } from "@/test/fixtures/itinerary";
+import { mergeEditedItinerary, buildEditableItinerary } from "@/lib/itineraryEdit";
+import {
+  applyTripPictures, buildPicturesRequest, coverPhoto, dayPictureFor, momentsFor, needsPictures,
+  photoSrc, readPicturesResponse, type PicturesResponse,
+} from "@/lib/tripPictures";
+import type { PlacePhoto } from "@/types/itinerary";
+
+const photo = (id: string): PlacePhoto => ({
+  name: `places/P${id}/photos/${id}`,
+  placeId: `P${id}`,
+  attributions: [{ displayName: "Ana" }],
+});
+
+const answer = (): PicturesResponse => ({
+  moments: [
+    { title: "Sunrise at Delicate Arch", effort: "5:30am start · 3 miles round trip", photo: photo("arch") },
+    { title: "Canyonlands trails", effort: "Full day on foot", photo: null },
+    { title: "Dark-sky stargazing", effort: "Late night", photo: photo("stars") },
+  ],
+  days: [
+    { dayNumber: 1, effort: "Flights + 2h drive", photo: null, travel: { from: "Home", to: "Moab", mode: "flight" } },
+    { dayNumber: 2, effort: "Full day on foot · hot", photo: photo("mesa"), travel: null },
+  ],
+});
+
+const withPictures = () => {
+  const data = makeItinerary();
+  return applyTripPictures(data, buildPicturesRequest(data), answer());
+};
+
+describe("trip pictures", () => {
+  it("a trip without pictures needs them; once applied it does not", () => {
+    const data = makeItinerary();
+    expect(needsPictures(data)).toBe(true);
+    expect(needsPictures(withPictures())).toBe(false);
+  });
+
+  it("asks with the highlights, each day's stops, and the middle of the trip's pins", () => {
+    const data = makeItinerary();
+    data.days[0].periods[0].activities[0].coords = { lat: 38.5, lng: -109.5 };
+    const request = buildPicturesRequest(data);
+    expect(request.destination).toBe("Moab, Utah");
+    expect(request.highlights).toEqual(data.summary.highlights);
+    expect(request.days.map(d => d.title)).toEqual(data.days.map(d => d.title));
+    expect(request.days[0].stops.length).toBeGreaterThan(0);
+    expect(request.near).toEqual({ lat: 38.5, lng: -109.5 });
+  });
+
+  it("shows moments only for the highlights they were made from", () => {
+    const data = withPictures();
+    expect(momentsFor(data)?.map(m => m.title)).toEqual(["Sunrise at Delicate Arch", "Canyonlands trails", "Dark-sky stargazing"]);
+    const edited = { ...data, summary: { ...data.summary, highlights: ["Something new"] } };
+    expect(momentsFor(edited)).toBeNull();
+    expect(needsPictures(edited)).toBe(true);
+  });
+
+  it("matches a day's picture by the title it was made for", () => {
+    const data = withPictures();
+    expect(dayPictureFor(data, data.days[1])?.photo?.name).toBe("places/Pmesa/photos/mesa");
+    expect(dayPictureFor(data, data.days[0])?.travel).toEqual({ from: "Home", to: "Moab", mode: "flight" });
+    const retitled = { ...data.days[1], title: "A different day" };
+    expect(dayPictureFor(data, retitled)).toBeNull();
+  });
+
+  it("covers the trip with its first moment's photo", () => {
+    expect(coverPhoto(withPictures())?.name).toBe("places/Parch/photos/arch");
+    expect(coverPhoto(makeItinerary())).toBeNull();
+  });
+
+  it("counts a day the answer skipped as looked up, so it is not asked about forever", () => {
+    const data = makeItinerary();
+    const found = answer();
+    found.days = [found.days[0]];
+    const next = applyTripPictures(data, buildPicturesRequest(data), found);
+    expect(needsPictures(next)).toBe(false);
+    expect(dayPictureFor(next, next.days[1])?.photo).toBeUndefined();
+  });
+
+  it("keeps only answers with the shape the page draws", () => {
+    expect(readPicturesResponse({ moments: [], days: [] })).toEqual({ moments: [], days: [] });
+    expect(readPicturesResponse({ error: "x" })).toBeNull();
+    const read = readPicturesResponse({
+      moments: [
+        { title: "Ok", effort: "Easy", photo: { name: "https://evil.example/a.jpg", placeId: "x", attributions: [] } },
+        { title: "", effort: "dropped" },
+      ],
+      days: [{ dayNumber: 1, travel: { from: "A", to: "B", mode: "teleport" } }],
+    });
+    expect(read?.moments).toEqual([{ title: "Ok", effort: "Easy", photo: null }]);
+    expect(read?.days[0].travel).toBeNull();
+  });
+
+  it("never sends pictures to the edit model, and keeps them through an edit", () => {
+    const data = withPictures();
+    const sent = JSON.parse(buildEditableItinerary({ content: JSON.stringify(data), structuredData: data }));
+    expect(sent.pictures).toBeUndefined();
+    const merged = mergeEditedItinerary(JSON.stringify(sent), data);
+    expect(merged?.pictures).toEqual(data.pictures);
+  });
+
+  it("loads a photo through the place-photo function by its name", () => {
+    expect(photoSrc(photo("arch"), 400)).toBe(
+      "http://localhost:54321/functions/v1/place-photo?name=places%2FParch%2Fphotos%2Farch&w=400",
+    );
+  });
+});
