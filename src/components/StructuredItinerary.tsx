@@ -445,7 +445,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
         className={cn(
           "group bg-card border rounded-2xl p-4 transition-all scroll-mt-24",
           activeStopKey === key && "ring-2 ring-primary/40",
-          fb.updatedDescription ? "border-success/30 bg-success-soft" : "border-border/60"
+          "border-border/60"
         )}
       >
         {/* Header row */}
@@ -621,11 +621,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
         className={cn(
           "group p-3 rounded-xl border transition-colors",
           stop?.key === key && activeStopKey === key && "ring-2 ring-primary/40",
-          fb.updatedDescription
-            ? "border-success/30 bg-success-soft"
-            : dining.isPrimary !== false
-              ? "border-warning/30"
-              : "border-border"
+          dining.isPrimary !== false ? "border-warning/30" : "border-border"
         )}
       >
         <div className="flex items-start gap-3">
