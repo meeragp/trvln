@@ -116,19 +116,52 @@ const displayNameOf = (place: Json): string => {
   return "";
 };
 
+/** Why a search result would or would not be used: "ok", or the reason it is
+ *  passed over. */
+export function placeVerdict(p: unknown, i: number, query: string): string {
+  if (!p || typeof p !== "object") return "not a place";
+  const place = p as Json;
+  if (typeof place.id !== "string") return "no id";
+  if (!Array.isArray(place.photos) || place.photos.length === 0) return "no photos";
+  if (isBusiness(place)) return "a business";
+  if (!namesMatch(query, displayNameOf(place)) && !(i === 0 && isSight(place))) {
+    return i === 0 ? "name does not match, and not a sight" : "name does not match";
+  }
+  return "ok";
+}
+
 /** The first result that is the sight itself and has photos, or null. */
 export function pickPlace(places: unknown, query: string): Json | null {
   if (!Array.isArray(places)) return null;
   for (const [i, p] of places.entries()) {
-    if (!p || typeof p !== "object") continue;
-    const place = p as Json;
-    if (typeof place.id !== "string" || !Array.isArray(place.photos) || place.photos.length === 0) continue;
-    if (isBusiness(place)) continue;
-    if (!namesMatch(query, displayNameOf(place)) && !(i === 0 && isSight(place))) continue;
-    return place;
+    if (placeVerdict(p, i, query) === "ok") return p as Json;
   }
   return null;
 }
+
+/** What one search found and what became of each result, for debugging. */
+export interface PlaceSearchTrace {
+  query: string;
+  status: number | "error";
+  candidates: { name: string; primaryType: string | null; types: string[]; photos: number; verdict: string }[];
+  picked: string | null;
+}
+
+const traceOf = (query: string, status: number, places: unknown, picked: Json | null): PlaceSearchTrace => ({
+  query,
+  status,
+  candidates: (Array.isArray(places) ? places : []).map((p, i) => {
+    const place = (p && typeof p === "object" ? p : {}) as Json;
+    return {
+      name: displayNameOf(place),
+      primaryType: typeof place.primaryType === "string" ? place.primaryType : null,
+      types: Array.isArray(place.types) ? place.types.filter((t): t is string => typeof t === "string") : [],
+      photos: Array.isArray(place.photos) ? place.photos.length : 0,
+      verdict: placeVerdict(p, i, query),
+    };
+  }),
+  picked: picked ? displayNameOf(picked) : null,
+});
 
 /** Of a place's photos (in Google's order), the first landscape one among the
  *  first few, else the first. */
@@ -168,7 +201,7 @@ export const PHOTO_NAME = /^places\/[A-Za-z0-9_-]{1,300}\/photos\/[A-Za-z0-9_-]{
 export async function findPlacePhoto(
   query: string,
   apiKey: string,
-  opts: { timeoutMs: number; near?: Coords },
+  opts: { timeoutMs: number; near?: Coords; trace?: (t: PlaceSearchTrace) => void },
 ): Promise<PlacePhoto | null> {
   try {
     const response = await fetch("https://places.googleapis.com/v1/places:searchText", {
@@ -190,10 +223,12 @@ export async function findPlacePhoto(
     if (!response.ok) {
       const body = await response.text().catch(() => "");
       console.error(`[photos] ${response.status} for "${query}": ${body.slice(0, 200)}`);
+      opts.trace?.({ query, status: response.status, candidates: [], picked: null });
       return null;
     }
     const data = await response.json();
     const place = pickPlace(data?.places, query);
+    opts.trace?.(traceOf(query, response.status, data?.places, place));
     if (!place) {
       console.log(`[photos] no plain match for "${query}"`);
       return null;
@@ -202,6 +237,7 @@ export async function findPlacePhoto(
     return photo ? toPlacePhoto(place, photo) : null;
   } catch (error) {
     console.error(`[photos] lookup failed for "${query}":`, error instanceof Error ? error.message : error);
+    opts.trace?.({ query, status: "error", candidates: [], picked: null });
     return null;
   }
 }
@@ -212,7 +248,11 @@ export async function findPlacePhoto(
  */
 export async function findPlacePhotos(
   queries: string[],
-  opts: { apiKey: string | undefined; near?: Coords; deadline: number; concurrency?: number; costs?: CostTracker; phase?: string },
+  opts: {
+    apiKey: string | undefined; near?: Coords; deadline: number; concurrency?: number; costs?: CostTracker; phase?: string;
+    // Called with what each search found, when debugging.
+    trace?: (t: PlaceSearchTrace) => void;
+  },
 ): Promise<Map<string, PlacePhoto | null>> {
   const out = new Map<string, PlacePhoto | null>();
   const unique = [...new Set(queries.map(q => q.trim()).filter(Boolean))];
@@ -227,7 +267,7 @@ export async function findPlacePhotos(
       const remaining = opts.deadline - Date.now();
       if (remaining < 500) return;
       requests++;
-      out.set(q, await findPlacePhoto(q, opts.apiKey!, { timeoutMs: Math.min(5_000, remaining), near: opts.near }));
+      out.set(q, await findPlacePhoto(q, opts.apiKey!, { timeoutMs: Math.min(5_000, remaining), near: opts.near, trace: opts.trace }));
     }
   };
   await Promise.all(Array.from({ length: Math.min(opts.concurrency ?? 8, queue.length) }, worker));

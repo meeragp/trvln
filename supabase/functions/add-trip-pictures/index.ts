@@ -2,7 +2,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { callGeminiWithFallback, fetchGeminiChat, GEMINI_FAST, GEMINI_GENERAL } from "../_shared/gemini.ts";
-import { findPlacePhotos } from "../_shared/placePhotos.ts";
+import { findPlacePhotos, type PlaceSearchTrace } from "../_shared/placePhotos.ts";
 import { buildPrompt, MAX_MOMENTS, shapeAnswer } from "../_shared/tripPictures.ts";
 
 // The pictures and effort lines the trip chooser shows (see
@@ -28,6 +28,9 @@ const RequestSchema = z.object({
     stops: z.array(z.string().max(200)).max(15),
   })).min(1).max(30),
   near: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).optional(),
+  // Also answer with the place each moment and day was searched as, and what
+  // each search found and why each result was or was not used.
+  debug: z.boolean().optional(),
 });
 
 // General knowledge first (altitudes, distances), then the fast model if it is
@@ -51,7 +54,7 @@ serve(async (req) => {
     return json({ error: "Invalid JSON" }, 400);
   }
   if (!parsed.success) return json({ error: "Invalid input" }, 400);
-  const { destination, highlights, days, near } = parsed.data;
+  const { destination, highlights, days, near, debug } = parsed.data;
 
   const GOOGLE_API_KEY = Deno.env.get("GOOGLE_API_KEY");
   if (!GOOGLE_API_KEY) return json({ error: "Not configured" }, 503);
@@ -82,6 +85,7 @@ serve(async (req) => {
     }
     const plan = shapeAnswer(answer, highlights, days.map(d => d.dayNumber));
 
+    const searches: PlaceSearchTrace[] = [];
     const photos = await findPlacePhotos(
       [...plan.moments.map(m => m.place), ...plan.days.map(d => d.place)].filter((p): p is string => !!p),
       {
@@ -89,6 +93,7 @@ serve(async (req) => {
         near,
         deadline: Date.now() + PHOTO_BUDGET_MS,
         costs,
+        ...(debug ? { trace: (t: PlaceSearchTrace) => searches.push(t) } : {}),
       },
     );
     const photoFor = (p: string | null) => (p ? photos.get(p.trim()) ?? null : null);
@@ -96,6 +101,17 @@ serve(async (req) => {
     return json({
       moments: plan.moments.map(m => ({ title: m.title, effort: m.effort, photo: photoFor(m.place) })),
       days: plan.days.map(d => ({ dayNumber: d.dayNumber, effort: d.effort, photo: photoFor(d.place), travel: d.travel })),
+      ...(debug
+        ? {
+          debug: {
+            places: [
+              ...plan.moments.map(m => ({ for: m.title, place: m.place })),
+              ...plan.days.map(d => ({ for: `Day ${d.dayNumber}`, place: d.place })),
+            ],
+            searches,
+          },
+        }
+        : {}),
     });
   } catch (error) {
     console.error("Error in add-trip-pictures:", error);
