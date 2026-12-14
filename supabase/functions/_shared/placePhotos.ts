@@ -197,12 +197,19 @@ export function toPlacePhoto(place: Json, photo: Json): PlacePhoto | null {
  *  serves only these). */
 export const PHOTO_NAME = /^places\/[A-Za-z0-9_-]{1,300}\/photos\/[A-Za-z0-9_-]{1,800}$/;
 
-/** One Text Search; the photo of the place it is plainly about, or null. */
-export async function findPlacePhoto(
+// When a search finds nothing usable, it is searched once more for tourist
+// attractions only: a vague search can find just a road or town of the same
+// name ("Valle de la Luna, Antofagasta" found only a road called that).
+const RETRY_TYPE = "tourist_attraction";
+
+/** One Text Search, optionally limited to one type: the place it is plainly
+ *  about, or null; undefined when the search itself failed. */
+async function searchPlace(
   query: string,
   apiKey: string,
-  opts: { timeoutMs: number; near?: Coords; trace?: (t: PlaceSearchTrace) => void },
-): Promise<PlacePhoto | null> {
+  opts: { timeoutMs: number; near?: Coords; includedType?: string; trace?: (t: PlaceSearchTrace) => void },
+): Promise<Json | null | undefined> {
+  const label = opts.includedType ? `${query} [${opts.includedType} only]` : query;
   try {
     const response = await fetch("https://places.googleapis.com/v1/places:searchText", {
       method: "POST",
@@ -214,6 +221,7 @@ export async function findPlacePhoto(
       body: JSON.stringify({
         textQuery: query,
         pageSize: 5,
+        ...(opts.includedType ? { includedType: opts.includedType, strictTypeFiltering: true } : {}),
         ...(opts.near
           ? { locationBias: { circle: { center: { latitude: opts.near.lat, longitude: opts.near.lng }, radius: 50_000 } } }
           : {}),
@@ -222,24 +230,42 @@ export async function findPlacePhoto(
     });
     if (!response.ok) {
       const body = await response.text().catch(() => "");
-      console.error(`[photos] ${response.status} for "${query}": ${body.slice(0, 200)}`);
-      opts.trace?.({ query, status: response.status, candidates: [], picked: null });
-      return null;
+      console.error(`[photos] ${response.status} for "${label}": ${body.slice(0, 200)}`);
+      opts.trace?.({ query: label, status: response.status, candidates: [], picked: null });
+      return undefined;
     }
     const data = await response.json();
     const place = pickPlace(data?.places, query);
-    opts.trace?.(traceOf(query, response.status, data?.places, place));
-    if (!place) {
-      console.log(`[photos] no plain match for "${query}"`);
-      return null;
-    }
-    const photo = pickPhoto(place.photos);
-    return photo ? toPlacePhoto(place, photo) : null;
+    opts.trace?.(traceOf(label, response.status, data?.places, place));
+    if (!place) console.log(`[photos] no plain match for "${label}"`);
+    return place;
   } catch (error) {
-    console.error(`[photos] lookup failed for "${query}":`, error instanceof Error ? error.message : error);
-    opts.trace?.({ query, status: "error", candidates: [], picked: null });
-    return null;
+    console.error(`[photos] lookup failed for "${label}":`, error instanceof Error ? error.message : error);
+    opts.trace?.({ query: label, status: "error", candidates: [], picked: null });
+    return undefined;
   }
+}
+
+/** The photo of the place a search is plainly about, or null. Searches again
+ *  for tourist attractions only when the first search finds nothing usable. */
+export async function findPlacePhoto(
+  query: string,
+  apiKey: string,
+  opts: {
+    timeoutMs: number; near?: Coords; trace?: (t: PlaceSearchTrace) => void;
+    // Called once for each Text Search made, for its cost.
+    onSearch?: () => void;
+  },
+): Promise<PlacePhoto | null> {
+  opts.onSearch?.();
+  let place = await searchPlace(query, apiKey, opts);
+  if (place === null) {
+    opts.onSearch?.();
+    place = await searchPlace(query, apiKey, { ...opts, includedType: RETRY_TYPE });
+  }
+  if (!place) return null;
+  const photo = pickPhoto(place.photos);
+  return photo ? toPlacePhoto(place, photo) : null;
 }
 
 /**
@@ -266,8 +292,12 @@ export async function findPlacePhotos(
     for (let q = queue.shift(); q; q = queue.shift()) {
       const remaining = opts.deadline - Date.now();
       if (remaining < 500) return;
-      requests++;
-      out.set(q, await findPlacePhoto(q, opts.apiKey!, { timeoutMs: Math.min(5_000, remaining), near: opts.near, trace: opts.trace }));
+      out.set(q, await findPlacePhoto(q, opts.apiKey!, {
+        timeoutMs: Math.min(5_000, remaining),
+        near: opts.near,
+        trace: opts.trace,
+        onSearch: () => requests++,
+      }));
     }
   };
   await Promise.all(Array.from({ length: Math.min(opts.concurrency ?? 8, queue.length) }, worker));
