@@ -4,6 +4,7 @@ import { mergeEditedItinerary, buildEditableItinerary } from "@/lib/itineraryEdi
 import {
   applyTripPictures, buildPicturesRequest, coverPhoto, dayPictureFor, momentsFor, needsPictures,
   photoSrc, readPicturesResponse, type PicturesResponse,
+  coverOption, needsCover, variantCover,
 } from "@/lib/tripPictures";
 import type { PlacePhoto } from "@/types/itinerary";
 
@@ -104,5 +105,27 @@ describe("trip pictures", () => {
     expect(photoSrc(photo("arch"), 400)).toBe(
       "http://localhost:54321/functions/v1/place-photo?name=places%2FParch%2Fphotos%2Farch&w=400",
     );
+  });
+});
+
+describe("trip option covers", () => {
+  const variant = { id: "v1", name: "Baja Desert Coast", tagline: "Whales and desert islands", destination: ["La Paz, Mexico"] };
+
+  it("asks about an option with no photo, from its own place or the trip's", () => {
+    expect(needsCover(variant)).toBe(true);
+    expect(coverOption(variant, "Mexico")).toEqual({ id: "v1", name: "Baja Desert Coast", tagline: "Whales and desert islands", place: "La Paz, Mexico" });
+    expect(coverOption({ id: "v2", name: "Food crawl" }, "Lisbon, Portugal")?.place).toBe("Lisbon, Portugal");
+    expect(coverOption({ id: "v3", name: "Food crawl" }, "")).toBeNull();
+  });
+
+  it("keeps a looked-up cover first, even once the trip has its own photos", () => {
+    const own = photo("own");
+    const withMoments = makeItinerary();
+    const looked = { ...variant, cover: { photo: own } };
+    expect(variantCover(looked)).toBe(own);
+    expect(needsCover(looked)).toBe(false);
+    // Looked up and nothing fit: not asked again.
+    expect(needsCover({ ...variant, cover: { photo: null } })).toBe(false);
+    expect(variantCover({ ...variant, cover: { photo: null }, structuredData: withMoments })).toBeNull();
   });
 });

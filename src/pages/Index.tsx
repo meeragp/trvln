@@ -24,10 +24,10 @@ import { useEntitlements } from "@/components/EntitlementsProvider";
 import { sendReadyText } from "@/lib/readyText";
 import { interleave } from "@/lib/interleave";
 import { toast } from "@/hooks/use-toast";
-import { ItineraryData } from "@/types/itinerary";
+import type { ItineraryData, PlacePhoto } from "@/types/itinerary";
 import { parseStructuredItinerary, stripPlanningSection, buildEditableItinerary, mergeEditedItinerary } from "@/lib/itineraryEdit";
 import { applyStayPages, fetchStayPages, staysToLookUp, type FoundStayPages } from "@/lib/stayPagesLookup";
-import { applyTripPictures, buildPicturesRequest, fetchTripPictures, needsPictures } from "@/lib/tripPictures";
+import { applyTripPictures, buildPicturesRequest, coverOption, fetchTripCovers, fetchTripPictures, needsCover, needsPictures } from "@/lib/tripPictures";
 import type { Json } from "@/integrations/supabase/types";
 import {
   changedFields, fillFromReading, mergeReadings, readingTargets, syncNotePlaces,
@@ -80,6 +80,11 @@ export type ItineraryVariant = {
   // even after a reload or on a reopened saved trip.
   batchId?: string;
   jobId?: string;
+  // The photo on this option's card, looked up from its name, tagline and
+  // place before its itinerary is written (see lib/tripPictures.ts). Kept
+  // once found, so the card does not change photo when the trip is written;
+  // a null photo means it was looked up and nothing fit.
+  cover?: { photo: PlacePhoto | null };
 };
 
 type IdentifiedDestination = {
@@ -1414,6 +1419,29 @@ const Index = () => {
       })();
     }
   }, [itineraries, loadingVariants, getHeaders]);
+
+  // A photo for each option's card as soon as the option exists, without
+  // waiting for its itinerary: one lookup for every option still without one.
+  // An option is asked about once per session; a failed lookup is tried again
+  // on the next visit.
+  const coversAskedRef = useRef(new Set<string>());
+  useEffect(() => {
+    const options = itineraries
+      .filter(v => needsCover(v) && !coversAskedRef.current.has(v.id))
+      .map(v => coverOption(v, preferences.cities[0] ?? ''))
+      .filter((o): o is NonNullable<typeof o> => !!o);
+    if (options.length === 0) return;
+    for (const o of options) coversAskedRef.current.add(o.id);
+    void (async () => {
+      const found = await fetchTripCovers(options, await getHeaders());
+      if (!found) return;
+      setItineraries(prev => prev.map(it => {
+        if (!found.has(it.id) || it.cover) return it;
+        stayPagesUnsavedRef.current = true;
+        return { ...it, cover: { photo: found.get(it.id) ?? null } };
+      }));
+    })();
+  }, [itineraries, preferences.cities, getHeaders]);
 
   // A saved trip keeps the pages and pictures: its row is updated when it
   // otherwise matches the screen. With unsaved changes on screen they wait for

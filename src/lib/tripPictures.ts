@@ -175,3 +175,63 @@ export function photoSrc(photo: PlacePhoto, width: 400 | 800 | 1200 = 800): stri
 /** Where a trip option goes, as short as it can be said. */
 export const variantPlace = (variant: { structuredData?: ItineraryData; destination?: string[] }): string =>
   variant.structuredData?.summary?.destination || variant.destination?.[0] || "";
+
+// ---- Covers for trip options not written yet (supabase/functions/trip-covers)
+
+type CoverVariant = {
+  id: string;
+  name: string;
+  tagline?: string;
+  structuredData?: ItineraryData;
+  destination?: string[];
+  cover?: { photo: PlacePhoto | null };
+};
+
+/** The photo on a trip option's card. One looked up for the option itself
+ *  comes first, so the card keeps its photo once the trip is written. */
+export function variantCover(variant: CoverVariant): PlacePhoto | null {
+  return variant.cover?.photo ?? coverPhoto(variant.structuredData);
+}
+
+/** True when an option has no card photo and has not been looked up. */
+export function needsCover(variant: CoverVariant): boolean {
+  return !variant.cover && !coverPhoto(variant.structuredData) && !!variant.name;
+}
+
+export type CoverOption = { id: string; name: string; tagline?: string; place: string };
+
+/** What to ask trip-covers about an option, or null without a place. The
+ *  place is the option's own, else the trip's destination. */
+export function coverOption(variant: CoverVariant, destination: string): CoverOption | null {
+  const place = (variantPlace(variant) || destination).trim();
+  if (!place || !variant.name) return null;
+  return {
+    id: variant.id,
+    name: variant.name.slice(0, 200),
+    ...(variant.tagline ? { tagline: variant.tagline.slice(0, 400) } : {}),
+    place: place.slice(0, 200),
+  };
+}
+
+/** Card photos by option id, or null when the lookup failed (to be tried
+ *  again another time). */
+export async function fetchTripCovers(options: CoverOption[], headers: Record<string, string>): Promise<Map<string, PlacePhoto | null> | null> {
+  try {
+    const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/trip-covers`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ options }),
+    });
+    if (!response.ok) return null;
+    const body = await response.json();
+    if (!Array.isArray(body?.covers)) return null;
+    const out = new Map<string, PlacePhoto | null>();
+    for (const c of body.covers) {
+      if (!c || typeof c.id !== "string") continue;
+      out.set(c.id, isPhoto(c.photo) ? c.photo : null);
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
