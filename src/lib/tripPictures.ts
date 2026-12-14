@@ -10,6 +10,16 @@
 import type { DayPicture, ItineraryData, ItineraryDay, PlacePhoto, TravelMode, TripMoment, TripPictures } from "@/types/itinerary";
 
 const MAX_MOMENTS = 5;
+
+// Raised when the server picks photos better, so pictures made the old way are
+// looked up again. 2: a search limited to attractions no longer takes the top
+// attraction whatever its name, and moments and days at one place get
+// different photos of it.
+export const PICTURES_VERSION = 2;
+
+// Pictures made the current way, or nothing.
+const currentPictures = (data: ItineraryData | undefined): TripPictures | undefined =>
+  data?.pictures?.version === PICTURES_VERSION ? data.pictures : undefined;
 const MAX_STOPS = 10;
 
 export type PicturesRequest = {
@@ -33,14 +43,14 @@ const picturable = (data: ItineraryData) => (data.days ?? []).filter(d => !d.gen
 
 /** The trip's moments, if they were made for its current highlights. */
 export function momentsFor(data: ItineraryData | undefined): TripMoment[] | null {
-  const p = data?.pictures;
-  if (!p || !sameList(p.forHighlights, highlightsOf(data)) || p.moments.length === 0) return null;
+  const p = currentPictures(data);
+  if (!p || !sameList(p.forHighlights, highlightsOf(data!)) || p.moments.length === 0) return null;
   return p.moments;
 }
 
 /** A day's picture, if it was made for the day as it is now titled. */
 export function dayPictureFor(data: ItineraryData | undefined, day: ItineraryDay): DayPicture | null {
-  return data?.pictures?.days.find(d => d.dayNumber === day.dayNumber && d.for === day.title) ?? null;
+  return currentPictures(data)?.days.find(d => d.dayNumber === day.dayNumber && d.for === day.title) ?? null;
 }
 
 /** The photo that stands for the whole trip: its first moment's, else its
@@ -60,8 +70,9 @@ export function needsPictures(data: ItineraryData | undefined): boolean {
   if (!data || !data.summary?.destination) return false;
   const days = picturable(data);
   if (days.length === 0) return false;
-  if (!data.pictures) return true;
-  if (!sameList(data.pictures.forHighlights, highlightsOf(data))) return true;
+  const pictures = currentPictures(data);
+  if (!pictures) return true;
+  if (!sameList(pictures.forHighlights, highlightsOf(data))) return true;
   return days.some(d => !dayPictureFor(data, d));
 }
 
@@ -103,6 +114,7 @@ export function buildPicturesRequest(data: ItineraryData): PicturesRequest {
 export function applyTripPictures(data: ItineraryData, request: PicturesRequest, found: PicturesResponse): ItineraryData {
   const titleOf = new Map(request.days.map(d => [d.dayNumber, d.title]));
   const pictures: TripPictures = {
+    version: PICTURES_VERSION,
     forHighlights: request.highlights,
     moments: found.moments,
     days: found.days.flatMap(d => {
@@ -184,18 +196,27 @@ type CoverVariant = {
   tagline?: string;
   structuredData?: ItineraryData;
   destination?: string[];
-  cover?: { photo: PlacePhoto | null };
+  cover?: { for?: string; photo: PlacePhoto | null };
 };
+
+/** What a cover is found from: the option's name and tagline. A cover is
+ *  kept only for the option it was found for, so one that landed on another
+ *  trip's option of the same id (ids repeat across trips) is not shown. */
+export const coverKey = (variant: { name: string; tagline?: string }): string =>
+  JSON.stringify([variant.name, variant.tagline ?? ""]);
+
+const ownCover = (variant: CoverVariant) =>
+  variant.cover && variant.cover.for === coverKey(variant) ? variant.cover : undefined;
 
 /** The photo on a trip option's card. One looked up for the option itself
  *  comes first, so the card keeps its photo once the trip is written. */
 export function variantCover(variant: CoverVariant): PlacePhoto | null {
-  return variant.cover?.photo ?? coverPhoto(variant.structuredData);
+  return ownCover(variant)?.photo ?? coverPhoto(variant.structuredData);
 }
 
 /** True when an option has no card photo and has not been looked up. */
 export function needsCover(variant: CoverVariant): boolean {
-  return !variant.cover && !coverPhoto(variant.structuredData) && !!variant.name;
+  return !ownCover(variant) && !coverPhoto(variant.structuredData) && !!variant.name;
 }
 
 export type CoverOption = { id: string; name: string; tagline?: string; place: string };
