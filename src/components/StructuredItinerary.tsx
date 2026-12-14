@@ -22,7 +22,7 @@ import {
 import {
   ExternalLink, Plane, Hotel, MapPin, Clock, DollarSign,
   Sunrise, Sun, Moon, Utensils, Calendar, ChevronRight, Info,
-  ThumbsUp, ThumbsDown, MessageSquare, Loader2, Send, X, AlertCircle, Lock,
+  Heart, Frown, MessageSquare, Loader2, Send, X, AlertCircle, Lock,
   Footprints, Navigation, Square
 } from "lucide-react";
 
@@ -453,10 +453,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
         className={cn(
           "group bg-card border rounded-2xl p-4 transition-all scroll-mt-24",
           activeStopKey === key && "ring-2 ring-primary/40",
-          fb.vote === 'up' && "border-success/30 bg-success-soft",
-          fb.vote === 'down' && !fb.updatedDescription && "border-destructive/30 bg-destructive-soft",
-          fb.updatedDescription && "border-success/30 bg-success-soft",
-          !fb.vote && "border-border/60"
+          "border-border/60"
         )}
       >
         {/* Header row */}
@@ -470,31 +467,33 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             (fb.vote || isOpen) ? "opacity-100" : "opacity-0 group-hover:opacity-100"
           )}>
             {!readOnly && (<>
-            {/* Thumbs up */}
+            {/* Heart: keep this */}
             <button
               onClick={() => handleVote(key, 'up')}
               className={cn(
                 "p-1.5 rounded-lg transition-colors",
                 fb.vote === 'up'
-                  ? "bg-success-soft text-success"
-                  : "text-muted-foreground hover:text-success hover:bg-success-soft"
+                  ? "text-destructive"
+                  : "text-muted-foreground hover:text-destructive hover:bg-accent"
               )}
-              title="Keep this"
+              title="Love this"
+              aria-pressed={fb.vote === 'up'}
             >
-              <ThumbsUp className="w-3.5 h-3.5" />
+              <Heart className={cn("w-3.5 h-3.5", fb.vote === 'up' && "fill-current")} />
             </button>
-            {/* Thumbs down */}
+            {/* Frown: suggest a change */}
             <button
               onClick={() => handleVote(key, 'down')}
               className={cn(
                 "p-1.5 rounded-lg transition-colors",
                 fb.vote === 'down'
-                  ? "bg-destructive-soft text-destructive"
-                  : "text-muted-foreground hover:text-destructive hover:bg-destructive-soft"
+                  ? "text-destructive"
+                  : "text-muted-foreground hover:text-destructive hover:bg-accent"
               )}
               title="Suggest change"
+              aria-pressed={fb.vote === 'down'}
             >
-              <ThumbsDown className="w-3.5 h-3.5" />
+              <Frown className="w-3.5 h-3.5" />
             </button>
             {/* Chat — open comment without voting */}
             <button
@@ -632,11 +631,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
         className={cn(
           "group p-3 rounded-xl border transition-colors",
           stop?.key === key && activeStopKey === key && "ring-2 ring-primary/40",
-          fb.updatedDescription
-            ? "border-success/30 bg-success-soft"
-            : dining.isPrimary !== false
-              ? "border-warning/30"
-              : "border-border"
+          dining.isPrimary !== false ? "border-warning/30" : "border-border"
         )}
       >
         <div className="flex items-start gap-3">
@@ -669,24 +664,26 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
               className={cn(
                 "p-1.5 rounded-lg transition-colors",
                 fb.vote === 'up'
-                  ? "bg-success-soft text-success"
-                  : "text-muted-foreground hover:text-success hover:bg-success-soft"
+                  ? "text-destructive"
+                  : "text-muted-foreground hover:text-destructive hover:bg-accent"
               )}
-              title="Keep this"
+              title="Love this"
+              aria-pressed={fb.vote === 'up'}
             >
-              <ThumbsUp className="w-3.5 h-3.5" />
+              <Heart className={cn("w-3.5 h-3.5", fb.vote === 'up' && "fill-current")} />
             </button>
             <button
               onClick={() => handleVote(key, 'down')}
               className={cn(
                 "p-1.5 rounded-lg transition-colors",
                 fb.vote === 'down'
-                  ? "bg-destructive-soft text-destructive"
-                  : "text-muted-foreground hover:text-destructive hover:bg-destructive-soft"
+                  ? "text-destructive"
+                  : "text-muted-foreground hover:text-destructive hover:bg-accent"
               )}
               title="Suggest another"
+              aria-pressed={fb.vote === 'down'}
             >
-              <ThumbsDown className="w-3.5 h-3.5" />
+              <Frown className="w-3.5 h-3.5" />
             </button>
             {/* Chat — open comment without voting */}
             <button

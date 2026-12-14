@@ -1,5 +1,5 @@
 import { useState, type MouseEvent } from 'react';
-import { ThumbsUp, ThumbsDown, Meh, MessageSquare, Undo2, Loader2, X, Send } from 'lucide-react';
+import { Heart, Frown, Meh, MessageSquare, Undo2, Loader2, X, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -70,12 +70,13 @@ export function ItemFeedbackControls({
         size="sm"
         className={cn(
           "h-7 w-7 p-0 rounded-full",
-          item.vote === 'up' && "bg-success-soft text-success"
+          item.vote === 'up' && "text-destructive"
         )}
         onClick={(e) => handleVote('up', e)}
-        title="Keep this"
+        title="Love this"
+        aria-pressed={item.vote === 'up'}
       >
-        <ThumbsUp className="w-3.5 h-3.5" />
+        <Heart className={cn("w-3.5 h-3.5", item.vote === 'up' && "fill-current")} />
       </Button>
       
       <Button
@@ -83,12 +84,13 @@ export function ItemFeedbackControls({
         size="sm"
         className={cn(
           "h-7 w-7 p-0 rounded-full",
-          item.vote === 'down' && "bg-destructive-soft text-destructive"
+          item.vote === 'down' && "text-destructive"
         )}
         onClick={(e) => handleVote('down', e)}
         title="Replace this"
+        aria-pressed={item.vote === 'down'}
       >
-        <ThumbsDown className="w-3.5 h-3.5" />
+        <Frown className="w-3.5 h-3.5" />
       </Button>
       
       <Button
