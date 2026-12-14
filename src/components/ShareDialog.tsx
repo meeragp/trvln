@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,19 +8,32 @@ import { toast } from "@/hooks/use-toast";
 interface ShareDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** The trip's link. Null while it's being created. */
+  /** The theme's feedback link. Null while it's being created. */
   url: string | null;
-  /** The trip on screen has locked days/bookings — viewers will see them locked too. */
+  /** The theme being shared, as the switcher shows it ("🌿 Slow Lisbon"). */
+  themeLabel: string;
+  /** The first name friends see: "<name> wants your take." */
+  organizerName: string;
+  onOrganizerNameChange: (name: string) => Promise<void>;
+  /** The theme has locked days/bookings — friends see them locked too. */
   hasLockedContent: boolean;
-  /** A trip style is still being written — it joins the link when it's done. */
-  stillGenerating?: boolean;
   onStopSharing: () => Promise<void>;
 }
 
-export function ShareDialog({ open, onOpenChange, url, hasLockedContent, stillGenerating, onStopSharing }: ShareDialogProps) {
+// "Rally the crew": share one theme with the group for their take. Each theme
+// gets its own link; friends open it on their phone, give a first name and
+// react, and the organizer turns that into the next version.
+export function ShareDialog({
+  open, onOpenChange, url, themeLabel, organizerName, onOrganizerNameChange, hasLockedContent, onStopSharing,
+}: ShareDialogProps) {
   const [copied, setCopied] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [name, setName] = useState(organizerName);
   const canNativeShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
+
+  useEffect(() => { setName(organizerName); }, [organizerName, open]);
+
+  const ask = `${organizerName ? `${organizerName} wants` : "I want"} your take on this trip`;
 
   const handleCopy = async () => {
     if (!url) return;
@@ -36,8 +49,19 @@ export function ShareDialog({ open, onOpenChange, url, hasLockedContent, stillGe
   const handleNativeShare = async () => {
     if (!url) return;
     try {
-      await navigator.share({ title: "My Travellin' trip", url });
+      await navigator.share({ title: ask, text: `${ask} 👀`, url });
     } catch { /* dismissed */ }
+  };
+
+  const commitName = async () => {
+    const trimmed = name.trim();
+    if (!trimmed || trimmed === organizerName) { setName(organizerName); return; }
+    try {
+      await onOrganizerNameChange(trimmed);
+    } catch {
+      setName(organizerName);
+      toast({ title: "Couldn't change your name", description: "Please try again", variant: "destructive" });
+    }
   };
 
   const handleStop = async () => {
@@ -57,11 +81,12 @@ export function ShareDialog({ open, onOpenChange, url, hasLockedContent, stillGe
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader className="text-center">
-          <DialogTitle className="text-xl font-display font-normal text-foreground">
-            Share this trip
+          <DialogTitle className="text-2xl font-display font-normal text-foreground">
+            Rally the crew
           </DialogTitle>
           <DialogDescription>
-            Anyone with the link can view it — no account needed.
+            Send {themeLabel} to your group. They open it on their phone, add a first name and tell you
+            what they love and what they'd change. No account needed.
           </DialogDescription>
         </DialogHeader>
 
@@ -85,22 +110,35 @@ export function ShareDialog({ open, onOpenChange, url, hasLockedContent, stillGe
           {canNativeShare && (
             <Button variant="outline" className="w-full gap-2" onClick={handleNativeShare} disabled={!url}>
               <Share className="w-4 h-4" />
-              Send via…
+              Send to the group chat
             </Button>
           )}
 
-          {stillGenerating && (
-            <p className="flex items-start gap-2 text-xs text-muted-foreground leading-relaxed">
-              <Loader2 className="w-3.5 h-3.5 shrink-0 mt-0.5 animate-spin" />
-              A trip style is still being written. It joins this link as soon as it's ready — no need to share again.
-            </p>
-          )}
+          <div className="space-y-1.5">
+            <label htmlFor="organizer-name" className="text-sm font-medium text-foreground">
+              Your name on the invite
+            </label>
+            <Input
+              id="organizer-name"
+              value={name}
+              onChange={e => setName(e.target.value)}
+              onBlur={commitName}
+              onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }}
+              maxLength={40}
+              placeholder="First name"
+              disabled={!url}
+            />
+            <p className="text-xs text-muted-foreground">The link preview says "{name.trim() || "Your crew"} wants your take."</p>
+          </div>
+
+          <p className="text-xs text-muted-foreground leading-relaxed">
+            Each theme gets its own link. To get the crew's take on another one, switch to it and share again.
+          </p>
 
           {hasLockedContent && (
             <p className="flex items-start gap-2 text-xs text-muted-foreground leading-relaxed">
               <Lock className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-              Viewers see the trip the way you do — days and bookings that are locked for you stay locked for them.
-              Unlock it and the link shows the full trip.
+              Friends see the trip the way you do — days and bookings that are locked for you stay locked for them.
             </p>
           )}
 
@@ -110,7 +148,7 @@ export function ShareDialog({ open, onOpenChange, url, hasLockedContent, stillGe
             disabled={!url || stopping}
             className="w-full text-center text-xs text-muted-foreground hover:text-destructive transition-colors disabled:opacity-40"
           >
-            {stopping ? "Turning off…" : "Stop sharing"}
+            {stopping ? "Turning off…" : "Stop sharing this theme"}
           </button>
         </div>
       </DialogContent>

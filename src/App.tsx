@@ -7,6 +7,7 @@ import { AuthProvider } from "@/components/AuthProvider";
 import { EntitlementsProvider } from "@/components/EntitlementsProvider";
 import Index from "./pages/Index";
 import SharedTrip from "./pages/SharedTrip";
+import TripLink from "./pages/TripLink";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -22,6 +23,7 @@ const App = () => (
           <Routes>
             <Route path="/" element={<Index />} />
             <Route path="/trip/:token" element={<SharedTrip />} />
+            <Route path="/t/:token" element={<TripLink />} />
             {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
             <Route path="*" element={<NotFound />} />
           </Routes>

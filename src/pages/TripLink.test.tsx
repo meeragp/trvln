@@ -1,0 +1,244 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { makeItinerary } from "@/test/fixtures/itinerary";
+
+vi.mock("@/lib/supabase", () => ({ supabase: {}, functionHeaders: async () => ({}) }));
+vi.mock("@/components/DayMap", () => ({ default: () => null }));
+
+import TripLink from "./TripLink";
+
+const TOKEN = "0123456789abcdef0123456789abcdef";
+
+type Call = { url: string; body: Record<string, unknown>; headers: Record<string, string> };
+let calls: Call[] = [];
+let respond: (call: Call) => { status: number; body: unknown };
+
+const header = { title: "Lisbon", dates: "Mar 3 – 9, 2027", organizerName: "Maya", hasCover: false };
+// Before joining, the server sends only the header.
+const gated = () => ({ trip: header, version: null, versions: [], me: null });
+const noFeedback = () => ({ mine: { overall: null, vibes: {}, stops: {} }, status: { weighedIn: 0, joined: 1, names: [] } });
+const withIds = () => {
+  const it = makeItinerary();
+  it.days.forEach((d, di) => d.periods.forEach((p, pi) => {
+    p.activities.forEach((a, ai) => { a.id = `s${di}${pi}${ai}aaaaaaa`; });
+    p.dining?.forEach((x, xi) => { x.id = `s${di}${pi}${xi}ddddddd`; });
+  }));
+  return it;
+};
+const view = (me: { name: string }, extra: Record<string, unknown> = {}) => ({
+  trip: { ...header, preferences: {} },
+  version: { number: 1, isCurrent: true, publishedAt: "2026-12-01T00:00:00Z", itinerary: withIds(), changelog: [] },
+  versions: [{ number: 1, publishedAt: "2026-12-01T00:00:00Z" }],
+  me,
+  feedback: { open: true, vibeSections: [{ key: "food", examples: ["Moab Diner"] }, { key: "outdoors", examples: [] }], ...noFeedback() },
+  ...extra,
+});
+const DAY_ONE = "Arrival and Arches at golden hour";
+
+beforeEach(() => {
+  calls = [];
+  document.cookie = "trvln_device=; Max-Age=0; Path=/";
+  localStorage.clear();
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const call = { url, body: JSON.parse(String(init?.body ?? "{}")), headers: (init?.headers ?? {}) as Record<string, string> };
+    calls.push(call);
+    const { status, body } = respond(call);
+    return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  }));
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const renderAt = (path: string) => render(
+  <MemoryRouter initialEntries={[path]}>
+    <Routes><Route path="/t/:token" element={<TripLink />} /></Routes>
+  </MemoryRouter>,
+);
+
+describe("feedback link page", () => {
+  it("shows a first-time visitor only the organizer's ask and the trip, and asks for a first name before the plan", async () => {
+    respond = () => ({ status: 200, body: gated() });
+    renderAt(`/t/${TOKEN}`);
+    expect(await screen.findByRole("heading", { name: "Lisbon" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Days \(/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Maya wants your take")).toBeInTheDocument();
+    expect(screen.getByText("Mar 3 – 9, 2027")).toBeInTheDocument();
+    expect(screen.getByLabelText("What's your first name?")).toBeInTheDocument();
+    expect(screen.queryByText(DAY_ONE)).not.toBeInTheDocument();
+
+    expect(calls[0].body).toEqual({ action: "view", token: TOKEN });
+    expect(calls[0].headers["x-device-token"]).toMatch(/^[0-9a-f]{32}$/);
+  });
+
+  it("joins with the typed name on the same device token, then greets by name and shows the plan", async () => {
+    respond = call => call.body.action === "join"
+      ? { status: 200, body: view({ name: "Sam" }) }
+      : { status: 200, body: gated() };
+    renderAt(`/t/${TOKEN}`);
+    const input = await screen.findByLabelText("What's your first name?");
+    fireEvent.change(input, { target: { value: "Sam" } });
+    fireEvent.click(screen.getByRole("button", { name: /See the plan/ }));
+
+    expect(await screen.findByText(/Hi Sam/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("What's your first name?")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Days \(/ }));
+    expect(screen.getAllByText(DAY_ONE).length).toBeGreaterThan(0);
+    expect(screen.queryByLabelText("Edit the itinerary")).not.toBeInTheDocument();
+    // The join brings the plan back with it: no second view call.
+    expect(calls.map(c => c.body.action)).toEqual(["view", "join"]);
+    const join = calls.find(c => c.body.action === "join")!;
+    expect(join.body).toEqual({ action: "join", token: TOKEN, name: "Sam" });
+    expect(join.headers["x-device-token"]).toBe(calls[0].headers["x-device-token"]);
+  });
+
+  it("skips the name step for a returning visitor", async () => {
+    respond = () => ({ status: 200, body: view({ name: "Sam" }) });
+    renderAt(`/t/${TOKEN}`);
+    expect(await screen.findByText(/Hi Sam/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("What's your first name?")).not.toBeInTheDocument();
+  });
+
+  it("keeps the device token across visits", async () => {
+    respond = () => ({ status: 200, body: gated() });
+    const first = renderAt(`/t/${TOKEN}`);
+    await screen.findByRole("heading", { name: "Lisbon" });
+    first.unmount();
+    renderAt(`/t/${TOKEN}`);
+    await screen.findByRole("heading", { name: "Lisbon" });
+    expect(calls).toHaveLength(2);
+    expect(calls[1].headers["x-device-token"]).toBe(calls[0].headers["x-device-token"]);
+  });
+
+  it("says a turned-off link is off", async () => {
+    respond = () => ({ status: 404, body: { error: "link_not_found" } });
+    renderAt(`/t/${TOKEN}`);
+    expect(await screen.findByRole("heading", { name: "This link is turned off" })).toBeInTheDocument();
+  });
+
+  it("doesn't call the server for a malformed token", async () => {
+    respond = () => ({ status: 200, body: gated() });
+    renderAt("/t/nope");
+    expect(await screen.findByRole("heading", { name: "This link is turned off" })).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("lets a visitor look at an earlier version and come back", async () => {
+    const v2 = view({ name: "Sam" }, { version: { number: 2, isCurrent: true, publishedAt: null, itinerary: makeItinerary(), changelog: [] }, versions: [{ number: 1, publishedAt: null }, { number: 2, publishedAt: null }] });
+    const v1 = view({ name: "Sam" }, { version: { number: 1, isCurrent: false, publishedAt: null, itinerary: makeItinerary(), changelog: [] }, versions: [{ number: 1, publishedAt: null }, { number: 2, publishedAt: null }] });
+    respond = call => ({ status: 200, body: call.body.version === 1 ? v1 : v2 });
+    renderAt(`/t/${TOKEN}`);
+    fireEvent.change(await screen.findByLabelText("See an earlier version"), { target: { value: "1" } });
+    expect(await screen.findByText("You're looking at version 1")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "See the latest" }));
+    await waitFor(() => expect(screen.getByText("Version 2, the latest")).toBeInTheDocument());
+  });
+
+  it("shows friends what a new version changed and why", async () => {
+    const changelog = [
+      { changeType: "swap", summary: "Swap Sintra hike for Gulbenkian", reason: "2 of 5 said it starts too early." },
+      { changeType: "edit", summary: "Other updates from Maya", reason: "" },
+    ];
+    respond = () => ({ status: 200, body: view({ name: "Sam" }, { version: { number: 2, isCurrent: true, publishedAt: null, itinerary: makeItinerary(), changelog }, versions: [{ number: 1, publishedAt: null }, { number: 2, publishedAt: null }] }) });
+    renderAt(`/t/${TOKEN}`);
+    const card = await screen.findByRole("region", { name: "What changed" });
+    expect(within(card).getByText("New in version 2")).toBeInTheDocument();
+    expect(within(card).getByText("Swap Sintra hike for Gulbenkian")).toBeInTheDocument();
+    expect(within(card).getByText("2 of 5 said it starts too early.")).toBeInTheDocument();
+    expect(within(card).getByText("Other updates from Maya")).toBeInTheDocument();
+  });
+
+  it("tells a friend why a day is locked instead of offering an unlock button", async () => {
+    const itinerary = makeItinerary();
+    itinerary.days[0] = { ...itinerary.days[0], periods: [], locked: true };
+    respond = () => ({ status: 200, body: view({ name: "Sam" }, { version: { number: 1, isCurrent: true, publishedAt: null, itinerary, changelog: [] } }) });
+    renderAt(`/t/${TOKEN}`);
+    fireEvent.click(await screen.findByRole("button", { name: /^Days \(/ }));
+    expect(await screen.findByText("Not planned yet")).toBeInTheDocument();
+    expect(screen.getByText(/Maya is planning on a preview/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /unlock/i })).not.toBeInTheDocument();
+  });
+
+  it("takes an overall take in two taps, then a skippable vibe check, then shows a summary", async () => {
+    let state = noFeedback();
+    respond = call => {
+      if (call.body.action === "overall") {
+        state = { mine: { ...state.mine, overall: { sentiment: call.body.sentiment as string, note: call.body.note as string | null } as never }, status: { weighedIn: 1, joined: 1, names: ["Sam"] } as never };
+        return { status: 200, body: state };
+      }
+      if (call.body.action === "vibes") {
+        state = { ...state, mine: { ...state.mine, vibes: call.body.vibes as never } };
+        return { status: 200, body: state };
+      }
+      return { status: 200, body: view({ name: "Sam" }) };
+    };
+    renderAt(`/t/${TOKEN}`);
+    expect(await screen.findByText("Nobody has weighed in yet. Be the first!")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: /Mostly good/ }));
+    fireEvent.change(screen.getByLabelText(/What would you tweak/), { target: { value: "One less hike" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send my take" }));
+
+    expect(await screen.findByText("Dial the vibe")).toBeInTheDocument();
+    expect(calls.find(c => c.body.action === "overall")!.body).toEqual({ action: "overall", token: TOKEN, sentiment: "mostly_good", note: "One less hike" });
+    expect(screen.getByText("1 of 1 has weighed in")).toBeInTheDocument();
+
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: /Food & drink/ })).getByRole("radio", { name: "More special" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(await screen.findByText("Thanks, Sam!")).toBeInTheDocument();
+    expect(calls.find(c => c.body.action === "vibes")!.body).toEqual({ action: "vibes", token: TOKEN, vibes: { food: "more" } });
+    expect(screen.getByRole("button", { name: "Change your vibe check" })).toHaveTextContent("More special meals");
+
+    // Changing the take goes back to step 1 with the answer filled in.
+    fireEvent.click(screen.getByRole("button", { name: "Change your take" }));
+    expect(screen.getByRole("radio", { name: /Mostly good/ })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("skipping the vibe check still lands on the summary", async () => {
+    respond = call => call.body.action === "overall"
+      ? { status: 200, body: { mine: { overall: { sentiment: "love", note: null }, vibes: {}, stops: {} }, status: { weighedIn: 1, joined: 3, names: ["Sam"] } } }
+      : { status: 200, body: view({ name: "Sam" }) };
+    renderAt(`/t/${TOKEN}`);
+    fireEvent.click(await screen.findByRole("radio", { name: /Love it/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Send my take" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Skip" }));
+    expect(await screen.findByText("Thanks, Sam!")).toBeInTheDocument();
+    expect(screen.getByText("1 of 3 have weighed in")).toBeInTheDocument();
+    expect(calls.some(c => c.body.action === "vibes")).toBe(false);
+  });
+
+  it("reacts to a stop; 'not for me' opens reasons and a note", async () => {
+    let stops: Record<string, unknown> = {};
+    respond = call => {
+      if (call.body.action === "react") {
+        stops = call.body.reaction === null ? {} : { [call.body.stopId as string]: { reaction: call.body.reaction, reasons: call.body.reasons ?? [], note: call.body.note ?? null } };
+        return { status: 200, body: { mine: { overall: null, vibes: {}, stops }, status: noFeedback().status } };
+      }
+      return { status: 200, body: view({ name: "Sam" }) };
+    };
+    renderAt(`/t/${TOKEN}`);
+    fireEvent.click(await screen.findByRole("button", { name: /^Days \(/ }));
+    const bar = screen.getAllByRole("group", { name: /^Your reaction to / })[0];
+    fireEvent.click(within(bar).getByRole("button", { name: /Not for me/ }));
+    await screen.findByText("What's the catch?");
+    const react = calls.filter(c => c.body.action === "react");
+    expect(react[0].body).toMatchObject({ reaction: "not_for_me", stopId: expect.stringMatching(/^s0/) });
+
+    fireEvent.click(screen.getByRole("button", { name: "Too pricey" }));
+    fireEvent.change(screen.getByLabelText(/^Note about/), { target: { value: "Pricey" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByText("What's the catch?")).not.toBeInTheDocument());
+    expect(calls.filter(c => c.body.action === "react")[1].body).toMatchObject({ reaction: "not_for_me", reasons: ["too_pricey"], note: "Pricey" });
+
+    // Tapping the chosen reaction again takes it back.
+    fireEvent.click(within(bar).getByRole("button", { name: /Not for me/ }));
+    await waitFor(() => expect(calls.filter(c => c.body.action === "react")[2].body).toMatchObject({ reaction: null }));
+  });
+
+  it("an earlier version shows no feedback controls", async () => {
+    respond = () => ({ status: 200, body: view({ name: "Sam" }, { feedback: { open: false, vibeSections: [], ...noFeedback() } }) });
+    renderAt(`/t/${TOKEN}`);
+    expect(await screen.findByText(/This is an earlier version/)).toBeInTheDocument();
+    expect(screen.queryByText("How's the plan looking?")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Days \(/ }));
+    expect(screen.queryByRole("group", { name: /^Your reaction to / })).not.toBeInTheDocument();
+  });
+});
