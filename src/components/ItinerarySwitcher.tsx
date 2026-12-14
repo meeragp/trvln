@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils";
 import { Loader2 } from "lucide-react";
 import type { ItineraryVariant } from "@/pages/Index";
 import { TripPhoto } from "@/components/TripPhoto";
-import { coverPhoto, momentsFor, variantPlace } from "@/lib/tripPictures";
+import { momentsFor, variantCover, variantPlace } from "@/lib/tripPictures";
 
 interface ItinerarySwitcherProps {
   variants: ItineraryVariant[];
@@ -14,9 +14,9 @@ interface ItinerarySwitcherProps {
   noneActive?: boolean;
 }
 
-/** One card per trip option: a photo of its signature moment, its name and
- *  where it goes. A trip not written yet shows its tagline in place of the
- *  photo. */
+/** One card per trip option: a photo of it, its name and where it goes. The
+ *  photo is looked up from the option alone, so it shows before the trip is
+ *  written; until it lands, or if none fits, the card shows the tagline. */
 export function ItinerarySwitcher({
   variants,
   activeIndex,
@@ -40,7 +40,7 @@ export function ItinerarySwitcher({
         const isLoading = loadingVariants[variant.id];
         const hasContent = variant.content.length > 0;
         const place = variantPlace(variant);
-        const cover = coverPhoto(variant.structuredData);
+        const cover = variantCover(variant);
         const coverAlt = momentsFor(variant.structuredData)?.find(m => m.photo === cover)?.title ?? place;
 
         return (
