@@ -21,7 +21,7 @@ colours (`bg-blue-100`, `text-amber-600`…) or hex values in components.
 | Input edge | `border-input` | darker warm grey | Unselected option and field borders |
 | Teal | `text-primary`, `bg-primary` | `#0E7490` | Primary button, links, the route line |
 | Marigold | `bg-marigold` | `#F5B93B` | Marks what the app filled in for you; never text |
-| Success | `text-success`, `bg-success-soft` | deep green | Liked items, "Free", confirmations |
+| Success | `text-success`, `bg-success-soft` | deep green | Liked items, confirmations |
 | Warning | `text-warning`, `bg-warning-soft` | amber-brown | Assumptions, near misses, caveats |
 | Error | `text-destructive`, `bg-destructive-soft` | warm red | Errors, removing, disliked items |
 

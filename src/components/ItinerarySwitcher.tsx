@@ -76,9 +76,6 @@ export function ItinerarySwitcher({
                 <span className="text-base leading-none">{variant.emoji}</span>
                 <span className="truncate">{variant.name}</span>
                 {isLoading && hasContent && <Loader2 className="ml-auto h-3 w-3 shrink-0 animate-spin" />}
-                {!isLoading && hasContent && !isActive && (
-                  <span aria-label="Ready" className="ml-auto h-2 w-2 shrink-0 bg-marigold" />
-                )}
               </span>
               {place && <span className="truncate text-[13px] text-muted-foreground">{place}</span>}
             </div>

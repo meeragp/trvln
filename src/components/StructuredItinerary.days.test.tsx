@@ -72,7 +72,6 @@ describe("one-page day", () => {
     const map = await screen.findByRole("region", { name: "Map of day 1: 5 stops in visit order" });
     expect(within(map).getAllByRole("button").map(b => b.textContent))
       .toEqual(["pin 1", "pin 2", "pin 3", "pin 4", "pin 5"]);
-    expect(screen.getByText("1 of 6 stops aren't on the map")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Stop 6, not on the map" })).toBeDisabled();
   });
 

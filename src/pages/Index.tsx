@@ -1914,56 +1914,26 @@ const Index = () => {
               </div>
             )}
 
-            {/* Save + variant switcher */}
+            {/* The trip options: say plainly that these are alternatives to pick between */}
             {itineraries.length > 0 && (
               <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <button
-                    onClick={handleSaveTrip}
-                    disabled={isSaving}
-                    className="flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors disabled:opacity-40"
-                  >
-                    {isSaving ? (
-                      <BookmarkLoader className="w-4 h-4 animate-spin" />
-                    ) : isSaved ? (
-                      <BookmarkCheck className="w-4 h-4 text-foreground" />
-                    ) : (
-                      <Bookmark className="w-4 h-4" />
-                    )}
-                    {isSaved ? "Saved" : "Save trip"}
-                  </button>
-                  <div className="flex flex-wrap items-center justify-end gap-x-5 gap-y-2 whitespace-nowrap">
-                    {itineraries.length > 1 && (
+                {itineraries.length > 1 && (
+                  <div>
+                    <h1 className="font-display text-2xl text-foreground leading-tight">
+                      {itineraries.length} ways to do this trip
+                    </h1>
+                    <p className="mt-0.5 text-sm text-muted-foreground">
+                      Pick one to see its plan, or{" "}
                       <button
                         onClick={() => setComparing(c => !c)}
                         aria-pressed={comparing}
-                        className="text-sm font-medium text-primary underline underline-offset-4 hover:text-foreground transition-colors"
+                        className="font-medium text-primary underline underline-offset-4 hover:text-foreground transition-colors"
                       >
-                        {comparing ? "Back to one trip" : "Compare side by side"}
+                        {comparing ? "go back to one trip" : "compare them side by side"}
                       </button>
-                    )}
-                    {crew && crew.variantId === crewVariantId && (
-                      <button
-                        onClick={() => setShowCrew(true)}
-                        className="flex items-center gap-2 text-sm font-semibold text-foreground hover:text-primary transition-colors"
-                      >
-                        <Users className="w-4 h-4" />
-                        Crew's take
-                        {crew.weighedIn > 0 && (
-                          <span className="rounded-full bg-marigold px-1.5 text-xs font-bold text-foreground">{crew.weighedIn}</span>
-                        )}
-                      </button>
-                    )}
-                    <button
-                      onClick={handleShareTrip}
-                      disabled={isSaving || !canShare}
-                      className="flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors disabled:opacity-40"
-                    >
-                      <Share2 className="w-4 h-4" />
-                      Share
-                    </button>
+                    </p>
                   </div>
-                </div>
+                )}
                 <ItinerarySwitcher
                   variants={itineraries}
                   activeIndex={activeVariant}
@@ -1996,17 +1966,63 @@ const Index = () => {
                 // app bar; the trip header's height varies with its tagline.
                 style={{ '--itinerary-sticky-top': `${57 + tripHeaderHeight}px` } as CSSProperties}
               >
-                <div ref={tripHeaderRef} className="sticky top-[57px] z-20 bg-card/95 backdrop-blur-sm px-6 py-5 md:px-8 rounded-t-2xl">
-                  <h2 className="font-display text-xl text-foreground leading-tight">
-                    {currentItinerary
-                      ? `${currentItinerary.emoji} ${currentItinerary.name}`
-                      : preferences.cities[0] ? `Your ${preferences.cities[0].split(',')[0]} trip` : "Your trip"}
-                  </h2>
-                  {/* Before themes exist there is nothing true to say here yet */}
-                  {(currentItinerary?.structuredData?.summary?.vibeSummary || currentItinerary?.tagline) && (
-                    <p className="text-sm text-muted-foreground mt-1 leading-snug">
-                      {currentItinerary?.structuredData?.summary?.vibeSummary || currentItinerary?.tagline}
-                    </p>
+                <div ref={tripHeaderRef} className="sticky top-[57px] z-20 bg-card/95 backdrop-blur-sm px-6 py-5 md:px-8 rounded-t-2xl flex items-start justify-between gap-4">
+                  <div className="min-w-0">
+                    {itineraries.length > 1 && currentItinerary && !(comparing) && (
+                      <p className="text-xs text-muted-foreground mb-0.5">Option {activeVariant + 1} of {itineraries.length}</p>
+                    )}
+                    <h2 className="font-display text-xl text-foreground leading-tight">
+                      {currentItinerary
+                        ? `${currentItinerary.emoji} ${currentItinerary.name}`
+                        : preferences.cities[0] ? `Your ${preferences.cities[0].split(',')[0]} trip` : "Your trip"}
+                    </h2>
+                    {/* Before themes exist there is nothing true to say here yet */}
+                    {(currentItinerary?.structuredData?.summary?.vibeSummary || currentItinerary?.tagline) && (
+                      <p className="text-sm text-muted-foreground mt-1 leading-snug">
+                        {currentItinerary?.structuredData?.summary?.vibeSummary || currentItinerary?.tagline}
+                      </p>
+                    )}
+                  </div>
+                  {currentItinerary && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      {crew && crew.variantId === crewVariantId && (
+                        <button
+                          onClick={() => setShowCrew(true)}
+                          aria-label="Crew's take"
+                          title="Crew's take"
+                          className="relative flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground hover:text-foreground transition-colors"
+                        >
+                          <Users className="w-4 h-4" />
+                          {crew.weighedIn > 0 && (
+                            <span className="absolute right-1 top-1 rounded-full bg-marigold px-1 text-[10px] font-bold leading-4 text-foreground">{crew.weighedIn}</span>
+                          )}
+                        </button>
+                      )}
+                      <button
+                        onClick={handleSaveTrip}
+                        disabled={isSaving}
+                        aria-label={isSaved ? "Saved" : "Save trip"}
+                        title={isSaved ? "Saved" : "Save trip"}
+                        className="flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground hover:text-foreground transition-colors disabled:opacity-40"
+                      >
+                        {isSaving ? (
+                          <BookmarkLoader className="w-4 h-4 animate-spin" />
+                        ) : isSaved ? (
+                          <BookmarkCheck className="w-4 h-4 text-foreground" />
+                        ) : (
+                          <Bookmark className="w-4 h-4" />
+                        )}
+                      </button>
+                      <button
+                        onClick={handleShareTrip}
+                        disabled={isSaving || !canShare}
+                        aria-label="Share"
+                        title="Share"
+                        className="flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground hover:text-foreground transition-colors disabled:opacity-40"
+                      >
+                        <Share2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   )}
                 </div>
                 <div className="p-6 md:p-8">

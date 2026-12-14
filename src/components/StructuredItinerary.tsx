@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { functionHeaders } from "@/lib/supabase";
 import { toast } from "@/hooks/use-toast";
 import { LockedPanel } from "./LockedPanel";
+import { reservationsToShow } from "@/lib/reservations";
 import { TripMoments } from "./TripMoments";
 import { TripPhoto } from "./TripPhoto";
 import { DayArt } from "./DayArt";
@@ -20,9 +21,8 @@ import {
   type DayStop,
 } from "@/lib/dayRoute";
 import {
-  ExternalLink, Plane, Hotel, MapPin, Clock, DollarSign,
-  Sunrise, Sun, Moon, Utensils, Calendar, ChevronRight, Info,
-  Heart, Frown, MessageSquare, Loader2, Send, X, AlertCircle, Lock,
+  ExternalLink, Sunrise, Sun, Moon, Utensils, ChevronRight, Info,
+  Heart, Frown, Loader2, Send, X, AlertCircle, Lock,
   Footprints, Navigation, Square
 } from "lucide-react";
 
@@ -30,21 +30,6 @@ import {
 const DayMap = lazy(() => import("./DayMap"));
 
 type Tab = 'overview' | 'days' | 'bookings';
-
-const TAG_COLORS: Record<string, string> = {
-  transit: 'border border-border text-muted-foreground',
-  cultural: 'border border-border text-muted-foreground',
-  nature: 'bg-success-soft text-success',
-  hiking: 'bg-success-soft text-success',
-  beach: 'border border-border text-muted-foreground',
-  food: 'bg-warning-soft text-warning',
-  'photo-worthy': 'border border-border text-muted-foreground',
-  walking: 'border border-border text-muted-foreground',
-  adventure: 'bg-destructive-soft text-destructive',
-  relaxation: 'border border-border text-muted-foreground',
-  shopping: 'bg-warning-soft text-warning',
-  nightlife: 'border border-border text-muted-foreground',
-};
 
 const PERIOD_ICONS = { Morning: Sunrise, Afternoon: Sun, Evening: Moon };
 const MEAL_LABELS: Record<string, string> = { Morning: 'Breakfast', Afternoon: 'Lunch', Evening: 'Dinner' };
@@ -184,7 +169,6 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
   const [openComment, setOpenComment] = useState<ActivityKey | null>(null);
 
   const activeDay = data.days[activeDayIdx];
-  const activeDayPicture = activeDay ? dayPictureFor(data, activeDay) : null;
   const moments = momentsFor(data);
 
   // Assumptions about one stop or day are shown there; the rest, grouped,
@@ -215,6 +199,16 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
   const lastStay = [...stayDatesByLocation].reverse().find(Boolean);
   const stayAdults = adultsFor(tripPreferences?.travelers, tripPreferences?.groupSize);
   const stayPerRoom = perRoomFor(tripPreferences?.travelers, tripPreferences?.groupSize);
+
+  // Flights and stays have their own sections on the Bookings tab; the
+  // checklist keeps only what they don't cover.
+  const flightsShown = !data.flights.skip && data.flights.options.length > 0;
+  const reservations = useMemo(
+    () => reservationsToShow(data.bookingChecklist, data.accommodation, flightsShown),
+    [data.bookingChecklist, data.accommodation, flightsShown],
+  );
+  const lockedCounts = data.access?.lockedBookingCounts;
+  const lockedReservations = lockedCounts ? lockedCounts.high + lockedCounts.medium + lockedCounts.low : 0;
 
   // Which part of the day is under the jump bar, for its selected state.
   useEffect(() => {
@@ -495,31 +489,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             >
               <Frown className="w-3.5 h-3.5" />
             </button>
-            {/* Chat — open comment without voting */}
-            <button
-              onClick={() => setOpenComment(key)}
-              className={cn(
-                "p-1.5 rounded-lg transition-colors",
-                isOpen && !fb.vote
-                  ? "bg-foreground text-background"
-                  : "text-muted-foreground hover:text-foreground hover:bg-accent"
-              )}
-              title="Request a change"
-            >
-              <MessageSquare className="w-3.5 h-3.5" />
-            </button>
             </>)}
-            {/* External link */}
-            {activity.bookingUrl && (
-              <a
-                href={activity.bookingUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="p-1.5 rounded-lg bg-accent text-foreground hover:bg-muted transition-colors"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            )}
           </div>
         </div>
 
@@ -535,41 +505,23 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
           )}
         </p>
 
-        {/* Meta row */}
-        <div className="flex flex-wrap items-center gap-2 mt-2.5">
-          {activity.duration && (
-            <span className="flex items-center gap-1 text-xs text-muted-foreground bg-muted/20 px-2 py-0.5 rounded-full">
-              <Clock className="w-3 h-3" />
-              {activity.duration}
-            </span>
-          )}
-          {cost === 'Free' ? (
-            <span className="text-xs text-success bg-success-soft px-2 py-0.5 rounded-full font-medium">Free</span>
-          ) : cost ? (
-            <span className="flex items-center gap-1 text-xs text-muted-foreground bg-muted/20 px-2 py-0.5 rounded-full">
-              <DollarSign className="w-3 h-3" />
-              {cost}
-            </span>
-          ) : null}
-          {activity.tags?.map(tag => (
-            <span
-              key={tag}
-              className={cn("text-xs px-2 py-0.5 rounded-full", TAG_COLORS[tag] || 'border border-border text-muted-foreground')}
-            >
-              {tag}
-            </span>
-          ))}
-        </div>
-
-        {activity.bookingUrl && (
-          <a
-            href={activity.bookingUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline mt-2"
-          >
-            Book this <ExternalLink className="w-3 h-3" />
-          </a>
+        {(activity.duration || cost || activity.bookingUrl) && (
+          <p className="mt-2 text-xs text-muted-foreground">
+            {[activity.duration, cost].filter(Boolean).join(' · ')}
+            {activity.bookingUrl && (
+              <>
+                {(activity.duration || cost) && ' · '}
+                <a
+                  href={activity.bookingUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-primary hover:underline"
+                >
+                  Book
+                </a>
+              </>
+            )}
+          </p>
         )}
 
         {renderStopFooter && activity.id && renderStopFooter({ id: activity.id, name: activity.name })}
@@ -631,17 +583,17 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
         className={cn(
           "group p-3 rounded-xl border transition-colors",
           stop?.key === key && activeStopKey === key && "ring-2 ring-primary/40",
-          dining.isPrimary !== false ? "border-warning/30" : "border-border"
+          dining.isPrimary !== false ? "border-border" : "border-transparent bg-muted/20"
         )}
       >
         <div className="flex items-start gap-3">
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <p className="text-sm font-medium text-foreground">{displayName}</p>
-              {dining.isPrimary !== false && (
-                <span className="text-[10px] bg-warning-soft text-warning px-1.5 py-0.5 rounded-full font-medium">
-                  Top pick
-                </span>
+              {dining.isPrimary === false && <span className="text-xs text-muted-foreground">Or</span>}
+              {dining.url ? (
+                <a href={dining.url} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-foreground underline-offset-2 hover:underline">{displayName}</a>
+              ) : (
+                <p className="text-sm font-medium text-foreground">{displayName}</p>
               )}
               {fb.updatedDescription && (
                 <span className="text-[10px] bg-success-soft text-success px-1.5 py-0.5 rounded-full font-medium">
@@ -651,7 +603,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             </div>
             <p className="text-xs text-muted-foreground mt-0.5 leading-snug">{description}</p>
             {priceRange && (
-              <p className="text-xs text-warning font-medium mt-0.5">{priceRange}</p>
+              <p className="text-xs text-muted-foreground mt-0.5">{priceRange}</p>
             )}
           </div>
           <div className={cn(
@@ -685,30 +637,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             >
               <Frown className="w-3.5 h-3.5" />
             </button>
-            {/* Chat — open comment without voting */}
-            <button
-              onClick={() => setOpenComment(key)}
-              className={cn(
-                "p-1.5 rounded-lg transition-colors",
-                isOpen && !fb.vote
-                  ? "bg-foreground text-background"
-                  : "text-muted-foreground hover:text-foreground hover:bg-accent"
-              )}
-              title="Request a change"
-            >
-              <MessageSquare className="w-3.5 h-3.5" />
-            </button>
             </>)}
-            {dining.url && (
-              <a
-                href={dining.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="p-1.5 rounded-lg bg-warning-soft text-warning hover:bg-warning-soft transition-colors"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            )}
           </div>
         </div>
 
@@ -777,13 +706,13 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
       {/* Tab navigation — underline style with edit action */}
       <div>
         <div className="flex items-end justify-between border-b border-border">
-          <div className="flex gap-6 -mb-px">
+          <div className="flex gap-5 sm:gap-6 -mb-px">
             {(['overview', 'days', 'bookings'] as Tab[]).map(tab => (
               <button
                 key={tab}
                 onClick={() => setActiveTab(tab)}
                 className={cn(
-                  "relative pb-3 text-sm font-semibold transition-colors",
+                  "relative pb-3 text-sm font-semibold whitespace-nowrap transition-colors",
                   activeTab === tab
                     ? "text-foreground"
                     : "text-muted-foreground hover:text-foreground"
@@ -804,290 +733,48 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
       {/* ── Overview ── */}
       {activeTab === 'overview' && (
         <div className="space-y-8">
-          {/* Summary pills + destination */}
-          <div className="bg-accent rounded-2xl p-5">
-            <div className="flex flex-wrap gap-2 mb-4">
-              <span className="flex items-center gap-1.5 text-sm text-foreground bg-background/70 border border-border/60 rounded-full px-3 py-1">
-                <Clock className="w-3.5 h-3.5 text-muted-foreground" />
-                {data.summary.duration}
-              </span>
-              <span className="flex items-center gap-1.5 text-sm text-foreground bg-background/70 border border-border/60 rounded-full px-3 py-1">
-                <Calendar className="w-3.5 h-3.5 text-muted-foreground" />
-                {data.summary.recommendedDates}
-              </span>
-              <span className="flex items-center gap-1.5 text-sm font-semibold text-foreground bg-background/70 border border-border/60 rounded-full px-3 py-1">
-                <DollarSign className="w-3.5 h-3.5 text-muted-foreground" />
-                {data.summary.totalBudget}
-              </span>
-            </div>
-            <h2 className="text-3xl text-foreground leading-tight mb-2">
-              {data.summary.destination}
-            </h2>
-            {data.summary.bestTimeNote && (
-              <p className="text-sm text-muted-foreground leading-relaxed">
-                {data.summary.bestTimeNote}
-              </p>
+          {/* Where, how long, when and how much, in one line */}
+          <div className="space-y-1">
+            <h2 className="text-3xl text-foreground leading-tight">{data.summary.destination}</h2>
+            <p className="text-sm text-muted-foreground">
+              {[data.summary.duration, data.summary.recommendedDates, data.summary.totalBudget].filter(Boolean).join(' · ')}
+            </p>
+          </div>
+
+          {/* The trip's signature moments: photos once they have been looked
+              up (lib/tripPictures.ts), a list until then */}
+          <div>
+            <h4 className="text-base font-bold text-foreground mb-3">Highlights</h4>
+            {moments ? (
+              <TripMoments moments={moments} />
+            ) : (
+              <ul className="space-y-2">
+                {data.summary.highlights.map((h, i) => (
+                  <li key={i} className="flex items-start gap-3 text-sm text-foreground leading-relaxed">
+                    <span aria-hidden="true" className="font-bold leading-6">+</span>
+                    <span>{h}</span>
+                  </li>
+                ))}
+              </ul>
             )}
           </div>
 
-          {/* Highlights: the trip's signature moments as photos once they
-              have been looked up (lib/tripPictures.ts), a list until then */}
-          {moments ? (
-            <TripMoments moments={moments} />
-          ) : (
-            <div className="space-y-3">
-              {data.summary.highlights.map((h, i) => (
-                <div key={i} className="flex items-start gap-3">
-                  <span className="text-foreground font-bold text-base mt-0.5 leading-none">+</span>
-                  <p className="text-sm text-foreground leading-relaxed">{h}</p>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Getting there / Flights */}
-          {!data.flights.skip && data.flights.options.length > 0 && (
-            <div>
-              <h4 className="flex items-center gap-2 text-base font-bold text-foreground mb-1">
-                <Plane className="w-4 h-4 text-foreground" />
-                Getting there
-              </h4>
-              {data.flights.context && (
-                <p className="text-sm text-muted-foreground mb-3">{data.flights.context}</p>
-              )}
-              <div className="space-y-2 mt-3">
-                {data.flights.options.map((f, i) => {
-                  const isStructured = !!f.airlineCode;
-                  return (
-                    <a
-                      key={i}
-                      href={f.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-start gap-3 p-4 border border-border rounded-xl hover:bg-muted/30 transition-colors group"
-                    >
-                      {isStructured ? (
-                        <>
-                          <div className="w-9 h-9 bg-muted/20 rounded-lg flex items-center justify-center shrink-0 text-xs font-bold text-foreground">
-                            {f.airlineCode}
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-start justify-between gap-3">
-                              <div>
-                                <p className="text-sm font-semibold text-foreground">
-                                  {f.route}
-                                  {f.viaCity && <span className="font-normal text-muted-foreground"> · via {f.viaCity}</span>}
-                                </p>
-                                <p className="text-xs text-muted-foreground mt-0.5">
-                                  {[f.airline, f.stops, f.duration, f.departureTime ? `departs ${f.departureTime}` : ''].filter(Boolean).join(' · ')}
-                                </p>
-                              </div>
-                              <div className="flex flex-col items-end shrink-0 gap-1">
-                                {f.badge && (
-                                  <span className="text-[10px] bg-muted/20 text-muted-foreground px-2 py-0.5 rounded-full font-medium">
-                                    {f.badge}
-                                  </span>
-                                )}
-                                <span className="text-base font-bold text-foreground">{f.price}</span>
-                              </div>
-                            </div>
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <div className="flex-1">
-                            <p className="text-sm font-medium text-foreground">{f.description}</p>
-                            <p className="text-sm font-semibold text-foreground mt-0.5">{f.price}</p>
-                          </div>
-                          <ExternalLink className="w-4 h-4 text-muted-foreground group-hover:text-foreground transition-colors shrink-0 mt-0.5" />
-                        </>
-                      )}
-                    </a>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Budget breakdown */}
+          {/* Budget: one line per category, the total at the foot */}
           <div>
-            <h4 className="flex items-center gap-2 text-base font-bold text-foreground mb-4">
-              <DollarSign className="w-4 h-4 text-foreground" />
-              Budget breakdown
-            </h4>
-            <div>
+            <h4 className="text-base font-bold text-foreground mb-1">Budget</h4>
+            <dl className="text-sm">
               {data.budget.items.map((item, i) => (
-                <div key={i}>
-                  {i > 0 && <div className="border-t border-border/40" />}
-                  <div className="flex items-start justify-between py-3 gap-4">
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-foreground">{item.category}</p>
-                      {item.description && (
-                        <p className="text-xs text-muted-foreground mt-0.5">{item.description}</p>
-                      )}
-                    </div>
-                    <span className="text-sm font-semibold text-foreground whitespace-nowrap shrink-0">{item.range}</span>
-                  </div>
+                <div key={i} className="flex items-baseline justify-between gap-4 py-2 border-b border-border/40">
+                  <dt className="text-muted-foreground">{item.category}</dt>
+                  <dd className="text-foreground whitespace-nowrap">{item.range}</dd>
                 </div>
               ))}
-              <div className="border-t border-foreground/15" />
-              <div className="flex items-center justify-between pt-3">
-                <span className="text-sm font-bold text-foreground">Total estimate</span>
-                <span className="text-sm font-bold text-foreground">{data.budget.total}</span>
+              <div className="flex items-baseline justify-between gap-4 pt-2 font-semibold text-foreground">
+                <dt>Total</dt>
+                <dd className="whitespace-nowrap">{data.budget.total}</dd>
               </div>
-            </div>
+            </dl>
           </div>
-
-          {/* Accommodation */}
-          {data.accommodation.length > 0 && (
-            <div>
-              <h4 className="flex items-center gap-2 text-base font-bold text-foreground mb-4">
-                <Hotel className="w-4 h-4 text-foreground" />
-                Accommodation
-              </h4>
-              {exampleDates && firstStay && lastStay && (
-                <p className="-mt-2 mb-4 text-xs text-muted-foreground">
-                  Booking links open on example dates, {shortDate(firstStay.checkin)} – {shortDate(lastStay.checkout)}. Change them on the site to match your trip.
-                </p>
-              )}
-              <div className="space-y-4">
-                {data.accommodation.map((loc, i) => (
-                  <div key={i}>
-                    <div className="flex items-center gap-1.5 mb-2">
-                      <MapPin className="w-3.5 h-3.5 text-muted-foreground" />
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {loc.location} · {loc.nights} night{loc.nights !== 1 ? 's' : ''}
-                      </span>
-                    </div>
-                    <div className="space-y-2">
-                      {loc.options.map((opt, j) => {
-                        const rental = isVacationRental(opt);
-                        const looked = !rental && !!hotelPages(opt).looked;
-                        const finding = !rental && !looked && !!stayPagesLoading;
-                        const links = buildStayLinks(opt, loc.location, { ...stayDatesByLocation[i], adults: stayAdults, perRoom: stayPerRoom }, { pending: finding });
-                        const cardUrl = stayCardUrl(opt, links);
-                        const cardBody = (
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <p className="text-sm font-medium text-foreground">{opt.name}</p>
-                                {opt.isPrimary && (
-                                  <span className="text-[10px] bg-foreground text-background px-1.5 py-0.5 rounded-full font-medium">
-                                    Recommended
-                                  </span>
-                                )}
-                                {opt.type && (
-                                  <span className="text-[10px] text-muted-foreground bg-muted/20 px-1.5 py-0.5 rounded-full">
-                                    {opt.type}
-                                  </span>
-                                )}
-                              </div>
-                              {opt.why && (
-                                <p className="text-xs text-muted-foreground mt-1">{opt.why}</p>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span className="text-sm font-semibold text-foreground whitespace-nowrap">
-                                {opt.pricePerNight}
-                                <span className="text-xs font-normal text-muted-foreground">/night</span>
-                              </span>
-                              {cardUrl && (
-                                <ExternalLink className="w-3.5 h-3.5 text-muted-foreground group-hover:text-foreground transition-colors" />
-                              )}
-                            </div>
-                          </div>
-                        );
-                        // What the row says before its links: a rental searches its area;
-                        // a hotel books where it is listed, says so where it is listed
-                        // nowhere, and labels a fallback name search as a search.
-                        const rowLabel = rental ? 'Search rentals here on'
-                          : finding ? null
-                          : !looked ? 'Search on'
-                          : links.length > 0 ? 'Book on'
-                          : 'Not listed on Booking.com or Expedia';
-                        return (
-                        <div
-                          key={j}
-                          className="rounded-xl border border-border overflow-hidden"
-                        >
-                        {cardUrl ? (
-                          <a
-                            href={cardUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="block p-4 hover:bg-muted/30 transition-colors group"
-                          >
-                            {cardBody}
-                          </a>
-                        ) : (
-                          <div className="p-4">{cardBody}</div>
-                        )}
-                        <div className="flex items-center gap-x-3 gap-y-1 flex-wrap px-4 py-2 border-t border-border bg-muted/10">
-                          {rowLabel && (
-                            <span className="text-[11px] text-muted-foreground">{rowLabel}</span>
-                          )}
-                          {links.map(link => (
-                            <a
-                              key={link.provider}
-                              href={link.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-[11px] font-medium text-foreground underline-offset-2 hover:underline"
-                            >
-                              {link.provider}
-                            </a>
-                          ))}
-                          {finding && (
-                            <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground" role="status">
-                              <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-                              Finding this hotel on Booking.com and Expedia…
-                            </span>
-                          )}
-                        </div>
-                        </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Alternatives */}
-          {data.alternatives && data.alternatives.length > 0 && (
-            <div>
-              <h4 className="text-sm font-semibold text-foreground mb-3">Also consider</h4>
-              <div className="space-y-2">
-                {data.alternatives.map((alt, i) => {
-                  const inner = (
-                    <>
-                      <div className="flex items-start justify-between gap-2">
-                        <p className="text-sm font-medium text-foreground">{alt.title}</p>
-                        {alt.url && <ExternalLink className="w-3.5 h-3.5 text-muted-foreground shrink-0 mt-0.5" />}
-                      </div>
-                      <p className="text-sm text-muted-foreground mt-0.5">{alt.description}</p>
-                    </>
-                  );
-                  return alt.url ? (
-                    <a
-                      key={i}
-                      href={alt.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="block p-3.5 bg-muted/30 rounded-xl border border-border/40 hover:bg-muted/60 transition-colors"
-                    >
-                      {inner}
-                    </a>
-                  ) : (
-                    <div key={i} className="p-3.5 bg-muted/30 rounded-xl border border-border/40">
-                      {inner}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
 
           {/* Assumptions: trip-wide ones grouped here; ones about a single
               stop or day sit on that day, linked from the foot of the card. */}
@@ -1099,7 +786,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
               </div>
               {assumptionGroups.map(group => (
                 <div key={group.id}>
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-warning/80 mb-1.5">{group.label}</p>
+                  <p className="text-xs font-semibold text-warning mb-1.5">{group.label}</p>
                   <ul className="space-y-1.5">
                     {group.items.map((a, i) => (
                       <li key={i} className="flex gap-2 text-sm text-warning">
@@ -1133,6 +820,28 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                 </p>
               )}
             </div>
+          )}
+
+          {data.alternatives && data.alternatives.length > 0 && (
+            <details className="group rounded-xl border border-border/40 bg-muted/20 p-4">
+              <summary className="flex cursor-pointer items-center gap-2 list-none">
+                <span className="text-xs font-semibold text-muted-foreground">Also consider</span>
+                <span className="text-xs text-muted-foreground/70">{data.alternatives.length} other idea{data.alternatives.length === 1 ? '' : 's'}</span>
+                <ChevronRight className="w-3.5 h-3.5 text-muted-foreground ml-auto transition-transform group-open:rotate-90" />
+              </summary>
+              <ul className="mt-3 space-y-2">
+                {data.alternatives.map((alt, i) => (
+                  <li key={i} className="text-sm">
+                    {alt.url ? (
+                      <a href={alt.url} target="_blank" rel="noopener noreferrer" className="font-medium text-foreground underline-offset-2 hover:underline">{alt.title}</a>
+                    ) : (
+                      <span className="font-medium text-foreground">{alt.title}</span>
+                    )}
+                    <span className="text-muted-foreground"> — {alt.description}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
           )}
 
           {/* What the research was grounded in. Collapsed by default — it is
@@ -1220,33 +929,18 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             })}
           </div>
 
-          {/* Day header card */}
+          {/* The day: what it is, where, and how it hangs together */}
           {activeDay && (
-            <div className="bg-accent rounded-2xl p-4">
-              <p className="text-xs text-muted-foregroundst mb-1">
-                Day {activeDay.dayNumber}
+            <div className="space-y-1.5">
+              <h3 className="text-2xl font-display text-foreground leading-tight">{activeDay.title}</h3>
+              <p className="text-sm text-muted-foreground">
+                {[activeDay.location, activeDay.transitNote].filter(Boolean).join(' · ')}
               </p>
-              <h3 className="text-lg font-display text-foreground">{activeDay.title}</h3>
-              <div className="flex items-center gap-1.5 mt-1">
-                <MapPin className="w-3.5 h-3.5 text-muted-foreground" />
-                <span className="text-sm text-muted-foreground">{activeDay.location}</span>
-              </div>
               {activeDay.overview && (
-                <p className="text-sm text-muted-foreground leading-relaxed mt-2">
-                  {activeDay.overview}
-                </p>
-              )}
-              {activeDayPicture?.effort && (
-                <p className="mt-2 text-sm font-medium text-foreground">{activeDayPicture.effort}</p>
-              )}
-              {activeDay.transitNote && (
-                <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground font-medium">
-                  <ChevronRight className="w-3.5 h-3.5" />
-                  {activeDay.transitNote}
-                </div>
+                <p className="text-sm text-foreground/80 leading-relaxed">{activeDay.overview}</p>
               )}
               {notes.byDay.has(activeDayIdx) && (
-                <div className="mt-3">
+                <div className="pt-1.5">
                   <InlineNotes items={notes.byDay.get(activeDayIdx)} />
                 </div>
               )}
@@ -1298,11 +992,6 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                     {period.label}
                   </span>
                 ))}
-                {pinnedCount < dayStops.length && (
-                  <span>
-                    {dayStops.length - pinnedCount} of {dayStops.length} stops aren't on the map
-                  </span>
-                )}
               </div>
             </div>
           )}
@@ -1383,72 +1072,187 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
         </div>
       )}
 
-      {/* ── Bookings ── */}
+      {/* ── Bookings: flights, stays, then everything else to reserve ── */}
       {activeTab === 'bookings' && (
-        <div className="space-y-6">
-          {data.bookingChecklist.length === 0 && !data.access && (
-            <p className="text-sm text-muted-foreground text-center py-6">No booking items generated.</p>
-          )}
-          {([
-            { key: 'high', label: 'Book first', dot: 'bg-destructive' },
-            { key: 'medium', label: 'Book soon', dot: 'bg-marigold' },
-            { key: 'low', label: 'Book anytime', dot: 'bg-success' },
-          ] as const).map(({ key, label, dot }) => {
-            const items = data.bookingChecklist.filter(b => b.priority === key);
-            // Locked items were counted server-side but never shipped; render
-            // sized placeholders under the group header instead.
-            const lockedCount = data.access?.lockedBookingCounts?.[key] ?? 0;
-            if (items.length === 0 && lockedCount === 0) return null;
-            return (
-              <div key={key}>
-                <h4 className="text-xs font-semibold text-muted-foreground mb-2 px-1 flex items-center gap-1.5">
-                  <span aria-hidden="true" className={cn("h-2 w-2 shrink-0", dot)} />
-                  {label}
-                </h4>
-                <div className="space-y-2">
-                  {items.map((item, i) => (
-                    <div
-                      key={i}
-                      className="flex items-start gap-3 p-4 rounded-xl border border-border hover:bg-muted/30 transition-colors"
-                    >
-                      <div className="flex-1 min-w-0">
-                        <span className="text-sm font-semibold text-foreground">{item.item}</span>
-                        <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground mt-1">
-                          <span className="flex items-center gap-1">
-                            <Clock className="w-3 h-3" />
-                            {item.leadTime}
-                          </span>
-                          <span className="flex items-center gap-1">
-                            <DollarSign className="w-3 h-3" />
-                            {item.estimatedCost}
-                          </span>
-                        </div>
-                      </div>
-                      {item.url && (
-                        <a
-                          href={item.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="shrink-0 flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg bg-background border border-border text-foreground hover:bg-muted transition-colors"
-                        >
-                          Book <ExternalLink className="w-3 h-3" />
-                        </a>
+        <div className="space-y-8">
+          {/* Flights */}
+          {!data.flights.skip && data.flights.options.length > 0 && (
+            <div>
+              <h4 className="text-base font-bold text-foreground mb-1">Flights</h4>
+              {data.flights.context && (
+                <p className="mb-3 text-xs text-muted-foreground">{data.flights.context}</p>
+              )}
+              <div className="space-y-2">
+                {data.flights.options.map((f, i) => (
+                  <a
+                    key={i}
+                    href={f.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-start justify-between gap-3 p-4 border border-border rounded-xl hover:bg-muted/30 transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-foreground">
+                        {f.route || f.description}
+                        {f.viaCity && <span className="font-normal text-muted-foreground"> · via {f.viaCity}</span>}
+                      </p>
+                      {(f.airline || f.stops || f.duration || f.departureTime) && (
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          {[f.airline, f.stops, f.duration, f.departureTime ? `departs ${f.departureTime}` : ''].filter(Boolean).join(' · ')}
+                        </p>
                       )}
                     </div>
-                  ))}
-                  {lockedCount > 0 && (onUnlockRequest || lockedNote) && (
-                    <LockedPanel
-                      onUnlock={onUnlockRequest}
-                      note={lockedNote && { body: lockedNote.bookings }}
-                      rows={Math.max(lockedCount, 2)}
-                      compact
-                      label={lockedLabel}
-                    />
-                  )}
-                </div>
+                    <span className="text-sm font-semibold text-foreground whitespace-nowrap shrink-0">{f.price}</span>
+                  </a>
+                ))}
               </div>
-            );
-          })}
+            </div>
+          )}
+
+          {/* Where to stay */}
+          {data.accommodation.length > 0 && (
+            <div>
+              <h4 className="text-base font-bold text-foreground mb-1">Where to stay</h4>
+              {exampleDates && firstStay && lastStay && (
+                <p className="mb-3 text-xs text-muted-foreground">
+                  Links use example dates ({shortDate(firstStay.checkin)} – {shortDate(lastStay.checkout)}).
+                </p>
+              )}
+              <div className="space-y-4">
+                {data.accommodation.map((loc, i) => (
+                  <div key={i}>
+                    <div className="mb-2">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        {loc.location} · {loc.nights} night{loc.nights !== 1 ? 's' : ''}
+                      </span>
+                    </div>
+                    <div className="space-y-2">
+                      {loc.options.map((opt, j) => {
+                        const rental = isVacationRental(opt);
+                        const looked = !rental && !!hotelPages(opt).looked;
+                        const finding = !rental && !looked && !!stayPagesLoading;
+                        const links = buildStayLinks(opt, loc.location, { ...stayDatesByLocation[i], adults: stayAdults, perRoom: stayPerRoom }, { pending: finding });
+                        const cardUrl = stayCardUrl(opt, links);
+                        const cardBody = (
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <p className="text-sm font-medium text-foreground">{opt.name}</p>
+                                {opt.isPrimary && loc.options.length > 1 && (
+                                  <span className="text-xs text-muted-foreground">Top pick</span>
+                                )}
+                              </div>
+                              {opt.why && (
+                                <p className="text-xs text-muted-foreground mt-1">{opt.why}</p>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="text-sm font-semibold text-foreground whitespace-nowrap">
+                                {opt.pricePerNight}
+                                <span className="text-xs font-normal text-muted-foreground">/night</span>
+                              </span>
+                              {cardUrl && (
+                                <ExternalLink className="w-3.5 h-3.5 text-muted-foreground group-hover:text-foreground transition-colors" />
+                              )}
+                            </div>
+                          </div>
+                        );
+                        // What the row says before its links: a rental searches its area;
+                        // a hotel books where it is listed, says so where it is listed
+                        // nowhere, and labels a fallback name search as a search.
+                        const rowLabel = rental ? 'Search rentals here on'
+                          : finding ? null
+                          : !looked ? 'Search on'
+                          : links.length > 0 ? 'Book on'
+                          : 'Not listed on Booking.com or Expedia';
+                        return (
+                        <div
+                          key={j}
+                          className="rounded-xl border border-border overflow-hidden"
+                        >
+                        {cardUrl ? (
+                          <a
+                            href={cardUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="block p-4 hover:bg-muted/30 transition-colors group"
+                          >
+                            {cardBody}
+                          </a>
+                        ) : (
+                          <div className="p-4">{cardBody}</div>
+                        )}
+                        <div className="flex items-center gap-x-3 gap-y-1 flex-wrap px-4 py-2 border-t border-border bg-muted/10">
+                          {rowLabel && (
+                            <span className="text-[11px] text-muted-foreground">{rowLabel}</span>
+                          )}
+                          {links.map(link => (
+                            <a
+                              key={link.provider}
+                              href={link.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[11px] font-medium text-foreground underline-offset-2 hover:underline"
+                            >
+                              {link.provider}
+                            </a>
+                          ))}
+                          {finding && (
+                            <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground" role="status">
+                              <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                              Finding this hotel on Booking.com and Expedia…
+                            </span>
+                          )}
+                        </div>
+                        </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Everything else to book ahead: tickets, tours, tables */}
+          {(reservations.length > 0 || lockedReservations > 0) && (
+            <div>
+              <h4 className="text-base font-bold text-foreground mb-1">Reserve ahead</h4>
+              <ul>
+                {reservations.map((item, i) => (
+                  <li key={i} className="flex items-start justify-between gap-3 py-3 border-b border-border/40">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-foreground">{item.item}</p>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        {[item.leadTime, item.estimatedCost].filter(Boolean).join(' · ')}
+                      </p>
+                    </div>
+                    {item.url && (
+                      <a
+                        href={item.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="shrink-0 inline-flex items-center gap-1 min-h-11 text-sm font-medium text-primary underline underline-offset-4 hover:text-foreground"
+                      >
+                        Book
+                      </a>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {lockedReservations > 0 && (onUnlockRequest || lockedNote) && (
+                <div className="mt-3">
+                  <LockedPanel
+                    onUnlock={onUnlockRequest}
+                    note={lockedNote && { body: lockedNote.bookings }}
+                    rows={Math.max(lockedReservations, 2)}
+                    compact
+                    label={lockedLabel}
+                  />
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

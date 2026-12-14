@@ -19,10 +19,18 @@ describe("StructuredItinerary design", () => {
 
     // Overview content
     expect(screen.getByRole("heading", { name: "Moab, Utah" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Highlights" })).toBeInTheDocument();
     expect(screen.getByText("Sunrise at Delicate Arch")).toBeInTheDocument();
-    expect(screen.getByText("Getting there")).toBeInTheDocument();
-    // Appears in both the summary pill row and the budget section
-    expect(screen.getAllByText("$1,400–$2,100").length).toBeGreaterThan(0);
+    expect(screen.getByText("$1,400–$2,100")).toBeInTheDocument();
+    // Flights and stays are booked from the Bookings tab, not repeated here
+    expect(screen.queryByRole("heading", { name: "Flights" })).toBeNull();
+    expect(screen.queryByText("Desert Lodge")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Bookings" }));
+    expect(screen.getByRole("heading", { name: "Flights" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Where to stay" })).toBeInTheDocument();
+    expect(screen.getByText("Desert Lodge")).toBeInTheDocument();
+    expect(screen.getByText("Arches timed entry")).toBeInTheDocument();
   });
 
   it("explains each day with its overview in the day header", () => {
@@ -86,8 +94,9 @@ describe("hotel booking links", () => {
   };
 
   it("links each hotel only where it is listed, and says so where it is not", () => {
-    // Places to stay are on the Overview tab, which opens first
+    // Places to stay are on the Bookings tab
     render(<StructuredItinerary data={withHotels()} stayPagesLoading />);
+    fireEvent.click(screen.getByRole("button", { name: "Bookings" }));
 
     // Only Pepper Tree is on Booking.com, and its card and link open its own page
     const booking = screen.getAllByRole("link", { name: "Booking.com" });

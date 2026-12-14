@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from "react";
 import {
   ExternalLink, Edit3, Send,
-  X, Plus, Loader2, ChevronDown, Share2, MessagesSquare
+  X, Plus, Loader2, ChevronDown, Share2
 } from "lucide-react";
 import { jsPDF } from "jspdf";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -795,12 +795,10 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
         onClick={() => (isPreview && onUnlockRequest ? onUnlockRequest() : setEditMode(v => !v))}
         aria-label="Edit the itinerary"
         title="Edit the itinerary"
-        className="group flex items-center justify-center h-9 w-9 hover:w-auto px-0 hover:px-3.5 rounded-full border border-border bg-background text-muted-foreground hover:text-foreground hover:border-foreground transition-all duration-300 overflow-hidden"
+        className="flex items-center gap-1.5 min-h-11 text-sm font-medium text-primary underline underline-offset-4 hover:text-foreground transition-colors"
       >
-        <MessagesSquare className="w-4 h-4 shrink-0" />
-        <span className="max-w-0 group-hover:max-w-[160px] group-hover:ml-2 overflow-hidden whitespace-nowrap text-sm font-semibold transition-all duration-300">
-          Edit the itinerary
-        </span>
+        <span className="sm:hidden">Edit</span>
+        <span className="hidden sm:inline">Request changes</span>
       </button>
     ) : undefined;
 
