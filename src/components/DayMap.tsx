@@ -122,7 +122,7 @@ export default function DayMap({ stops, activeKey, onSelect, label }: Props) {
       ref={el}
       role="region"
       aria-label={label}
-      className="trv-map h-64 sm:h-80 w-full rounded-2xl border border-border/60 overflow-hidden bg-muted/30"
+      className="trv-map isolate h-64 sm:h-80 w-full rounded-2xl border border-border/60 overflow-hidden bg-muted/30"
     />
   );
 }
