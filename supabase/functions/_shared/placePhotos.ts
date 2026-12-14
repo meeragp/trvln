@@ -1,0 +1,229 @@
+import type { CostTracker } from "./costs.ts";
+
+// ============================================================================
+// A PHOTO OF THE PLACE A MOMENT HAPPENS AT
+//
+// The trip chooser shows each trip's signature moments, and each day, as a
+// photo. A photo of the wrong place is worse than none: the traveler is
+// choosing between trips by what they will see. So a photo is only taken from
+// a Places match that is plainly the place asked for:
+//
+//   - the search is a Places Text Search for one findable place ("Laguna
+//     Miscanti, Antofagasta, Chile"), biased toward the trip;
+//   - a business is never the answer: a search for a sight in a tourist town
+//     often lands first on a tour agency, hostel or restaurant named after it,
+//     whose photos are of a shopfront or a bed;
+//   - the place's name must share a real word with the query, so a search
+//     that found nothing better than something nearby shows no photo. The one
+//     exception is Google's top answer when it is itself a sight (a landmark,
+//     natural feature, park, ruin...): the same site often goes by another
+//     language's name ("Train cemetery" is "Cementerio de Trenes");
+//   - of the place's photos, the first landscape one, so it fills a wide tile
+//     without cropping a portrait shot to a sliver.
+//
+// The photo itself is served by the place-photo function, which needs only the
+// photo's resource name stored here. Google's terms ask that each photo's
+// author be credited where it is shown, so their attribution is kept with it.
+//
+// Nothing here throws: a failed lookup is a trip shown without that photo.
+// ============================================================================
+
+export type PhotoAttribution = { displayName: string; uri?: string };
+
+export type PlacePhoto = {
+  /** "places/{placeId}/photos/{photoId}": what the place-photo function serves. */
+  name: string;
+  placeId: string;
+  width?: number;
+  height?: number;
+  attributions: PhotoAttribution[];
+};
+
+export type Coords = { lat: number; lng: number };
+
+type Json = Record<string, unknown>;
+
+// Places' own types for somewhere that sells a service rather than being the
+// sight. Any of them on a result rules it out.
+const BUSINESS_TYPES = new Set([
+  "travel_agency", "tour_agency", "tourist_information_center",
+  "lodging", "hotel", "hostel", "motel", "bed_and_breakfast", "resort_hotel", "inn",
+  "guest_house", "cottage", "farmstay", "extended_stay_hotel", "budget_japanese_inn",
+  "restaurant", "cafe", "bar", "food", "meal_takeaway", "meal_delivery", "bakery", "coffee_shop",
+  "store", "shopping_mall", "clothing_store", "gift_shop", "souvenir_store", "grocery_store", "supermarket",
+  "car_rental", "real_estate_agency", "insurance_agency", "bank", "atm",
+  "airport", "bus_station", "train_station", "transit_station", "taxi_stand", "gas_station",
+  "parking", "corporate_office", "school", "hospital",
+]);
+
+// Places' types for a sight: the top answer of this kind is trusted even when
+// it goes by another name than the one searched for.
+const SIGHT_TYPES = new Set([
+  "tourist_attraction", "natural_feature", "park", "national_park", "state_park", "hiking_area",
+  "historical_landmark", "historical_place", "cultural_landmark", "monument", "archaeological_site",
+  "museum", "church", "place_of_worship", "beach", "observation_deck", "scenic_point", "plaza",
+  "garden", "botanical_garden", "lake", "mountain_peak", "volcano", "island", "waterfall", "hot_spring",
+]);
+
+const isSight = (place: Json): boolean => {
+  const types = Array.isArray(place.types) ? place.types : [];
+  const primary = typeof place.primaryType === "string" ? [place.primaryType] : [];
+  return [...types, ...primary].some(t => typeof t === "string" && SIGHT_TYPES.has(t));
+};
+
+// Words that say nothing about which place a name is.
+const FILLER = new Set([
+  "the", "of", "and", "at", "in", "on", "to",
+  "de", "del", "la", "las", "el", "los", "da", "do", "dos", "das", "di", "du", "des", "le", "les", "y", "e",
+  "national", "park", "parque", "nacional", "reserve", "reserva", "tour", "tours", "trip",
+  "city", "town", "old", "viewpoint", "mirador",
+]);
+
+const fold = (s: string) =>
+  s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "");
+
+const words = (s: string): string[] =>
+  fold(s).split(/[^a-z0-9]+/).filter(w => w.length >= 3 && !FILLER.has(w));
+
+/** The part of a query that names the place: "Laguna Miscanti" of
+ *  "Laguna Miscanti, Antofagasta, Chile". */
+const placePart = (query: string) => query.split(",")[0];
+
+/** True when the result's name shares a real word with the place asked for. */
+export function namesMatch(query: string, displayName: string): boolean {
+  const asked = new Set(words(placePart(query)));
+  if (asked.size === 0) return false;
+  return words(displayName).some(w => asked.has(w));
+}
+
+const isBusiness = (place: Json): boolean => {
+  const types = Array.isArray(place.types) ? place.types : [];
+  const primary = typeof place.primaryType === "string" ? [place.primaryType] : [];
+  return [...types, ...primary].some(t => typeof t === "string" && BUSINESS_TYPES.has(t));
+};
+
+const displayNameOf = (place: Json): string => {
+  const d = place.displayName;
+  if (typeof d === "string") return d;
+  if (d && typeof d === "object" && typeof (d as Json).text === "string") return (d as Json).text as string;
+  return "";
+};
+
+/** The first result that is the sight itself and has photos, or null. */
+export function pickPlace(places: unknown, query: string): Json | null {
+  if (!Array.isArray(places)) return null;
+  for (const [i, p] of places.entries()) {
+    if (!p || typeof p !== "object") continue;
+    const place = p as Json;
+    if (typeof place.id !== "string" || !Array.isArray(place.photos) || place.photos.length === 0) continue;
+    if (isBusiness(place)) continue;
+    if (!namesMatch(query, displayNameOf(place)) && !(i === 0 && isSight(place))) continue;
+    return place;
+  }
+  return null;
+}
+
+/** Of a place's photos (in Google's order), the first landscape one among the
+ *  first few, else the first. */
+export function pickPhoto(photos: unknown): Json | null {
+  if (!Array.isArray(photos)) return null;
+  const usable = photos.filter((p): p is Json =>
+    !!p && typeof p === "object" && typeof (p as Json).name === "string").slice(0, 6);
+  if (usable.length === 0) return null;
+  const wide = usable.find(p =>
+    typeof p.widthPx === "number" && typeof p.heightPx === "number" && p.widthPx >= p.heightPx * 1.2);
+  return wide ?? usable[0];
+}
+
+export function toPlacePhoto(place: Json, photo: Json): PlacePhoto | null {
+  const name = photo.name as string;
+  if (!PHOTO_NAME.test(name) || typeof place.id !== "string") return null;
+  const attributions = (Array.isArray(photo.authorAttributions) ? photo.authorAttributions : [])
+    .filter((a): a is Json => !!a && typeof a === "object" && typeof (a as Json).displayName === "string")
+    .map(a => ({
+      displayName: (a.displayName as string).slice(0, 120),
+      ...(typeof a.uri === "string" && /^https:\/\//.test(a.uri) ? { uri: a.uri } : {}),
+    }));
+  return {
+    name,
+    placeId: place.id,
+    ...(typeof photo.widthPx === "number" ? { width: photo.widthPx } : {}),
+    ...(typeof photo.heightPx === "number" ? { height: photo.heightPx } : {}),
+    attributions,
+  };
+}
+
+/** A Places photo resource name, and nothing else (the place-photo function
+ *  serves only these). */
+export const PHOTO_NAME = /^places\/[A-Za-z0-9_-]{1,300}\/photos\/[A-Za-z0-9_-]{1,800}$/;
+
+/** One Text Search; the photo of the place it is plainly about, or null. */
+export async function findPlacePhoto(
+  query: string,
+  apiKey: string,
+  opts: { timeoutMs: number; near?: Coords },
+): Promise<PlacePhoto | null> {
+  try {
+    const response = await fetch("https://places.googleapis.com/v1/places:searchText", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Goog-Api-Key": apiKey,
+        "X-Goog-FieldMask": "places.id,places.displayName,places.types,places.primaryType,places.photos",
+      },
+      body: JSON.stringify({
+        textQuery: query,
+        pageSize: 5,
+        ...(opts.near
+          ? { locationBias: { circle: { center: { latitude: opts.near.lat, longitude: opts.near.lng }, radius: 50_000 } } }
+          : {}),
+      }),
+      signal: AbortSignal.timeout(opts.timeoutMs),
+    });
+    if (!response.ok) {
+      const body = await response.text().catch(() => "");
+      console.error(`[photos] ${response.status} for "${query}": ${body.slice(0, 200)}`);
+      return null;
+    }
+    const data = await response.json();
+    const place = pickPlace(data?.places, query);
+    if (!place) {
+      console.log(`[photos] no plain match for "${query}"`);
+      return null;
+    }
+    const photo = pickPhoto(place.photos);
+    return photo ? toPlacePhoto(place, photo) : null;
+  } catch (error) {
+    console.error(`[photos] lookup failed for "${query}":`, error instanceof Error ? error.message : error);
+    return null;
+  }
+}
+
+/**
+ * Look up a photo for each query, in parallel, within a deadline. Repeated
+ * queries are searched once. Returns a map from query to photo (or null).
+ */
+export async function findPlacePhotos(
+  queries: string[],
+  opts: { apiKey: string | undefined; near?: Coords; deadline: number; concurrency?: number; costs?: CostTracker; phase?: string },
+): Promise<Map<string, PlacePhoto | null>> {
+  const out = new Map<string, PlacePhoto | null>();
+  const unique = [...new Set(queries.map(q => q.trim()).filter(Boolean))];
+  if (!opts.apiKey || unique.length === 0) {
+    if (unique.length && !opts.apiKey) console.warn("[photos] GOOGLE_PLACES_API_KEY not configured — no photos");
+    return out;
+  }
+  const queue = [...unique];
+  let requests = 0;
+  const worker = async () => {
+    for (let q = queue.shift(); q; q = queue.shift()) {
+      const remaining = opts.deadline - Date.now();
+      if (remaining < 500) return;
+      requests++;
+      out.set(q, await findPlacePhoto(q, opts.apiKey!, { timeoutMs: Math.min(5_000, remaining), near: opts.near }));
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(opts.concurrency ?? 8, queue.length) }, worker));
+  opts.costs?.addGooglePlaces(opts.phase ?? "trip_photos", requests);
+  return out;
+}

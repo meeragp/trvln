@@ -144,6 +144,10 @@ export interface ItineraryData {
   // Absent on itineraries generated before sources were returned, and on the
   // single-call fallback path, so every consumer must treat it as optional.
   sources?: ResearchSourceGroup[];
+  // Photos and effort lines for the trip chooser, looked up after the trip is
+  // on screen (lib/tripPictures.ts). Absent until then, and on trips saved
+  // before they existed.
+  pictures?: TripPictures;
   // Present only on preview-tier (un-entitled) generations. Locked booking
   // items are counted here, never shipped — the UI sizes its placeholder rows
   // from the counts.
@@ -159,4 +163,43 @@ export interface ItineraryAccess {
 export interface ResearchSourceGroup {
   topic: string;
   citations: string[];
+}
+
+// A Google Places photo, served through the place-photo function by its
+// resource name. Each photo's authors are credited wherever it is shown.
+export interface PlacePhoto {
+  name: string;
+  placeId: string;
+  width?: number;
+  height?: number;
+  attributions: { displayName: string; uri?: string }[];
+}
+
+// One of the trip's signature moments: a highlight in a few words, what it
+// asks of the traveler ("4:30am pickup · 4,300 m"), and a photo of where.
+export interface TripMoment {
+  title: string;
+  effort?: string;
+  photo?: PlacePhoto | null;
+}
+
+export type TravelMode = 'flight' | 'drive' | 'train' | 'bus' | 'boat' | 'walk';
+
+export interface DayPicture {
+  dayNumber: number;
+  // The day title this was made for. A day an edit retitled no longer matches
+  // and is looked up again.
+  for: string;
+  effort?: string;
+  photo?: PlacePhoto | null;
+  // A day spent getting from one place to another.
+  travel?: { from: string; to: string; mode: TravelMode } | null;
+}
+
+export interface TripPictures {
+  // The highlights the moments were made from; an edit that changes them
+  // makes the moments stale.
+  forHighlights: string[];
+  moments: TripMoment[];
+  days: DayPicture[];
 }

@@ -53,6 +53,8 @@ const PERPLEXITY_FAST_SEARCH_FEE_USD = 0.001;
 // rating, review count, price level): $35 per 1,000 requests. No tokens —
 // the whole cost is the per-request fee.
 const PLACES_TEXT_SEARCH_FEE_USD = 0.035;
+// Google Places API (New) Place Photo: $7 per 1,000 photo requests.
+const PLACES_PHOTO_FEE_USD = 0.007;
 
 // Dated model ids ("claude-haiku-4-5-20251001") price as their base model,
 // and Gemini's "models/" prefix is dropped ("models/gemini-4-hydrogen").
@@ -164,6 +166,17 @@ export class CostTracker {
       inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0,
       requests,
       usd: round6(requests * PLACES_TEXT_SEARCH_FEE_USD),
+    });
+  }
+
+  // Google Places Place Photo: flat per-request pricing, like Text Search.
+  addGooglePlacePhotos(phase: string, requests: number) {
+    if (!requests) return;
+    this.entries.push({
+      phase, vendor: "google", model: "places-photo",
+      inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0,
+      requests,
+      usd: round6(requests * PLACES_PHOTO_FEE_USD),
     });
   }
 

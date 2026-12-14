@@ -1,0 +1,177 @@
+// The trip chooser's photos and effort lines are looked up after the trip is
+// on screen (supabase/functions/add-trip-pictures), so the plan never waits
+// for them. Until they land, the overview shows the highlights as a list and
+// the day strip shows each day without a photo.
+//
+// The answer is saved on the trip as `pictures`, marked with the highlights
+// and day titles it was made for, so a trip is looked up once, and again only
+// when an edit changes those.
+
+import type { DayPicture, ItineraryData, ItineraryDay, PlacePhoto, TravelMode, TripMoment, TripPictures } from "@/types/itinerary";
+
+const MAX_MOMENTS = 5;
+const MAX_STOPS = 10;
+
+export type PicturesRequest = {
+  destination: string;
+  highlights: string[];
+  days: { dayNumber: number; title: string; location: string; transitNote?: string; overview?: string; stops: string[] }[];
+  near?: { lat: number; lng: number };
+};
+
+export type PicturesResponse = {
+  moments: TripMoment[];
+  days: { dayNumber: number; effort?: string; photo?: PlacePhoto | null; travel?: DayPicture["travel"] }[];
+};
+
+const highlightsOf = (data: ItineraryData) => (data.summary?.highlights ?? []).slice(0, MAX_MOMENTS);
+
+const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+// A day the generator could not write has nothing to picture.
+const picturable = (data: ItineraryData) => (data.days ?? []).filter(d => !d.generationFailed && d.title);
+
+/** The trip's moments, if they were made for its current highlights. */
+export function momentsFor(data: ItineraryData | undefined): TripMoment[] | null {
+  const p = data?.pictures;
+  if (!p || !sameList(p.forHighlights, highlightsOf(data)) || p.moments.length === 0) return null;
+  return p.moments;
+}
+
+/** A day's picture, if it was made for the day as it is now titled. */
+export function dayPictureFor(data: ItineraryData | undefined, day: ItineraryDay): DayPicture | null {
+  return data?.pictures?.days.find(d => d.dayNumber === day.dayNumber && d.for === day.title) ?? null;
+}
+
+/** The photo that stands for the whole trip: its first moment's, else its
+ *  first day's. */
+export function coverPhoto(data: ItineraryData | undefined): PlacePhoto | null {
+  const moment = momentsFor(data)?.find(m => m.photo)?.photo;
+  if (moment) return moment;
+  for (const day of data?.days ?? []) {
+    const photo = dayPictureFor(data, day)?.photo;
+    if (photo) return photo;
+  }
+  return null;
+}
+
+/** True when the trip has no pictures for its current highlights or days. */
+export function needsPictures(data: ItineraryData | undefined): boolean {
+  if (!data || !data.summary?.destination) return false;
+  const days = picturable(data);
+  if (days.length === 0) return false;
+  if (!data.pictures) return true;
+  if (!sameList(data.pictures.forHighlights, highlightsOf(data))) return true;
+  return days.some(d => !dayPictureFor(data, d));
+}
+
+const median = (xs: number[]) => {
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.floor(s.length / 2)];
+};
+
+export function buildPicturesRequest(data: ItineraryData): PicturesRequest {
+  const points: { lat: number; lng: number }[] = [];
+  const days = picturable(data).slice(0, 30).map(d => {
+    const stops: string[] = [];
+    for (const period of d.periods ?? []) {
+      for (const a of period.activities ?? []) {
+        if (a.coords) points.push(a.coords);
+        const stop = (a.mapQuery || a.name || "").trim();
+        if (stop && !stops.includes(stop)) stops.push(stop.slice(0, 200));
+      }
+    }
+    return {
+      dayNumber: d.dayNumber,
+      title: d.title.slice(0, 200),
+      location: (d.location ?? "").slice(0, 200),
+      ...(d.transitNote ? { transitNote: d.transitNote.slice(0, 400) } : {}),
+      ...(d.overview ? { overview: d.overview.slice(0, 800) } : {}),
+      stops: stops.slice(0, MAX_STOPS),
+    };
+  });
+  return {
+    destination: data.summary.destination.slice(0, 200),
+    highlights: highlightsOf(data).map(h => h.slice(0, 300)),
+    days,
+    ...(points.length ? { near: { lat: median(points.map(p => p.lat)), lng: median(points.map(p => p.lng)) } } : {}),
+  };
+}
+
+/** The trip with the looked-up pictures attached, marked with what they were
+ *  made for. */
+export function applyTripPictures(data: ItineraryData, request: PicturesRequest, found: PicturesResponse): ItineraryData {
+  const titleOf = new Map(request.days.map(d => [d.dayNumber, d.title]));
+  const pictures: TripPictures = {
+    forHighlights: request.highlights,
+    moments: found.moments,
+    days: found.days.flatMap(d => {
+      const title = titleOf.get(d.dayNumber);
+      return title ? [{ ...d, for: title }] : [];
+    }),
+  };
+  // Days the answer left out still count as looked up, so they are not asked
+  // about again on every visit; they show without a photo.
+  for (const d of request.days) {
+    if (!pictures.days.some(p => p.dayNumber === d.dayNumber)) pictures.days.push({ dayNumber: d.dayNumber, for: d.title });
+  }
+  return { ...data, pictures };
+}
+
+const MODES: TravelMode[] = ["flight", "drive", "train", "bus", "boat", "walk"];
+
+const isPhoto = (p: unknown): p is PlacePhoto =>
+  !!p && typeof p === "object" &&
+  typeof (p as PlacePhoto).name === "string" && /^places\/[^/]+\/photos\/[^/]+$/.test((p as PlacePhoto).name) &&
+  typeof (p as PlacePhoto).placeId === "string" && Array.isArray((p as PlacePhoto).attributions);
+
+const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+
+/** The server's answer, kept only where it has the shape the page draws. */
+export function readPicturesResponse(body: unknown): PicturesResponse | null {
+  if (!body || typeof body !== "object") return null;
+  const b = body as Record<string, unknown>;
+  if (!Array.isArray(b.moments) || !Array.isArray(b.days)) return null;
+  const moments = b.moments.flatMap((m): TripMoment[] => {
+    if (!m || typeof m !== "object") return [];
+    const r = m as Record<string, unknown>;
+    const title = str(r.title);
+    return title ? [{ title, effort: str(r.effort), photo: isPhoto(r.photo) ? r.photo : null }] : [];
+  });
+  const days = b.days.flatMap((d): PicturesResponse["days"] => {
+    if (!d || typeof d !== "object") return [];
+    const r = d as Record<string, unknown>;
+    if (typeof r.dayNumber !== "number") return [];
+    const t = r.travel as Record<string, unknown> | null | undefined;
+    const travel = t && str(t.from) && str(t.to) && MODES.includes(t.mode as TravelMode)
+      ? { from: str(t.from)!, to: str(t.to)!, mode: t.mode as TravelMode }
+      : null;
+    return [{ dayNumber: r.dayNumber, effort: str(r.effort), photo: isPhoto(r.photo) ? r.photo : null, travel }];
+  });
+  return { moments, days };
+}
+
+/** Ask the server for this trip's pictures. Resolves to null on any failure,
+ *  so the trip is asked about again another time. */
+export async function fetchTripPictures(request: PicturesRequest, headers: Record<string, string>): Promise<PicturesResponse | null> {
+  try {
+    const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/add-trip-pictures`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(request),
+    });
+    if (!response.ok) return null;
+    return readPicturesResponse(await response.json());
+  } catch {
+    return null;
+  }
+}
+
+/** Where an <img> loads a Places photo from. */
+export function photoSrc(photo: PlacePhoto, width: 400 | 800 | 1200 = 800): string {
+  return `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/place-photo?name=${encodeURIComponent(photo.name)}&w=${width}`;
+}
+
+/** Where a trip option goes, as short as it can be said. */
+export const variantPlace = (variant: { structuredData?: ItineraryData; destination?: string[] }): string =>
+  variant.structuredData?.summary?.destination || variant.destination?.[0] || "";

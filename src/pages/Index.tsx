@@ -6,6 +6,7 @@ import type { MediaSource } from "@/components/MediaDropZone";
 import { ItineraryOutput } from "@/components/ItineraryOutput";
 import { TripSummaryCard } from "@/components/TripSummaryCard";
 import { ItinerarySwitcher } from "@/components/ItinerarySwitcher";
+import { TripCompare } from "@/components/TripCompare";
 import { AuthModal } from "@/components/AuthModal";
 import { UserMenu } from "@/components/UserMenu";
 import { HomeLink } from "@/components/HomeLink";
@@ -26,6 +27,7 @@ import { toast } from "@/hooks/use-toast";
 import { ItineraryData } from "@/types/itinerary";
 import { parseStructuredItinerary, stripPlanningSection, buildEditableItinerary, mergeEditedItinerary } from "@/lib/itineraryEdit";
 import { applyStayPages, fetchStayPages, staysToLookUp, type FoundStayPages } from "@/lib/stayPagesLookup";
+import { applyTripPictures, buildPicturesRequest, fetchTripPictures, needsPictures } from "@/lib/tripPictures";
 import type { Json } from "@/integrations/supabase/types";
 import {
   changedFields, fillFromReading, mergeReadings, readingTargets, syncNotePlaces,
@@ -309,6 +311,8 @@ const Index = () => {
     () => loadPersistedSession()?.itineraries ?? []
   );
   const [activeVariant, setActiveVariant] = useState(() => loadPersistedSession()?.activeVariant ?? 0);
+  // The trip options side by side (TripCompare) instead of one open trip.
+  const [comparing, setComparing] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [loadingVariants, setLoadingVariants] = useState<Record<string, boolean>>({});
   const [isSuggestingThemes, setIsSuggestingThemes] = useState(false);
@@ -1381,9 +1385,39 @@ const Index = () => {
     })();
   }, [lookupItinerary, loadingVariants, getHeaders]);
 
-  // A saved trip keeps the pages: its row is updated when it otherwise matches
-  // the screen. With unsaved changes on screen the pages wait for the next
-  // save, which carries them along with everything else.
+  // Each trip option's photos and effort lines for the trip chooser, looked
+  // up once it has finished (see lib/tripPictures.ts). Every finished option
+  // is looked up, not only the one on screen: the switcher's cards and the
+  // side-by-side view show all of them. A trip is asked about once per session
+  // for the same days and highlights; a failure is retried on the next visit.
+  const picturesAskedRef = useRef(new Set<string>());
+  useEffect(() => {
+    for (const variant of itineraries) {
+      const data = variant.structuredData;
+      if (!data || loadingVariants[variant.id] || !needsPictures(data)) continue;
+      const request = buildPicturesRequest(data);
+      const asked = `${variant.id}\u0000${JSON.stringify([request.highlights, request.days.map(d => d.title)])}`;
+      if (picturesAskedRef.current.has(asked)) continue;
+      picturesAskedRef.current.add(asked);
+      void (async () => {
+        const found = await fetchTripPictures(request, await getHeaders());
+        if (!found) return;
+        setItineraries(prev => prev.map(it => {
+          if (it.id !== variant.id || !it.structuredData) return it;
+          // Only onto the trip it was asked for: an edit may have landed while
+          // the lookup ran, and that version gets its own.
+          if (JSON.stringify(buildPicturesRequest(it.structuredData)) !== JSON.stringify(request)) return it;
+          const next = applyTripPictures(it.structuredData, request, found);
+          stayPagesUnsavedRef.current = true;
+          return { ...it, content: JSON.stringify(next), structuredData: next };
+        }));
+      })();
+    }
+  }, [itineraries, loadingVariants, getHeaders]);
+
+  // A saved trip keeps the pages and pictures: its row is updated when it
+  // otherwise matches the screen. With unsaved changes on screen they wait for
+  // the next save, which carries them along with everything else.
   useEffect(() => {
     if (!stayPagesUnsavedRef.current || !isSaved || !user || !savedTripIdRef.current) return;
     stayPagesUnsavedRef.current = false;
@@ -1570,6 +1604,7 @@ const Index = () => {
 
   // ── Generate ───────────────────────────────────────────────────────────────
   const handleGenerate = useCallback(async (pendingCity?: string) => {
+    setComparing(false);
     const effectiveCities = pendingCity && !preferences.cities.includes(pendingCity)
       ? [...preferences.cities, pendingCity] : preferences.cities;
     let effectivePreferences: TripPreferences = { ...preferences, cities: effectiveCities };
@@ -1869,7 +1904,16 @@ const Index = () => {
                     )}
                     {isSaved ? "Saved" : "Save trip"}
                   </button>
-                  <div className="flex items-center gap-4">
+                  <div className="flex flex-wrap items-center justify-end gap-x-5 gap-y-2 whitespace-nowrap">
+                    {itineraries.length > 1 && (
+                      <button
+                        onClick={() => setComparing(c => !c)}
+                        aria-pressed={comparing}
+                        className="text-sm font-medium text-primary underline underline-offset-4 hover:text-foreground transition-colors"
+                      >
+                        {comparing ? "Back to one trip" : "Compare side by side"}
+                      </button>
+                    )}
                     {crew && crew.variantId === crewVariantId && (
                       <button
                         onClick={() => setShowCrew(true)}
@@ -1892,8 +1936,22 @@ const Index = () => {
                     </button>
                   </div>
                 </div>
-                <ItinerarySwitcher variants={itineraries} activeIndex={activeVariant} onSelect={handleSelectVariant} loadingVariants={loadingVariants} />
+                <ItinerarySwitcher
+                  variants={itineraries}
+                  activeIndex={activeVariant}
+                  onSelect={(i) => { setComparing(false); handleSelectVariant(i); }}
+                  loadingVariants={loadingVariants}
+                  noneActive={comparing && itineraries.length > 1}
+                />
               </div>
+            )}
+
+            {comparing && itineraries.length > 1 && (
+              <TripCompare
+                variants={itineraries}
+                loadingVariants={loadingVariants}
+                onOpen={(i) => { setComparing(false); handleSelectVariant(i); }}
+              />
             )}
 
             {/* Summary card — markdown fallback only */}
@@ -1902,7 +1960,7 @@ const Index = () => {
             )}
 
             {/* Itinerary card */}
-            {(itineraries.length > 0 || isGenerating) && (
+            {(itineraries.length > 0 || isGenerating) && !(comparing && itineraries.length > 1) && (
               <div
                 className="bg-card rounded-2xl shadow-medium"
                 // Where the two sticky bars above end, for anything inside the

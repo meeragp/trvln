@@ -6,6 +6,10 @@ import { cn } from "@/lib/utils";
 import { functionHeaders } from "@/lib/supabase";
 import { toast } from "@/hooks/use-toast";
 import { LockedPanel } from "./LockedPanel";
+import { TripMoments } from "./TripMoments";
+import { TripPhoto } from "./TripPhoto";
+import { DayArt } from "./DayArt";
+import { dayPictureFor, momentsFor } from "@/lib/tripPictures";
 import { adultsFor, buildStayLinks, isVacationRental, hotelPages, monthStart, perRoomFor, stayCardUrl, stayDates } from "@/lib/stayLinks";
 import {
   activityNoteKey, diningNoteKey, organizeAssumptions, periodNoteKey,
@@ -180,6 +184,8 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
   const [openComment, setOpenComment] = useState<ActivityKey | null>(null);
 
   const activeDay = data.days[activeDayIdx];
+  const activeDayPicture = activeDay ? dayPictureFor(data, activeDay) : null;
+  const moments = momentsFor(data);
 
   // Assumptions about one stop or day are shown there; the rest, grouped,
   // on the overview.
@@ -827,15 +833,20 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             )}
           </div>
 
-          {/* Highlights */}
-          <div className="space-y-3">
-            {data.summary.highlights.map((h, i) => (
-              <div key={i} className="flex items-start gap-3">
-                <span className="text-foreground font-bold text-base mt-0.5 leading-none">+</span>
-                <p className="text-sm text-foreground leading-relaxed">{h}</p>
-              </div>
-            ))}
-          </div>
+          {/* Highlights: the trip's signature moments as photos once they
+              have been looked up (lib/tripPictures.ts), a list until then */}
+          {moments ? (
+            <TripMoments moments={moments} />
+          ) : (
+            <div className="space-y-3">
+              {data.summary.highlights.map((h, i) => (
+                <div key={i} className="flex items-start gap-3">
+                  <span className="text-foreground font-bold text-base mt-0.5 leading-none">+</span>
+                  <p className="text-sm text-foreground leading-relaxed">{h}</p>
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* Getting there / Flights */}
           {!data.flights.skip && data.flights.options.length > 0 && (
@@ -1173,26 +1184,43 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
       {/* ── Days ── */}
       {activeTab === 'days' && (
         <div className="space-y-4">
-          {/* Day selector pills */}
-          <div className="flex gap-1.5 overflow-x-auto pb-1" style={{ scrollbarWidth: 'none' }}>
-            {data.days.map((day, i) => (
-              <button
-                key={i}
-                onClick={() => { setActiveDayIdx(i); setActiveStopKey(null); setCurrentPeriodIdx(0); }}
-                className={cn(
-                  "flex flex-col items-center px-3.5 py-2 rounded-xl text-xs font-medium transition-all shrink-0 border",
-                  activeDayIdx === i
-                    ? "bg-foreground text-background border-foreground"
-                    : "bg-muted/20 text-muted-foreground hover:bg-muted/40 border-transparent"
-                )}
-              >
-                <span className="text-[9px]r opacity-70 mb-0.5">Day</span>
-                <span className="flex items-center gap-1 text-base font-bold leading-none">
-                  {day.dayNumber}
-                  {day.locked && <Lock className="w-3 h-3 opacity-70" />}
-                </span>
-              </button>
-            ))}
+          {/* Day strip: each day as its photo, title and what it asks */}
+          <div className="flex gap-2.5 overflow-x-auto pb-1" style={{ scrollbarWidth: 'none' }}>
+            {data.days.map((day, i) => {
+              const picture = dayPictureFor(data, day);
+              return (
+                <button
+                  key={i}
+                  onClick={() => { setActiveDayIdx(i); setActiveStopKey(null); setCurrentPeriodIdx(0); }}
+                  aria-pressed={activeDayIdx === i}
+                  className={cn(
+                    "flex w-36 shrink-0 flex-col overflow-hidden rounded-xl border bg-card text-left transition-colors",
+                    activeDayIdx === i
+                      ? "border-foreground ring-1 ring-foreground"
+                      : "border-border hover:border-foreground"
+                  )}
+                >
+                  <TripPhoto
+                    photo={picture?.photo}
+                    alt=""
+                    width={400}
+                    credit={false}
+                    className="h-20 w-full"
+                    fallback={<div aria-hidden="true"><DayArt travel={picture?.travel} location={day.location} className="h-20 w-full" /></div>}
+                  />
+                  <span className="flex flex-col gap-0.5 px-2.5 pb-2.5 pt-2">
+                    <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                      Day {day.dayNumber}
+                      {day.locked && <Lock className="h-3 w-3" aria-label="Locked" />}
+                    </span>
+                    <span className="text-[13px] font-medium leading-snug text-foreground line-clamp-2">{day.title}</span>
+                    {picture?.effort && (
+                      <span className="text-[11px] leading-snug text-muted-foreground line-clamp-2">{picture.effort}</span>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
           {/* Day header card */}
@@ -1210,6 +1238,9 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                 <p className="text-sm text-muted-foreground leading-relaxed mt-2">
                   {activeDay.overview}
                 </p>
+              )}
+              {activeDayPicture?.effort && (
+                <p className="mt-2 text-sm font-medium text-foreground">{activeDayPicture.effort}</p>
               )}
               {activeDay.transitNote && (
                 <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground font-medium">
