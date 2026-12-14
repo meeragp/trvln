@@ -1087,9 +1087,21 @@ const Index = () => {
     setView('results');
   }, [resetReadings]);
 
+  // Start the next trip from a blank form. Supersede any generation still in
+  // flight first: it would otherwise finish by writing the previous trip's
+  // answers (and its itineraries) back over the reset.
   const handleNewSearch = useCallback(() => {
+    runIdRef.current += 1;
+    generationContextRef.current = null;
+    startedVariantsRef.current = new Set();
+    setIsGenerating(false);
+    setIsReconnecting(false);
+    setIsSuggestingThemes(false);
+    setIsAnalyzingMedia(false);
+    setComparing(false);
     setPreferences(defaultPreferences);
     resetReadings();
+    presetFieldsRef.current = {};
     dismissedPlacesRef.current = new Set();
     setDestinationHints(null);
     setItineraries([]);
@@ -1703,6 +1715,7 @@ const Index = () => {
         if (allImageUrls.length > 0) {
           const source = hasPhotos && hasVideoFrames ? 'mixed' : hasVideoFrames ? 'video' : 'image';
           const { destinations: identified, reading, error: detectError } = await analyzeInspiration(allImageUrls, source);
+          if (isStale()) return;
           if (detectError) toast({ title: "Couldn't identify locations from your media", description: detectError });
           if (reading) {
             mediaNow = mergeReadings(mediaNow, reading);
@@ -1865,7 +1878,7 @@ const Index = () => {
           <ChevronLeft className="w-4 h-4" />
           Back
         </button>
-        <HomeLink onNavigate={() => setView('input')} aria-label="Travellin' home" className="flex items-center gap-2">
+        <HomeLink onNavigate={handleNewSearch} aria-label="Travellin' home" className="flex items-center gap-2">
           <img src="/favicon.svg" alt="" className="w-5 h-5" />
           <span className="font-display text-lg leading-none">Travellin'</span>
         </HomeLink>
@@ -1887,7 +1900,7 @@ const Index = () => {
   if (view === 'saved-list') {
     return (
       <>
-        <SavedTripsList onBack={() => setView('input')} onOpen={handleOpenSavedTrip} />
+        <SavedTripsList onBack={() => setView('input')} onHome={handleNewSearch} onOpen={handleOpenSavedTrip} />
         <AuthModal
           open={showAuthModal}
           onOpenChange={handleAuthModalOpenChange}

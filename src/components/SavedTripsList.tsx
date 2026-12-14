@@ -17,10 +17,12 @@ interface SavedTrip {
 
 interface SavedTripsListProps {
   onBack: () => void;
+  /** The logo: start a new trip from a blank form */
+  onHome: () => void;
   onOpen: (variants: ItineraryVariant[], preferences: TripPreferences | null, tripId?: string, shareToken?: string | null) => void;
 }
 
-export function SavedTripsList({ onBack, onOpen }: SavedTripsListProps) {
+export function SavedTripsList({ onBack, onHome, onOpen }: SavedTripsListProps) {
   const [trips, setTrips] = useState<SavedTrip[]>([]);
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -57,7 +59,7 @@ export function SavedTripsList({ onBack, onOpen }: SavedTripsListProps) {
             <ChevronLeft className="w-4 h-4" />
             Back
           </button>
-          <HomeLink onNavigate={onBack} aria-label="Travellin' home" className="flex items-center gap-2">
+          <HomeLink onNavigate={onHome} aria-label="Travellin' home" className="flex items-center gap-2">
             <img src="/favicon.svg" alt="" className="w-5 h-5" />
             <span className="font-display text-lg leading-none">Travellin'</span>
           </HomeLink>
