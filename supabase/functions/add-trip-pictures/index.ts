@@ -2,7 +2,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { callGeminiWithFallback, fetchGeminiChat, GEMINI_FAST, GEMINI_GENERAL } from "../_shared/gemini.ts";
-import { findPlacePhotos, type PlaceSearchTrace } from "../_shared/placePhotos.ts";
+import { assignPhotos, findPlacePhotoSets, type PlaceSearchTrace } from "../_shared/placePhotos.ts";
 import { buildPrompt, MAX_MOMENTS, shapeAnswer } from "../_shared/tripPictures.ts";
 
 // The pictures and effort lines the trip chooser shows (see
@@ -86,7 +86,7 @@ serve(async (req) => {
     const plan = shapeAnswer(answer, highlights, days.map(d => d.dayNumber));
 
     const searches: PlaceSearchTrace[] = [];
-    const photos = await findPlacePhotos(
+    const sets = await findPlacePhotoSets(
       [...plan.moments.map(m => m.place), ...plan.days.map(d => d.place)].filter((p): p is string => !!p),
       {
         apiKey: Deno.env.get("GOOGLE_PLACES_API_KEY")?.trim(),
@@ -96,11 +96,15 @@ serve(async (req) => {
         ...(debug ? { trace: (t: PlaceSearchTrace) => searches.push(t) } : {}),
       },
     );
-    const photoFor = (p: string | null) => (p ? photos.get(p.trim()) ?? null : null);
+    // Moments first, then days, each a different photo where its place has
+    // more than one: a day at a moment's place shows another view of it.
+    const assigned = assignPhotos([...plan.moments.map(m => m.place), ...plan.days.map(d => d.place)], sets);
+    const momentPhotos = assigned.slice(0, plan.moments.length);
+    const dayPhotos = assigned.slice(plan.moments.length);
 
     return json({
-      moments: plan.moments.map(m => ({ title: m.title, effort: m.effort, photo: photoFor(m.place) })),
-      days: plan.days.map(d => ({ dayNumber: d.dayNumber, effort: d.effort, photo: photoFor(d.place), travel: d.travel })),
+      moments: plan.moments.map((m, i) => ({ title: m.title, effort: m.effort, photo: momentPhotos[i] })),
+      days: plan.days.map((d, i) => ({ dayNumber: d.dayNumber, effort: d.effort, photo: dayPhotos[i], travel: d.travel })),
       ...(debug
         ? {
           debug: {
