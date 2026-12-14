@@ -3,6 +3,7 @@ import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { GROUP_SIZE_MAX, travelersLabelFor } from "../_shared/party.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { HAIKU_REQUEST, responseText } from "../_shared/anthropic.ts";
+import { feedbackInstruction, parseReplacement } from "../_shared/itemUpdate.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -46,6 +47,9 @@ const FeedbackSchema = z.object({
 const RequestSchema = z.object({
   itemContent: z.string().min(1).max(2000),
   itemContext: z.string().max(500),
+  // The current stop's price (dining priceRange or activity cost), so a request
+  // like "fancier" or "cheaper" has something to be measured against.
+  itemPrice: z.string().max(200).optional(),
   itemType: z.enum(['structured-activity', 'structured-dining', 'markdown-line']).optional().default('markdown-line'),
   feedback: FeedbackSchema,
   fullItinerary: z.string().max(100000),
@@ -78,7 +82,7 @@ serve(async (req) => {
       );
     }
 
-    const { itemContent, itemContext, itemType, feedback, fullItinerary, tripPreferences } = validationResult.data;
+    const { itemContent, itemContext, itemPrice, itemType, feedback, fullItinerary, tripPreferences } = validationResult.data;
     const isDining = itemType === 'structured-dining';
     const isStructured = itemType === 'structured-activity' || isDining;
     console.log('Point update request:', { itemContent, itemContext, feedback });
@@ -101,6 +105,8 @@ serve(async (req) => {
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
+    } else if (isStructured) {
+      instruction = feedbackInstruction(feedback.vote, feedback.comment, isDining);
     } else if (feedback.vote === 'down') {
       instruction = `The user DISLIKES this activity and wants a DIFFERENT alternative. 
 ${feedback.comment ? `Their feedback: "${feedback.comment}"` : 'Find a completely different option that fits the trip better.'}
@@ -109,30 +115,33 @@ Replace it with something better that matches their preferences.`;
       instruction = `The user is INDIFFERENT about this activity. 
 ${feedback.comment ? `Their note: "${feedback.comment}"` : ''}
 If there's a clearly better option available, suggest it. Otherwise, keep the current recommendation but maybe enhance the description.`;
+    } else if (feedback.comment) {
+      instruction = `The user wants this item changed. Their request: "${feedback.comment}"
+Replace it with something that clearly satisfies that request.`;
     }
 
     const systemPrompt = isDining
       ? `You are a travel itinerary editor. Replace ONE restaurant recommendation with a better one based on user feedback.
 
 RULES:
-1. Return ONLY valid JSON with exactly two fields: {"name": "...", "description": "..."}
-2. "name" is the restaurant's real, specific name (no markdown). "description" is 1 short plain-prose sentence on what to order or the vibe — no markdown, no URLs.
+1. Return ONLY valid JSON with exactly three fields: {"name": "...", "description": "...", "priceRange": "..."}
+2. "name" is the restaurant's real, specific name (no markdown). "description" is 1 short plain-prose sentence on what to order or the vibe — no markdown, no URLs. "priceRange" is the NEW restaurant's typical spend, the amount alone, in the same style and currency as the current one (e.g. "$40–$70/person").
 3. Suggest a real, specific, different establishment — never a reworded version of the one being replaced.
 4. Do NOT suggest the OTHER restaurant already recommended for this same meal slot (see "OTHER OPTION THIS SLOT"). It is perfectly fine to suggest a place that appears on a different day — only this one meal slot must stay distinct.
 5. Match the meal period in "${itemContext}" (breakfast/café for Morning, lunch for Afternoon, dinner for Evening) and pick somewhere near that period's activities so it's convenient.
-6. Respect the traveler's budget and food preferences, and honor any specific feedback comment.`
+6. The user's request in FEEDBACK comes first: if they ask for somewhere fancier, cheaper, more casual, a cuisine, etc., the new place must clearly be that, even when it departs from the trip's general budget. Otherwise respect the traveler's budget and food preferences.`
       : isStructured
       ? `You are a travel itinerary editor. Replace ONE activity with a smarter alternative based on user feedback, keeping the day coherent.
 
 RULES:
-1. Return ONLY valid JSON with exactly two fields: {"name": "...", "description": "..."}
+1. Return ONLY valid JSON with exactly three fields: {"name": "...", "description": "...", "cost": "..."}
 2. "name" is a short activity title (3-6 words, no markdown)
-3. "description" is 1-2 plain prose sentences describing what to do — no markdown, no URLs, no bullet points
+3. "description" is 1-2 plain prose sentences describing what to do — no markdown, no URLs, no bullet points. "cost" is the NEW activity's price per person, the amount alone, in the same style and currency as the current one (or "Free").
 4. The replacement must be GENUINELY different — never a rewording of the activity being replaced.
 5. NEVER suggest something that already appears anywhere in the plan (see "ALREADY IN THE PLAN"). Duplicates are the most common failure — double-check the name and the underlying place/experience against that list before answering.
 6. PREFER pulling from the "ALMOST ADDED / ALTERNATIVES" list when one of those fits the slot — those were vetted for this trip but left out. Only invent something new if none of them fit.
 7. FIT THE DAY: the replacement must suit this time slot (${itemContext}) and flow naturally with the other activities that day — similar or complementary type, in or near the same area, and easy to reach from the activities immediately before and after it (minimize backtracking and long transit).
-8. Respect the traveler's budget, interests, and adventure level, and honor any specific feedback comment.`
+8. The user's request in FEEDBACK comes first and must be clearly satisfied, even when it departs from the trip's general budget or preferences. Otherwise respect the traveler's budget, interests, and adventure level.`
       : `You are a travel itinerary editor. You will be given a single itinerary item and feedback.
 Your job is to provide an updated version of JUST that one item.
 
@@ -168,6 +177,8 @@ RULES:
     let sameDayBlock = '';
     let otherDiningBlock = '';
     let sameSlotActivitiesBlock = '';
+    // Where the stop is, to narrow the new place's map link.
+    let area: string | undefined = tripPreferences.cities?.[0];
 
     if (isStructured) {
       try {
@@ -176,6 +187,7 @@ RULES:
         const periodMatch = itemContext.match(/(Morning|Afternoon|Evening)/i);
         const dayNum = dayMatch ? parseInt(dayMatch[1], 10) : null;
         const day = dayNum != null ? (itin.days ?? []).find((d: any) => d.dayNumber === dayNum) : null;
+        if (day?.location) area = day.location;
 
         if (isDining) {
           // Dining only needs the SAME meal slot's other option (dedup is per-period;
@@ -236,7 +248,7 @@ RULES:
 
     const userPrompt = `CURRENT ITEM (to replace):
 ${itemContent}
-Slot: ${itemContext}
+${itemPrice ? `Current price: ${itemPrice}\n` : ''}Slot: ${itemContext}
 
 ${sameSlotActivitiesBlock ? `THIS MEAL SLOT (pick somewhere convenient to these):
 ${sameSlotActivitiesBlock}
@@ -321,24 +333,24 @@ Provide the updated item (just the line, nothing else):`;
     console.log('Point update raw:', rawText);
 
     if (isStructured) {
-      try {
-        // Strip any markdown code fences the model may have added
-        const jsonText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-        const parsed = JSON.parse(jsonText);
-        const name = (parsed.name || '').trim();
-        const description = (parsed.description || '').trim();
-        if (!name || !description) throw new Error('missing fields');
+      const replacement = parseReplacement(rawText, isDining, area);
+      if (replacement) {
+        // updatedContent keeps name/description for older clients; the
+        // replacement carries the new place's price and link as well.
         return new Response(
-          JSON.stringify({ updatedContent: JSON.stringify({ name, description }), changed: true }),
-          { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
-      } catch {
-        // Fallback: treat as plain description if JSON parse fails
-        return new Response(
-          JSON.stringify({ updatedContent: rawText, changed: rawText !== itemContent }),
+          JSON.stringify({
+            updatedContent: JSON.stringify({ name: replacement.name, description: replacement.description }),
+            replacement,
+            changed: true,
+          }),
           { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
         );
       }
+      // Fallback: treat as plain description if JSON parse fails
+      return new Response(
+        JSON.stringify({ updatedContent: rawText, changed: rawText !== itemContent }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
     }
 
     return new Response(
