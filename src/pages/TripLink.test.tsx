@@ -241,4 +241,60 @@ describe("feedback link page", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Days \(/ }));
     expect(screen.queryByRole("group", { name: /^Your reaction to / })).not.toBeInTheDocument();
   });
+
+  it("adds an idea from whatever was pasted, shows it being read, then what it found, and can take it back", async () => {
+    const pending = { id: "11111111-1111-4111-8111-111111111111", stopId: null, stopName: null, kind: "tiktok", url: "https://vm.tiktok.com/x/", note: "so good", status: "pending", label: "A TikTok", place: null, summary: null, thumbnailUrl: null };
+    const ready = { ...pending, status: "ready", label: "Pastéis de Belém", place: { name: "Pastéis de Belém" }, summary: "custard tarts by the river" };
+    let ideas: unknown[] = [];
+    respond = call => {
+      if (call.body.action === "idea") return { status: 200, body: { ideas: (ideas = [pending]) } };
+      if (call.body.action === "ideas") return { status: 200, body: { ideas: (ideas = [ready]) } };
+      if (call.body.action === "idea_remove") return { status: 200, body: { ideas: (ideas = []) } };
+      return { status: 200, body: view({ name: "Sam" }) };
+    };
+    renderAt(`/t/${TOKEN}`);
+    const card = await screen.findByRole("region", { name: "Your ideas" });
+    expect(within(card).getByText("Got a spot in mind?")).toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("button", { name: /Add/ }));
+    fireEvent.change(within(card).getByLabelText("Your idea"), { target: { value: "so good https://vm.tiktok.com/x/" } });
+    fireEvent.click(within(card).getByRole("button", { name: "Add" }));
+
+    expect(await within(card).findByText("Watching the video…")).toBeInTheDocument();
+    expect(calls.find(c => c.body.action === "idea")!.body).toEqual({ action: "idea", token: TOKEN, text: "so good https://vm.tiktok.com/x/" });
+    // Polls while it's being read, then shows what it found.
+    expect(await within(card).findByText("Pastéis de Belém", {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(within(card).getByText("custard tarts by the river")).toBeInTheDocument();
+    const polls = calls.filter(c => c.body.action === "ideas").length;
+    await new Promise(r => setTimeout(r, 3500));
+    expect(calls.filter(c => c.body.action === "ideas").length).toBe(polls);
+
+    fireEvent.click(within(card).getByRole("button", { name: "Remove Pastéis de Belém" }));
+    await waitFor(() => expect(within(card).queryByText("Pastéis de Belém")).not.toBeInTheDocument());
+    expect(calls.find(c => c.body.action === "idea_remove")!.body).toEqual({ action: "idea_remove", token: TOKEN, ideaId: pending.id });
+    expect(ideas).toEqual([]);
+  }, 15000);
+
+  it("'not for me' asks for something better, sent as an idea for that stop", async () => {
+    respond = call => {
+      if (call.body.action === "react") {
+        return { status: 200, body: { mine: { overall: null, vibes: {}, stops: { [call.body.stopId as string]: { reaction: "not_for_me", reasons: [], note: null } }, ideas: [] }, status: noFeedback().status } };
+      }
+      if (call.body.action === "idea") {
+        return { status: 200, body: { ideas: [{ id: "i1", stopId: call.body.stopId, stopName: "x", kind: "place", url: null, note: null, status: "ready", label: "LX Factory", place: { name: "LX Factory" }, summary: null, thumbnailUrl: null }] } };
+      }
+      return { status: 200, body: view({ name: "Sam" }) };
+    };
+    renderAt(`/t/${TOKEN}`);
+    fireEvent.click(await screen.findByRole("button", { name: /^Days \(/ }));
+    const bar = screen.getAllByRole("group", { name: /^Your reaction to / })[0];
+    fireEvent.click(within(bar).getByRole("button", { name: /Not for me/ }));
+    expect(await screen.findByText(/Got something better\?/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Your idea instead"), { target: { value: "LX Factory" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Add" }).at(-1)!);
+    await waitFor(() => expect(calls.some(c => c.body.action === "idea")).toBe(true));
+    const idea = calls.find(c => c.body.action === "idea")!.body;
+    expect(idea).toMatchObject({ text: "LX Factory", stopId: expect.stringMatching(/^s0/) });
+    expect(idea.stopId).toBe(calls.find(c => c.body.action === "react")!.body.stopId);
+    expect((await screen.findAllByText("LX Factory")).length).toBeGreaterThan(0);
+  });
 });

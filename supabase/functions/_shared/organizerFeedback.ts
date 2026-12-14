@@ -6,15 +6,17 @@
 // action checks ownership first; anyone else gets the same 404 as a trip that
 // doesn't exist.
 
-import type { FeedbackStore, OverallRow, RevisionProposalRow, TripVersionRow } from "./feedbackStore.ts";
+import type { FeedbackStore, InspirationRow, OverallRow, RevisionProposalRow, TripVersionRow } from "./feedbackStore.ts";
 import { cleanSummary, feedbackFingerprint, type FeedbackSummary, type SummaryPerson, summaryPrompt } from "./feedbackSummary.ts";
 import {
   applyChanges, bookAheadDiff, checkNames, cleanRevision, feedbackRefs, publicChangelog, revisionPrompt,
   type RevisionChange,
 } from "./revision.ts";
 import { checkRevision, type LookupPlace } from "./revisionChecks.ts";
+import { ideaExtract, ideaPlace, ideaSourceText, runIdea, toSummaryIdea, type IdeaDeps } from "./inspiration.ts";
 import { latestPublished, type HandlerResult } from "./shareTrip.ts";
 import { tripHeadline } from "./shareLink.ts";
+import { tripDestination } from "./tripLink.ts";
 import { ensureStopIds, listStops, type StopRef } from "./stopIds.ts";
 import { vibeSections } from "./vibeSections.ts";
 
@@ -35,8 +37,13 @@ export interface OrganizerFeedbackDeps {
   /** The revision model call: same contract as `summarize`, a different tool. */
   revise?: Summarize;
   lookupPlace?: LookupPlace;
+  /** Reads friends' ideas that are still pending before a revision. */
+  ideas?: IdeaDeps;
   now?: () => Date;
 }
+
+/** How long a revise waits for pending ideas before going ahead with them as pasted. */
+export const IDEA_WAIT_MS = 25_000;
 
 const fail = (status: number, error: string): HandlerResult => ({ status, body: { error } });
 
@@ -54,11 +61,12 @@ async function load(deps: OrganizerFeedbackDeps, userId: string | null, input: O
   const shown = version === undefined ? current : versions.find(v => v.version_number === version);
   if (!shown) return { error: fail(404, "version_not_found") };
 
-  const [participants, feedback, opens, link] = await Promise.all([
+  const [participants, feedback, opens, link, ideaRows] = await Promise.all([
     deps.store.listParticipants(trip.id),
     deps.store.listVersionFeedback(shown.id),
     deps.store.listLinkOpens(trip.id),
     deps.store.getLiveLink(trip.id, input.variantId),
+    deps.store.listVersionIdeas(shown.id),
   ]);
   const stops = listStops(shown.itinerary);
 
@@ -72,13 +80,14 @@ async function load(deps: OrganizerFeedbackDeps, userId: string | null, input: O
     overall: feedback.overall.find(o => o.participant_id === p.id) ?? null,
     vibes: feedback.vibes.filter(v => v.participant_id === p.id),
     stops: feedback.stops.filter(r => r.participant_id === p.id),
+    ideas: ideaRows.filter(i => i.participant_id === p.id).map(toSummaryIdea),
   }));
 
   const themeOpens = opens.filter(o => o.properties?.variant_id === input.variantId);
   const openedDevices = new Set(themeOpens.map(o => o.properties?.device).filter(d => typeof d === "string"));
   const openedBy = new Set(themeOpens.map(o => o.participant_id).filter((x): x is string => !!x));
 
-  return { trip, versions, current, shown, people, stops, link, openedDevices, openedBy };
+  return { trip, versions, current, shown, people, stops, link, openedDevices, openedBy, ideaRows };
 }
 
 type Loaded = Exclude<Awaited<ReturnType<typeof load>>, { error: HandlerResult }>;
@@ -119,7 +128,29 @@ function tallies({ people, stops, shown }: Loaded) {
   return { sentiments, vibes, stops: stopList };
 }
 
-const hasAnything = (p: SummaryPerson) => !!p.overall || p.vibes.length > 0 || p.stops.length > 0;
+const hasAnything = (p: SummaryPerson) => !!p.overall || p.vibes.length > 0 || p.stops.length > 0 || (p.ideas?.length ?? 0) > 0;
+
+/** An idea as the organizer sees it: with who sent it (rule 1: the organizer sees names). */
+function ideaView(row: InspirationRow, people: { id: string; name: string }[], stops: StopRef[]) {
+  const place = ideaPlace(row);
+  const ex = ideaExtract(row);
+  const stop = row.stop_id ? stops.find(s => s.id === row.stop_id) : null;
+  return {
+    id: row.id,
+    by: people.find(p => p.id === row.participant_id)?.name ?? "",
+    source: row.kind,
+    sourceText: ideaSourceText(row.kind),
+    url: row.url,
+    label: toSummaryIdea(row).label,
+    note: row.note,
+    status: row.status,
+    summary: typeof ex.summary === "string" ? ex.summary : null,
+    thumbnailUrl: typeof ex.thumbnailUrl === "string" && /^https:\/\//.test(ex.thumbnailUrl) ? ex.thumbnailUrl : null,
+    place: place ? { name: place.name, kind: place.kind ?? null, lat: place.lat ?? null, lng: place.lng ?? null } : null,
+    stop: stop ? { id: stop.id, name: stop.name, dayNumber: stop.dayNumber } : row.stop_id ? { id: row.stop_id, name: null, dayNumber: null } : null,
+    at: row.created_at,
+  };
+}
 
 type Json = Record<string, unknown>;
 const isObj = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -169,9 +200,21 @@ export async function handleOrganizerFeedback(
   userId: string | null,
   input: OrganizerFeedbackInput,
 ): Promise<HandlerResult> {
-  const loaded = await load(deps, userId, input);
+  let loaded = await load(deps, userId, input);
   if ("error" in loaded) return loaded.error!;
-  const { trip, versions, current, shown, people, stops, link, openedDevices, openedBy } = loaded;
+
+  // Before a revision, finish reading any idea still pending (its background
+  // run may have been dropped), for up to IDEA_WAIT_MS; the rest go in as pasted.
+  const pendingIdeas = loaded.ideaRows.filter(i => i.status === "pending");
+  if (input.action === "revise" && deps.ideas && pendingIdeas.length) {
+    const destination = tripDestination(loaded.trip.preferences, loaded.current.itinerary);
+    const runs = Promise.all(pendingIdeas.map(row => runIdea(deps.store, row, destination, deps.ideas!)));
+    await Promise.race([runs, new Promise(resolve => setTimeout(resolve, IDEA_WAIT_MS))]);
+    const again = await load(deps, userId, input);
+    if ("error" in again) return again.error!;
+    loaded = again;
+  }
+  const { trip, versions, current, shown, people, stops, link, openedDevices, openedBy, ideaRows } = loaded;
   const withFeedback = people.filter(hasAnything);
   const fingerprint = await feedbackFingerprint(withFeedback);
 
@@ -243,6 +286,7 @@ export async function handleOrganizerFeedback(
           .filter(Boolean),
       })),
       tallies: tallies(loaded),
+      ideas: ideaRows.map(r => ideaView(r, people, stops)),
       summary: cached ?? null,
       hasFeedback: withFeedback.length > 0,
       proposal: pending?.status === "pending" ? proposalView(pending, withFeedback, stops) : null,

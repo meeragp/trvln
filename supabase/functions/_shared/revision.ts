@@ -12,7 +12,7 @@
 // published) is checked for participant names after generation: see
 // `namedIn` and `checkNames`.
 
-import { type SummaryPerson, vibeText } from "./feedbackSummary.ts";
+import { ideaLine, type SummaryPerson, vibeText } from "./feedbackSummary.ts";
 import { listStops, mintStopId, type StopRef } from "./stopIds.ts";
 
 type Json = Record<string, unknown>;
@@ -119,6 +119,21 @@ export function feedbackRefs(people: SummaryPerson[], stops: StopRef[]): Map<str
       if (r.note) add(`note:${++note}`, `Note on ${stop.name}: ${quote(r.note)}`, p.name);
     }
   }
+  // Ideas: one ref per place (or link), counting everyone who suggested it,
+  // and per stop it was suggested for.
+  const ideaKeys = new Map<string, string>();
+  for (const p of people) {
+    for (const i of p.ideas ?? []) {
+      const stop = i.stopId ? byStop.get(i.stopId) : null;
+      const group = `${i.key}|${stop?.id ?? ""}`;
+      let key = ideaKeys.get(group);
+      if (!key) ideaKeys.set(group, key = `idea:${ideaKeys.size + 1}`);
+      // Two people sending the same place count once each, not once per paste.
+      if (refs.get(key)?.names.includes(p.name)) continue;
+      add(key, `${stop ? `Instead of ${stop.name} (${where(stop)})` : "For the trip"}: ${ideaLine(i)}`, p.name);
+      if (i.note) add(`note:${++note}`, `Note on the idea ${i.label}: ${quote(i.note)}`, p.name);
+    }
+  }
   return refs;
 }
 
@@ -183,6 +198,7 @@ export function feedbackDigestForRevision(people: SummaryPerson[], stops: StopRe
       const why = reaction === "not_for_me" ? Object.entries(reasons.get(id) ?? {}).map(([w, c]) => `${REASON_LABEL[w] ?? w} ${c}`).join(", ") : "";
       return `${r.label}: ${r.count}${why ? `. Reasons: ${why}` : ""}`;
     }),
+    ...section("Ideas friends suggested (places to swap in or add):", "idea:", (_, r) => `${r.label}: suggested by ${r.count}`),
     ...section("Notes:", "note:", (_, r) => r.label),
   ].join("\n");
 }
@@ -277,6 +293,7 @@ export function revisionPrompt(args: {
     "- Stop reactions pick the specific stops. Several \"not for me\" on a stop makes it the one to change. Read the reasons: timing usually means move it; too pricey or not my vibe means swap it; been there means swap it. Don't touch stops people loved.",
     "- When vibes conflict (some want more nightlife, some less), blend first: both, at different times (one late night, early nights otherwise). Go with the majority only when blending doesn't work.",
     "- Food & drink in the vibe check is about casual vs special meals, not how many meals.",
+    "- Ideas are real places friends suggested. When a change needs something new, reach for an idea first if it fits the day, the area and the feedback. An idea on a stop is a suggested replacement for that stop. Use the idea's place name for new_stop and cite its [idea:] key. Don't add an idea that pushes out a stop people loved.",
     "- Only change what the feedback asks for. Leave everything else alone.",
     "",
     "Change types:",

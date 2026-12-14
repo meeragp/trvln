@@ -1,7 +1,10 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { supabaseFeedbackStore } from "../_shared/feedbackStore.ts";
+import { liveIdeaDeps } from "../_shared/ideaServices.ts";
+import { IDEA_NOTE_MAX, IDEA_TEXT_MAX } from "../_shared/inspiration.ts";
 import { hashDeviceToken, isDeviceToken } from "../_shared/shareLink.ts";
 import { handleTripLink } from "../_shared/tripLink.ts";
 
@@ -33,7 +36,19 @@ const RequestSchema = z.discriminatedUnion("action", [
     action: z.literal("react"), token: Token, stopId: z.string().max(40), reaction: z.string().max(40).nullable(),
     reasons: z.array(z.string().max(40)).max(10).optional(), note: z.string().max(2000).nullable().optional(),
   }),
+  // Ideas: anything pasted (a link, a sentence with a link, a place's name); read in the handler.
+  z.object({
+    action: z.literal("idea"), token: Token, text: z.string().max(IDEA_TEXT_MAX * 4),
+    note: z.string().max(IDEA_NOTE_MAX * 4).nullable().optional(), stopId: z.string().max(40).nullable().optional(),
+  }),
+  z.object({ action: z.literal("idea_remove"), token: Token, ideaId: z.string().uuid() }),
+  z.object({ action: z.literal("ideas"), token: Token }),
 ]);
+
+// Reading an idea (a video, a page, a model call) outlives the response: the
+// page shows it as pending and polls.
+const waitUntil = (p: Promise<unknown>) =>
+  (globalThis as { EdgeRuntime?: { waitUntil: (p: Promise<unknown>) => void } }).EdgeRuntime?.waitUntil(p);
 
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
@@ -48,7 +63,19 @@ serve(async (req) => {
     if (!parsed.success) return json(400, { error: "invalid_input" });
     const device = req.headers.get("x-device-token");
     const deviceHash = isDeviceToken(device) ? await hashDeviceToken(device) : null;
-    const result = await handleTripLink({ store: supabaseFeedbackStore(supabaseAdmin) }, deviceHash, parsed.data);
+    const costs = new CostTracker();
+    const work: Promise<unknown>[] = [];
+    const result = await handleTripLink({
+      store: supabaseFeedbackStore(supabaseAdmin),
+      ideas: liveIdeaDeps(costs),
+      background: p => { work.push(p.catch(e => console.error("[trip-link] idea run failed:", e instanceof Error ? e.message : e))); },
+    }, deviceHash, parsed.data);
+    if (work.length) {
+      const done = Promise.all(work).then(() => persistCost(costs, { function_name: "trip-link", mode: "idea" }));
+      // Without EdgeRuntime (local serve), finish before answering.
+      if (!(globalThis as { EdgeRuntime?: unknown }).EdgeRuntime) await done;
+      else waitUntil(done);
+    }
     return json(result.status, result.body);
   } catch (e) {
     console.error("[trip-link] failed:", e instanceof Error ? e.message : e);

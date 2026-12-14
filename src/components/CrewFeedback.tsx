@@ -3,10 +3,10 @@ import { AlertCircle, ArrowRightLeft, Check, Clock, Loader2, MapPin, MoveRight, 
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { REACTION_OPTIONS, REASON_OPTIONS, SENTIMENT_OPTIONS, VIBE_LABELS } from "@/lib/feedbackLabels";
+import { IDEA_SOURCES, REACTION_OPTIONS, REASON_OPTIONS, SENTIMENT_OPTIONS, VIBE_LABELS } from "@/lib/feedbackLabels";
 import {
   crewFeedback, crewSummary, decideChange, publishRevision, reviseTheme,
-  type ChangeType, type CrewFeedback as CrewFeedbackData, type CrewPerson, type CrewSummary, type Proposal,
+  type ChangeType, type CrewFeedback as CrewFeedbackData, type CrewIdea, type CrewPerson, type CrewSummary, type Proposal,
   type ProposedChange, type Published, type VibeDirection, type VibeKey,
 } from "@/lib/groupFeedback";
 
@@ -126,6 +126,7 @@ export function CrewFeedbackBody({ tripId, variantId, themeLabel, onPublished }:
                 />
               )}
               <Tallies data={load.data} />
+              {(load.data.ideas?.length ?? 0) > 0 && <Ideas ideas={load.data.ideas!} />}
             </>
           )}
           {load.data.people.length > 0 && <People people={load.data.people} />}
@@ -560,6 +561,58 @@ function Tallies({ data }: { data: CrewFeedbackData }) {
         </section>
       )}
     </>
+  );
+}
+
+// Ideas friends sent, grouped by place (and the stop they'd replace), so two
+// people sending the same spot read as one idea with two backers.
+function Ideas({ ideas }: { ideas: CrewIdea[] }) {
+  const groups = new Map<string, CrewIdea[]>();
+  for (const i of ideas) {
+    const key = `${(i.place?.name ?? i.label).toLowerCase()}|${i.stop?.id ?? ""}`;
+    groups.set(key, [...(groups.get(key) ?? []), i]);
+  }
+  return (
+    <section>
+      <SectionTitle>Ideas from the group</SectionTitle>
+      <ul className="divide-y divide-border rounded-2xl border border-border">
+        {[...groups.values()].map(group => {
+          const first = group[0];
+          const thumb = group.find(i => i.thumbnailUrl)?.thumbnailUrl ?? null;
+          const where = first.stop
+            ? `Instead of ${first.stop.name ?? "a stop"}${first.stop.dayNumber ? ` · Day ${first.stop.dayNumber}` : ""}`
+            : "For the trip";
+          return (
+            <li key={first.id} className="flex gap-3 px-4 py-3">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted text-lg" aria-hidden>
+                {thumb ? <img src={thumb} alt="" className="h-full w-full object-cover" /> : IDEA_SOURCES[first.source].emoji}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-foreground">
+                  {first.status === "pending" && first.source !== "place" ? IDEA_SOURCES[first.source].reading : first.place?.name ?? first.label}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {where}{first.summary ? ` · ${first.summary}` : ""}
+                </p>
+                <ul className="mt-1.5 space-y-1">
+                  {group.map(i => (
+                    <li key={i.id} className="text-xs text-foreground">
+                      <span className="font-semibold">{i.by}</span>
+                      <span className="text-muted-foreground"> · </span>
+                      {i.url && /^https?:\/\//.test(i.url)
+                        ? <a href={i.url} target="_blank" rel="noopener noreferrer nofollow" className="underline underline-offset-2">{IDEA_SOURCES[i.source].name}</a>
+                        : <span className="text-muted-foreground">typed it in</span>}
+                      {i.status === "error" && <span className="text-muted-foreground"> (couldn't read it)</span>}
+                      {i.note && <span className="block italic text-muted-foreground">"{i.note}"</span>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 

@@ -1,4 +1,4 @@
-import type { ReactionReason, Reaction, Sentiment, VibeDirection, VibeKey } from "@/lib/groupFeedback";
+import type { IdeaKind, ReactionReason, Reaction, Sentiment, VibeDirection, VibeKey } from "@/lib/groupFeedback";
 
 // Wording for group feedback, shared by the friend's page and the organizer's
 // view so both say the same thing.
@@ -49,3 +49,12 @@ export const REASON_OPTIONS: { value: ReactionReason; label: string }[] = [
   { value: "been_there", label: "Been there" },
 ];
 
+
+/** How each kind of idea shows: an icon, and what's happening while it's read. */
+export const IDEA_SOURCES: Record<IdeaKind, { emoji: string; name: string; reading: string }> = {
+  tiktok: { emoji: "🎵", name: "TikTok", reading: "Watching the video…" },
+  instagram: { emoji: "📸", name: "Instagram", reading: "Watching the post…" },
+  maps: { emoji: "📍", name: "Google Maps", reading: "Finding the pin…" },
+  link: { emoji: "🔗", name: "Link", reading: "Reading the page…" },
+  place: { emoji: "📍", name: "Place", reading: "Looking it up…" },
+};

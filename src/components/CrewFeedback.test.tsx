@@ -90,6 +90,38 @@ describe("crew's take (organizer)", () => {
     expect(screen.getByText("Opened the link").previousSibling).toHaveTextContent("9");
   });
 
+  it("ideas: grouped by place with who sent each, a link to the source, and the stop it would replace", async () => {
+    const idea = (id: string, by: string, extra: Record<string, unknown>) => ({
+      id, by, url: null, note: null, status: "ready", summary: null, thumbnailUrl: null, place: null, stop: null, at: "", ...extra,
+    });
+    const ideas = [
+      idea("i1", "Sam", {
+        source: "tiktok", sourceText: "a TikTok", url: "https://vm.tiktok.com/x/", label: "Pastéis de Belém", note: "so good",
+        summary: "custard tarts by the river", place: { name: "Pastéis de Belém", kind: "restaurant", lat: 1, lng: 2 },
+        stop: { id: "s9", name: "Time Out Market", dayNumber: 1 },
+      }),
+      idea("i2", "Priya", {
+        source: "place", sourceText: "typed in", label: "Pastéis de Belém",
+        place: { name: "Pastéis de Belém", kind: null, lat: 1, lng: 2 }, stop: { id: "s9", name: "Time Out Market", dayNumber: 1 },
+      }),
+      idea("i3", "Leo", { source: "link", sourceText: "a web page", url: "javascript:alert(1)", label: "Rooftop bars", status: "error" }),
+    ];
+    respond = c => ({ status: 200, body: c.body.action === "get" ? { ...data(3, 1), ideas } : { summary: SUMMARY } });
+    open();
+    const section = (await screen.findByText("Ideas from the group")).closest("section")!;
+    const groups = within(section).getAllByRole("listitem").filter(li => li.parentElement?.parentElement === section);
+    expect(groups).toHaveLength(2);
+    expect(within(groups[0]).getByText("Pastéis de Belém")).toBeInTheDocument();
+    expect(within(groups[0]).getByText("Instead of Time Out Market · Day 1 · custard tarts by the river")).toBeInTheDocument();
+    expect(within(groups[0]).getByText("Sam")).toBeInTheDocument();
+    expect(within(groups[0]).getByText("Priya")).toBeInTheDocument();
+    expect(within(groups[0]).getByRole("link", { name: "TikTok" })).toHaveAttribute("href", "https://vm.tiktok.com/x/");
+    expect(within(groups[0]).getByText('"so good"')).toBeInTheDocument();
+    // A link that isn't http(s) is never made clickable.
+    expect(within(groups[1]).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(groups[1]).getByText("(couldn't read it)")).toBeInTheDocument();
+  });
+
   it("a cached summary shows at once", async () => {
     respond = c => (c.body.action === "get"
       ? { status: 200, body: { ...data(1, 1), summary: SUMMARY } }

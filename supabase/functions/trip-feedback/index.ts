@@ -5,9 +5,11 @@ import { supabaseFeedbackStore } from "../_shared/feedbackStore.ts";
 import { handleOrganizerFeedback, type Summarize } from "../_shared/organizerFeedback.ts";
 import { SUMMARY_TOOL } from "../_shared/feedbackSummary.ts";
 import { REVISION_TOOL } from "../_shared/revision.ts";
-import type { LookupPlace, OpeningPeriod } from "../_shared/revisionChecks.ts";
+import type { LookupPlace } from "../_shared/revisionChecks.ts";
 import { scaleTokens, sonnetModel, sonnetProfile } from "../_shared/anthropic.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
+import { liveIdeaDeps } from "../_shared/ideaServices.ts";
+import { placesSearch } from "../_shared/placesSearch.ts";
 
 // The organizer's view of a shared theme's feedback, the AI summary of it,
 // and "Revise with feedback" (propose, decide, publish). Owner only. All logic, and the ownership check, is in
@@ -107,41 +109,8 @@ const revise = toolCall(REVISION_TOOL, { phase: "feedback_revision", maxTokens: 
 
 // Where a new or moved stop is, and when it's open: one Places text search
 // per stop, counted on the request's cost tracker.
-const placesLookup = (costs: CostTracker): LookupPlace => async (query) => {
-  const apiKey = Deno.env.get("GOOGLE_PLACES_API_KEY")?.trim();
-  if (!apiKey) return null;
-  try {
-    const response = await fetch("https://places.googleapis.com/v1/places:searchText", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Goog-Api-Key": apiKey,
-        "X-Goog-FieldMask": "places.id,places.location,places.regularOpeningHours.periods",
-      },
-      body: JSON.stringify({ textQuery: query, pageSize: 1 }),
-      signal: AbortSignal.timeout(5_000),
-    });
-    costs.addGooglePlaces("revision_places", 1);
-    if (!response.ok) {
-      console.error(`[trip-feedback] places ${response.status} for "${query}"`);
-      return null;
-    }
-    const data = await response.json();
-    const place = Array.isArray(data.places) ? data.places[0] : null;
-    if (!place) return null;
-    const lat = place.location?.latitude;
-    const lng = place.location?.longitude;
-    const periods = place.regularOpeningHours?.periods;
-    return {
-      location: typeof lat === "number" && typeof lng === "number" ? { lat, lng } : null,
-      ...(typeof place.id === "string" ? { placeId: place.id } : {}),
-      hours: Array.isArray(periods) && periods.length ? periods as OpeningPeriod[] : null,
-    };
-  } catch (e) {
-    console.error(`[trip-feedback] places lookup failed for "${query}":`, e instanceof Error ? e.message : e);
-    return null;
-  }
-};
+const placesLookup = (costs: CostTracker): LookupPlace =>
+  placesSearch(costs, { phase: "revision_places", hours: true, logTag: "trip-feedback" }) as LookupPlace;
 
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
@@ -157,7 +126,11 @@ serve(async (req) => {
     const userId = await resolveUserId(req);
     const places = new CostTracker();
     const result = await handleOrganizerFeedback(
-      { store: supabaseFeedbackStore(supabaseAdmin), summarize, revise, lookupPlace: placesLookup(places) },
+      {
+        store: supabaseFeedbackStore(supabaseAdmin), summarize, revise, lookupPlace: placesLookup(places),
+        // A revise first finishes reading friends' ideas that are still pending.
+        ideas: liveIdeaDeps(places),
+      },
       userId,
       parsed.data,
     );
