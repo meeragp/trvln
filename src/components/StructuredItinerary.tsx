@@ -445,9 +445,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
         className={cn(
           "group bg-card border rounded-2xl p-4 transition-all scroll-mt-24",
           activeStopKey === key && "ring-2 ring-primary/40",
-          fb.vote === 'down' && !fb.updatedDescription && "border-destructive/30 bg-destructive-soft",
-          fb.updatedDescription && "border-success/30 bg-success-soft",
-          fb.vote !== 'down' && !fb.updatedDescription && "border-border/60"
+          fb.updatedDescription ? "border-success/30 bg-success-soft" : "border-border/60"
         )}
       >
         {/* Header row */}
