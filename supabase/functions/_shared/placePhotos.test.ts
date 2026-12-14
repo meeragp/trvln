@@ -1,6 +1,6 @@
 import { deepStrictEqual as assertEquals, ok as assert } from "node:assert/strict";
 import { CostTracker } from "./costs.ts";
-import { findPlacePhotos, namesMatch, pickPhoto, pickPlace, placeVerdict, toPlacePhoto, type PlaceSearchTrace } from "./placePhotos.ts";
+import { assignPhotos, findPlacePhotos, namesMatch, rankPhotos, pickPhoto, pickPlace, placeVerdict, toPlacePhoto, type PlaceSearchTrace } from "./placePhotos.ts";
 
 const photo = (id: string, w = 1600, h = 1000, by = "Ana") => ({
   name: `places/P/photos/${id}`,
@@ -142,7 +142,7 @@ Deno.test("findPlacePhotos: searches again for attractions only when only a road
     const body = JSON.parse(init.body as string);
     bodies.push(body);
     const places = body.includedType === "tourist_attraction"
-      ? [{ id: "park", displayName: { text: "Valle de la Luna" }, primaryType: "tourist_attraction", types: ["tourist_attraction"], photos: [photo("v")] }]
+      ? [{ id: "park", displayName: { text: "Valley of the Moon" }, primaryType: "tourist_attraction", types: ["tourist_attraction"], photos: [photo("v")] }]
       : [{ id: "road", displayName: { text: "Valle de La Luna" }, types: ["route"], photos: [] }];
     return Promise.resolve(new Response(JSON.stringify({ places })));
   }) as typeof fetch;
@@ -154,7 +154,7 @@ Deno.test("findPlacePhotos: searches again for attractions only when only a road
     assertEquals(bodies.length, 2);
     assertEquals(bodies[0].includedType, undefined);
     assertEquals([bodies[1].includedType, bodies[1].strictTypeFiltering], ["tourist_attraction", true]);
-    assertEquals(traces.map(t => t.picked), [null, "Valle de la Luna"]);
+    assertEquals(traces.map(t => t.picked), [null, "Valley of the Moon"]);
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -171,4 +171,34 @@ Deno.test("findPlacePhotos: a failed search is not searched again", async () => 
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+Deno.test("findPlacePhotos: the attractions-only search does not take an attraction of another name", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = ((_url: string, init: RequestInit) => {
+    const body = JSON.parse(init.body as string);
+    const places = body.includedType
+      ? [{ id: "other", displayName: { text: "Plaza de Armas" }, primaryType: "tourist_attraction", types: ["tourist_attraction"], photos: [photo("o")] }]
+      : [];
+    return Promise.resolve(new Response(JSON.stringify({ places })));
+  }) as typeof fetch;
+  try {
+    const q = "New Year's Eve seafood dinner, Puerto Natales, Chile";
+    const out = await findPlacePhotos([q], { apiKey: "k", deadline: Date.now() + 5_000 });
+    assertEquals(out.get(q), null);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+Deno.test("rankPhotos: landscape photos first, then the rest, in Google's order", () => {
+  const ranked = rankPhotos([photo("tall1", 800, 1200), photo("wide1"), photo("tall2", 800, 1200), photo("wide2")]);
+  assertEquals(ranked.map(p => (p.name as string).split("/").pop()), ["wide1", "wide2", "tall1", "tall2"]);
+});
+
+Deno.test("assignPhotos: moments and days at one place get different photos of it", () => {
+  const p = (id: string) => ({ name: `places/L/photos/${id}`, placeId: "L", attributions: [] });
+  const sets = new Map([["Valle de la Luna", [p("a"), p("b")]], ["El Tatio", [p("t")]]]);
+  const out = assignPhotos(["Valle de la Luna", "El Tatio", null, "Valle de la Luna", "El Tatio", "Valle de la Luna"], sets);
+  assertEquals(out.map(x => x?.name.split("/").pop() ?? null), ["a", "t", null, "b", "t", "a"]);
 });

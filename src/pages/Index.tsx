@@ -27,7 +27,7 @@ import { toast } from "@/hooks/use-toast";
 import type { ItineraryData, PlacePhoto } from "@/types/itinerary";
 import { parseStructuredItinerary, stripPlanningSection, buildEditableItinerary, mergeEditedItinerary } from "@/lib/itineraryEdit";
 import { applyStayPages, fetchStayPages, staysToLookUp, type FoundStayPages } from "@/lib/stayPagesLookup";
-import { applyTripPictures, buildPicturesRequest, coverOption, fetchTripCovers, fetchTripPictures, needsCover, needsPictures } from "@/lib/tripPictures";
+import { applyTripPictures, buildPicturesRequest, coverKey, coverOption, fetchTripCovers, fetchTripPictures, needsCover, needsPictures } from "@/lib/tripPictures";
 import type { Json } from "@/integrations/supabase/types";
 import {
   changedFields, fillFromReading, mergeReadings, readingTargets, syncNotePlaces,
@@ -84,7 +84,7 @@ export type ItineraryVariant = {
   // place before its itinerary is written (see lib/tripPictures.ts). Kept
   // once found, so the card does not change photo when the trip is written;
   // a null photo means it was looked up and nothing fit.
-  cover?: { photo: PlacePhoto | null };
+  cover?: { for?: string; photo: PlacePhoto | null };
 };
 
 type IdentifiedDestination = {
@@ -1436,21 +1436,27 @@ const Index = () => {
   // waiting for its itinerary: one lookup for every option still without one.
   // An option is asked about once per session; a failed lookup is tried again
   // on the next visit.
+  // Asked-about options are remembered by id and what the cover is found
+  // from, since ids repeat across trips, and an answer lands only on the
+  // option it was asked for: another trip opened meanwhile keeps its own.
   const coversAskedRef = useRef(new Set<string>());
   useEffect(() => {
-    const options = itineraries
-      .filter(v => needsCover(v) && !coversAskedRef.current.has(v.id))
+    const asked = (v: ItineraryVariant) => `${v.id}\u0000${coverKey(v)}`;
+    const pending = itineraries.filter(v => needsCover(v) && !coversAskedRef.current.has(asked(v)));
+    const options = pending
       .map(v => coverOption(v, preferences.cities[0] ?? ''))
       .filter((o): o is NonNullable<typeof o> => !!o);
     if (options.length === 0) return;
-    for (const o of options) coversAskedRef.current.add(o.id);
+    const keyById = new Map(pending.map(v => [v.id, coverKey(v)]));
+    for (const v of pending) coversAskedRef.current.add(asked(v));
     void (async () => {
       const found = await fetchTripCovers(options, await getHeaders());
       if (!found) return;
       setItineraries(prev => prev.map(it => {
-        if (!found.has(it.id) || it.cover) return it;
+        const key = keyById.get(it.id);
+        if (!found.has(it.id) || key !== coverKey(it) || !needsCover(it)) return it;
         stayPagesUnsavedRef.current = true;
-        return { ...it, cover: { photo: found.get(it.id) ?? null } };
+        return { ...it, cover: { for: key, photo: found.get(it.id) ?? null } };
       }));
     })();
   }, [itineraries, preferences.cities, getHeaders]);

@@ -4,7 +4,7 @@ import { mergeEditedItinerary, buildEditableItinerary } from "@/lib/itineraryEdi
 import {
   applyTripPictures, buildPicturesRequest, coverPhoto, dayPictureFor, momentsFor, needsPictures,
   photoSrc, readPicturesResponse, type PicturesResponse,
-  coverOption, needsCover, variantCover,
+  coverKey, coverOption, needsCover, variantCover, PICTURES_VERSION,
 } from "@/lib/tripPictures";
 import type { PlacePhoto } from "@/types/itinerary";
 
@@ -120,12 +120,37 @@ describe("trip option covers", () => {
 
   it("keeps a looked-up cover first, even once the trip has its own photos", () => {
     const own = photo("own");
-    const withMoments = makeItinerary();
-    const looked = { ...variant, cover: { photo: own } };
+    const looked = { ...variant, cover: { for: coverKey(variant), photo: own } };
     expect(variantCover(looked)).toBe(own);
     expect(needsCover(looked)).toBe(false);
     // Looked up and nothing fit: not asked again.
-    expect(needsCover({ ...variant, cover: { photo: null } })).toBe(false);
-    expect(variantCover({ ...variant, cover: { photo: null }, structuredData: withMoments })).toBeNull();
+    const none = { ...variant, cover: { for: coverKey(variant), photo: null } };
+    expect(needsCover(none)).toBe(false);
+    expect(variantCover(none)).toBeNull();
+  });
+
+  it("ignores a cover found for another option with the same id", () => {
+    const other = { ...variant, cover: { for: coverKey({ name: "High Desert Haven" }), photo: photo("wrong") } };
+    expect(variantCover(other)).toBeNull();
+    expect(needsCover(other)).toBe(true);
+    // Covers saved before they were marked count as another option's.
+    expect(needsCover({ ...variant, cover: { photo: photo("old") } })).toBe(true);
+  });
+});
+
+describe("pictures made the old way", () => {
+  it("are not shown and are looked up again", () => {
+    const data = makeItinerary();
+    const request = buildPicturesRequest(data);
+    const fresh = applyTripPictures(data, request, {
+      moments: request.highlights.map(h => ({ title: h, photo: photo("m") })),
+      days: request.days.map(d => ({ dayNumber: d.dayNumber, photo: photo(`d${d.dayNumber}`) })),
+    });
+    expect(fresh.pictures?.version).toBe(PICTURES_VERSION);
+    expect(needsPictures(fresh)).toBe(false);
+    const old = { ...fresh, pictures: { ...fresh.pictures!, version: undefined } };
+    expect(momentsFor(old)).toBeNull();
+    expect(coverPhoto(old)).toBeNull();
+    expect(needsPictures(old)).toBe(true);
   });
 });
