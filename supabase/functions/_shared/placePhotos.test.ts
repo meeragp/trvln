@@ -1,6 +1,6 @@
 import { deepStrictEqual as assertEquals, ok as assert } from "node:assert/strict";
 import { CostTracker } from "./costs.ts";
-import { findPlacePhotos, namesMatch, pickPhoto, pickPlace, toPlacePhoto } from "./placePhotos.ts";
+import { findPlacePhotos, namesMatch, pickPhoto, pickPlace, placeVerdict, toPlacePhoto, type PlaceSearchTrace } from "./placePhotos.ts";
 
 const photo = (id: string, w = 1600, h = 1000, by = "Ana") => ({
   name: `places/P/photos/${id}`,
@@ -105,4 +105,31 @@ Deno.test("findPlacePhotos: searches each place once, biased to the trip, and co
 Deno.test("findPlacePhotos: no key, no searches", async () => {
   const out = await findPlacePhotos(["Machu Picchu"], { apiKey: undefined, deadline: Date.now() + 1_000 });
   assertEquals(out.size, 0);
+});
+
+Deno.test("placeVerdict: says why each result is passed over", () => {
+  const q = "Valle de la Luna, San Pedro de Atacama, Chile";
+  assertEquals(placeVerdict({ id: "a", displayName: { text: "Valle de la Luna" }, photos: [] }, 0, q), "no photos");
+  assertEquals(placeVerdict({ id: "b", displayName: { text: "Luna Tours" }, primaryType: "travel_agency", photos: [photo("b")] }, 0, q), "a business");
+  assertEquals(placeVerdict({ id: "c", displayName: { text: "Ruta 23" }, types: ["route"], photos: [photo("c")] }, 1, q), "name does not match");
+  assertEquals(placeVerdict({ id: "d", displayName: { text: "Valle de la Luna" }, types: ["tourist_attraction"], photos: [photo("d")] }, 0, q), "ok");
+});
+
+Deno.test("findPlacePhotos: reports each search when asked to", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (() => Promise.resolve(new Response(JSON.stringify({
+    places: [
+      { id: "shop", displayName: { text: "Valle de la Luna Tours" }, primaryType: "travel_agency", photos: [photo("s")] },
+      { id: "luna", displayName: { text: "Valle de la Luna" }, primaryType: "tourist_attraction", types: ["tourist_attraction"], photos: [photo("l")] },
+    ],
+  })))) as typeof fetch;
+  try {
+    const traces: PlaceSearchTrace[] = [];
+    await findPlacePhotos(["Valle de la Luna, Chile"], { apiKey: "k", deadline: Date.now() + 5_000, trace: t => traces.push(t) });
+    assertEquals(traces.length, 1);
+    assertEquals(traces[0].picked, "Valle de la Luna");
+    assertEquals(traces[0].candidates.map(c => c.verdict), ["a business", "ok"]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

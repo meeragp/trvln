@@ -122,12 +122,16 @@ async function tripMode(trip: typeof DEFAULT_TRIP, out: string) {
   const response = await fetch(`${url}/functions/v1/add-trip-pictures`, {
     method: "POST",
     headers: { "Content-Type": "application/json", apikey: key, Authorization: `Bearer ${key}` },
-    body: JSON.stringify(trip),
+    body: JSON.stringify({ ...trip, debug: true }),
   });
   if (!response.ok) throw new Error(`add-trip-pictures answered ${response.status}: ${await response.text()}`);
   const body = await response.json() as {
     moments: { title: string; effort?: string; photo: PlacePhoto | null }[];
     days: { dayNumber: number; effort?: string; photo: PlacePhoto | null; travel?: { from: string; to: string; mode: string } | null }[];
+    debug?: {
+      places: { for: string; place: string | null }[];
+      searches: { query: string; status: number | string; picked: string | null; candidates: { name: string; primaryType: string | null; types: string[]; photos: number; verdict: string }[] }[];
+    };
   };
   const src = (p: PlacePhoto | null) => p ? `${url}/functions/v1/place-photo?name=${encodeURIComponent(p.name)}&w=800` : null;
   const rows: Row[] = [
@@ -140,6 +144,18 @@ async function tripMode(trip: typeof DEFAULT_TRIP, out: string) {
     })),
   ];
   for (const r of rows) console.log(`${r.photo ? "photo" : "none "}  ${r.label}  —  ${r.detail ?? ""}`);
+  // What each one was searched as, and what Google answered.
+  if (body.debug) {
+    console.log("\nSearched as:");
+    for (const p of body.debug.places) console.log(`  ${p.for}  →  ${p.place ?? "(no place: not searched)"}`);
+    console.log("\nSearches:");
+    for (const sr of body.debug.searches) {
+      console.log(`  "${sr.query}"  [${sr.status}]  picked: ${sr.picked ?? "nothing"}`);
+      for (const c of sr.candidates) {
+        console.log(`      ${c.verdict.padEnd(36)} ${c.name}  (${c.primaryType ?? "-"}; ${c.types.join(", ")}; ${c.photos} photos)`);
+      }
+    }
+  }
   await Deno.writeTextFile(out, sheet(`Trip pictures: ${trip.destination}`, rows));
 }
 
