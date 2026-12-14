@@ -1,5 +1,6 @@
 import { Loader2 } from "lucide-react";
 import type { ItineraryVariant } from "@/pages/Index";
+import { MomentArt } from "@/components/MomentArt";
 import { TripPhoto } from "@/components/TripPhoto";
 import { momentsFor, variantPlace } from "@/lib/tripPictures";
 
@@ -47,7 +48,7 @@ export function TripCompare({ variants, loadingVariants, onOpen, readOnly }: Tri
                       width={400}
                       credit={false}
                       className="h-[72px] w-24 shrink-0 rounded-lg"
-                      fallback={<div className="h-[72px] w-24 shrink-0 rounded-lg bg-accent" />}
+                      fallback={<MomentArt title={m.title} size="sm" className="h-[72px] w-24 shrink-0 rounded-lg" />}
                     />
                     <div className="min-w-0 space-y-0.5">
                       <p className="text-sm font-medium leading-snug text-foreground">{m.title}</p>

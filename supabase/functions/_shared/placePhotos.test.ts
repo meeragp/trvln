@@ -26,6 +26,17 @@ Deno.test("pickPlace: skips businesses named after the sight", () => {
   assertEquals(pickPlace(places, "Valle de la Luna, San Pedro de Atacama, Chile")?.id, "sight");
 });
 
+Deno.test("pickPlace: keeps a sight that also has a ticket office or car park", () => {
+  const park = {
+    id: "luna", displayName: { text: "Valle de la Luna" }, primaryType: "national_park",
+    types: ["national_park", "tourist_information_center", "parking", "tourist_attraction"], photos: [photo("l")],
+  };
+  assertEquals(pickPlace([park], "Valle de la Luna, San Pedro de Atacama, Chile")?.id, "luna");
+  // A business by its main type is still passed over, whatever else it is filed under.
+  const agency = { id: "agency", displayName: { text: "Valle de la Luna Expeditions" }, primaryType: "travel_agency", types: ["travel_agency", "tourist_attraction"], photos: [photo("a")] };
+  assertEquals(pickPlace([agency], "Valle de la Luna, Chile"), null);
+});
+
 Deno.test("pickPlace: trusts Google's top answer under another language's name only when it is a sight", () => {
   const sight = { id: "trains", displayName: { text: "Cementerio de Trenes" }, types: ["tourist_attraction"], photos: [photo("t")] };
   assertEquals(pickPlace([sight], "Train cemetery, Uyuni, Bolivia")?.id, "trains");

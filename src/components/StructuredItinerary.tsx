@@ -1203,7 +1203,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                     width={400}
                     credit={false}
                     className="h-20 w-full"
-                    fallback={<div aria-hidden="true"><DayArt travel={picture?.travel} location={day.location} className="h-20 w-full" /></div>}
+                    fallback={<div aria-hidden="true"><DayArt travel={picture?.travel} title={day.title} location={day.location} className="h-20 w-full" /></div>}
                   />
                   <span className="flex flex-col gap-0.5 px-2.5 pb-2.5 pt-2">
                     <span className="flex items-center gap-1 text-[11px] text-muted-foreground">

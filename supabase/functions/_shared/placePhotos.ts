@@ -96,10 +96,17 @@ export function namesMatch(query: string, displayName: string): boolean {
   return words(displayName).some(w => asked.has(w));
 }
 
+// A business by what it mainly is. A sight whose main type is a sight keeps
+// it even when Google also files it under a business it holds — a park with
+// a ticket office and car park (Valle de la Luna is a tourist information
+// centre and parking too). Without a sight as its main type, any business
+// type counts.
 const isBusiness = (place: Json): boolean => {
+  const primary = typeof place.primaryType === "string" ? place.primaryType : null;
+  if (primary && BUSINESS_TYPES.has(primary)) return true;
+  if (primary && SIGHT_TYPES.has(primary)) return false;
   const types = Array.isArray(place.types) ? place.types : [];
-  const primary = typeof place.primaryType === "string" ? [place.primaryType] : [];
-  return [...types, ...primary].some(t => typeof t === "string" && BUSINESS_TYPES.has(t));
+  return types.some(t => typeof t === "string" && BUSINESS_TYPES.has(t));
 };
 
 const displayNameOf = (place: Json): string => {

@@ -1,5 +1,6 @@
 import { Bus, Car, Footprints, Plane, Ship, TrainFront, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { MomentArt } from "@/components/MomentArt";
 import type { DayPicture, TravelMode } from "@/types/itinerary";
 
 const MODE_ICON: Record<TravelMode, LucideIcon> = {
@@ -26,19 +27,16 @@ const short = (place: string) => place.split(",")[0].trim();
  * The picture for a day without a photo. A travel day is drawn as its
  * journey, in the loading scene's line style: an ink start, a dashed teal
  * route with the vehicle on it, and a marigold dot where the day ends. Any other day
- * without a photo shows the place it is spent in, set in the display face.
+ * without a photo shows what it is for and where, as a moment does.
  */
-export function DayArt({ travel, location, className }: {
+export function DayArt({ travel, title = "", location, className }: {
   travel?: DayPicture["travel"];
+  title?: string;
   location: string;
   className?: string;
 }) {
   if (!travel) {
-    return (
-      <div className={cn("flex items-center justify-center bg-accent px-3 text-center", className)}>
-        <span className="font-display text-lg leading-tight text-foreground line-clamp-2">{short(location) || "Free day"}</span>
-      </div>
-    );
+    return <MomentArt title={title} place={short(location) || "Free day"} size="md" className={className} />;
   }
   const Icon = MODE_ICON[travel.mode];
   const from = short(travel.from);
