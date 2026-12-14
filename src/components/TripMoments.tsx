@@ -1,3 +1,4 @@
+import { MomentArt } from "@/components/MomentArt";
 import { TripPhoto } from "@/components/TripPhoto";
 import type { TripMoment } from "@/types/itinerary";
 
@@ -17,7 +18,7 @@ export function TripMoments({ moments }: { moments: TripMoment[] }) {
         alt={m.title}
         width={width}
         className={`${height} w-full rounded-xl`}
-        fallback={<div className={`${height} w-full rounded-xl bg-accent`} />}
+        fallback={<MomentArt title={m.title} className={`${height} w-full rounded-xl`} />}
       />
       <figcaption className="space-y-0.5">
         <p className="text-sm font-medium leading-snug text-foreground">{m.title}</p>
