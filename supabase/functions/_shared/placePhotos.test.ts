@@ -90,13 +90,14 @@ Deno.test("findPlacePhotos: searches each place once, biased to the trip, and co
       ["Laguna Miscanti, Chile", "Laguna Miscanti, Chile", "Nowhere Special"],
       { apiKey: "k", near: { lat: -23.7, lng: -67.8 }, deadline: Date.now() + 5_000, costs },
     );
-    assertEquals(seen.length, 2);
+    // Nowhere Special finds nothing, so it is searched again for attractions only.
+    assertEquals(seen.map(x => x.query), ["Laguna Miscanti, Chile", "Nowhere Special", "Nowhere Special"]);
     assert(seen[0].mask?.includes("places.photos"));
     assertEquals(seen[0].bias, { circle: { center: { latitude: -23.7, longitude: -67.8 }, radius: 50_000 } });
     assertEquals(out.get("Laguna Miscanti, Chile")?.name, "places/P/photos/p");
     assertEquals(out.get("Nowhere Special"), null);
-    // Two Text Searches at the Pro tier.
-    assertEquals(costs.summary().by_phase.trip_photos, 0.07);
+    // Three Text Searches at the Pro tier.
+    assertEquals(costs.summary().by_phase.trip_photos, 0.105);
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -129,6 +130,44 @@ Deno.test("findPlacePhotos: reports each search when asked to", async () => {
     assertEquals(traces.length, 1);
     assertEquals(traces[0].picked, "Valle de la Luna");
     assertEquals(traces[0].candidates.map(c => c.verdict), ["a business", "ok"]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+Deno.test("findPlacePhotos: searches again for attractions only when only a road comes back", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = ((_url: string, init: RequestInit) => {
+    const body = JSON.parse(init.body as string);
+    bodies.push(body);
+    const places = body.includedType === "tourist_attraction"
+      ? [{ id: "park", displayName: { text: "Valle de la Luna" }, primaryType: "tourist_attraction", types: ["tourist_attraction"], photos: [photo("v")] }]
+      : [{ id: "road", displayName: { text: "Valle de La Luna" }, types: ["route"], photos: [] }];
+    return Promise.resolve(new Response(JSON.stringify({ places })));
+  }) as typeof fetch;
+  try {
+    const traces: PlaceSearchTrace[] = [];
+    const q = "Valle de la Luna, Antofagasta, Chile";
+    const out = await findPlacePhotos([q], { apiKey: "k", deadline: Date.now() + 5_000, trace: t => traces.push(t) });
+    assertEquals(out.get(q)?.placeId, "park");
+    assertEquals(bodies.length, 2);
+    assertEquals(bodies[0].includedType, undefined);
+    assertEquals([bodies[1].includedType, bodies[1].strictTypeFiltering], ["tourist_attraction", true]);
+    assertEquals(traces.map(t => t.picked), [null, "Valle de la Luna"]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+Deno.test("findPlacePhotos: a failed search is not searched again", async () => {
+  let calls = 0;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (() => { calls++; return Promise.resolve(new Response("quota", { status: 429 })); }) as typeof fetch;
+  try {
+    const out = await findPlacePhotos(["El Tatio, Chile"], { apiKey: "k", deadline: Date.now() + 5_000 });
+    assertEquals(out.get("El Tatio, Chile"), null);
+    assertEquals(calls, 1);
   } finally {
     globalThis.fetch = realFetch;
   }
