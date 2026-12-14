@@ -142,7 +142,7 @@ Deno.test("findPlacePhotos: searches again for attractions only when only a road
     const body = JSON.parse(init.body as string);
     bodies.push(body);
     const places = body.includedType === "tourist_attraction"
-      ? [{ id: "park", displayName: { text: "Valle de la Luna" }, primaryType: "tourist_attraction", types: ["tourist_attraction"], photos: [photo("v")] }]
+      ? [{ id: "park", displayName: { text: "Valley of the Moon" }, primaryType: "tourist_attraction", types: ["tourist_attraction"], photos: [photo("v")] }]
       : [{ id: "road", displayName: { text: "Valle de La Luna" }, types: ["route"], photos: [] }];
     return Promise.resolve(new Response(JSON.stringify({ places })));
   }) as typeof fetch;
@@ -154,7 +154,7 @@ Deno.test("findPlacePhotos: searches again for attractions only when only a road
     assertEquals(bodies.length, 2);
     assertEquals(bodies[0].includedType, undefined);
     assertEquals([bodies[1].includedType, bodies[1].strictTypeFiltering], ["tourist_attraction", true]);
-    assertEquals(traces.map(t => t.picked), [null, "Valle de la Luna"]);
+    assertEquals(traces.map(t => t.picked), [null, "Valley of the Moon"]);
   } finally {
     globalThis.fetch = realFetch;
   }

@@ -14,8 +14,10 @@ const MAX_MOMENTS = 5;
 // Raised when the server picks photos better, so pictures made the old way are
 // looked up again. 2: a search limited to attractions no longer takes the top
 // attraction whatever its name, and moments and days at one place get
-// different photos of it.
-export const PICTURES_VERSION = 2;
+// different photos of it. 3: that search again finds a sight Google names in
+// another language ("Valley of the Moon"), once the first search showed the
+// name is a real place.
+export const PICTURES_VERSION = 3;
 
 // Pictures made the current way, or nothing.
 const currentPictures = (data: ItineraryData | undefined): TripPictures | undefined =>

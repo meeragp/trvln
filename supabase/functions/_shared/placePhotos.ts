@@ -227,12 +227,16 @@ export const PHOTO_NAME = /^places\/[A-Za-z0-9_-]{1,300}\/photos\/[A-Za-z0-9_-]{
 const RETRY_TYPE = "tourist_attraction";
 
 /** One Text Search, optionally limited to one type: the place it is plainly
- *  about, or null; undefined when the search itself failed. */
+ *  about (or null), and whether any result bore the searched name;
+ *  undefined when the search itself failed. */
 async function searchPlace(
   query: string,
   apiKey: string,
-  opts: { timeoutMs: number; near?: Coords; includedType?: string; trace?: (t: PlaceSearchTrace) => void },
-): Promise<Json | null | undefined> {
+  opts: {
+    timeoutMs: number; near?: Coords; includedType?: string; trustTopSight: boolean;
+    trace?: (t: PlaceSearchTrace) => void;
+  },
+): Promise<{ place: Json | null; named: boolean } | undefined> {
   const label = opts.includedType ? `${query} [${opts.includedType} only]` : query;
   try {
     const response = await fetch("https://places.googleapis.com/v1/places:searchText", {
@@ -259,11 +263,12 @@ async function searchPlace(
       return undefined;
     }
     const data = await response.json();
-    const trustTopSight = !opts.includedType;
-    const place = pickPlace(data?.places, query, trustTopSight);
-    opts.trace?.(traceOf(label, response.status, data?.places, place, trustTopSight));
+    const place = pickPlace(data?.places, query, opts.trustTopSight);
+    opts.trace?.(traceOf(label, response.status, data?.places, place, opts.trustTopSight));
     if (!place) console.log(`[photos] no plain match for "${label}"`);
-    return place;
+    const named = Array.isArray(data?.places) &&
+      data.places.some((p: unknown) => !!p && typeof p === "object" && namesMatch(query, displayNameOf(p as Json)));
+    return { place, named };
   } catch (error) {
     console.error(`[photos] lookup failed for "${label}":`, error instanceof Error ? error.message : error);
     opts.trace?.({ query: label, status: "error", candidates: [], picked: null });
@@ -284,10 +289,15 @@ export async function findPlacePhoto(
   },
 ): Promise<PlacePhoto[]> {
   opts.onSearch?.();
-  let place = await searchPlace(query, apiKey, opts);
-  if (place === null) {
+  const first = await searchPlace(query, apiKey, { ...opts, trustTopSight: true });
+  let place = first?.place;
+  if (first && !place) {
+    // Every answer of the attractions-only search is a sight, so its top one
+    // is trusted under another name only when the first search showed the
+    // name is a real place (a road or town called "Valle de la Luna", whose
+    // park Google names "Valley of the Moon"); never for a dinner or a show.
     opts.onSearch?.();
-    place = await searchPlace(query, apiKey, { ...opts, includedType: RETRY_TYPE });
+    place = (await searchPlace(query, apiKey, { ...opts, includedType: RETRY_TYPE, trustTopSight: first.named }))?.place;
   }
   if (!place) return [];
   return rankPhotos(place.photos).slice(0, 4)
