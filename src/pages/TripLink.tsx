@@ -8,9 +8,10 @@ import { sanitizeDeep } from "@/lib/share";
 import { isRenderableItinerary } from "@/lib/itineraryEdit";
 import {
   coverInfo, isFeedbackToken, isJoined, joinLink, viewLink,
-  type CoverInfo, type FeedbackState, type JoinedView, type LinkView,
+  type CoverInfo, type FeedbackState, type JoinedView, type LinkView, type MyIdea,
 } from "@/lib/groupFeedback";
 import { StopReactionBar, TakeCard } from "@/components/InviteeFeedback";
+import { IdeasCard, useIdeaPolling } from "@/components/InviteeIdeas";
 import type { LockedNote } from "@/components/StructuredItinerary";
 import type { ItineraryData } from "@/types/itinerary";
 
@@ -92,6 +93,14 @@ export default function TripLink() {
     return () => { document.title = previous; };
   }, [pageTitle]);
 
+  // Your ideas, and polling while any is still being read.
+  const setIdeas = (ideas: MyIdea[]) =>
+    setState(s => (s.status === "ready"
+      ? { ...s, view: { ...s.view, feedback: { ...s.view.feedback, mine: { ...s.view.feedback.mine, ideas: sanitizeDeep(ideas) } } } }
+      : s));
+  const myIdeasNow = state.status === "ready" ? state.view.feedback.mine.ideas ?? [] : [];
+  useIdeaPolling(token ?? "", myIdeasNow, setIdeas);
+
   if (state.status === "loading") {
     return (
       <Shell>
@@ -161,6 +170,10 @@ export default function TripLink() {
               </section>
             )}
 
+            {state.view.feedback.open && (
+              <IdeasCard token={token!} organizer={organizer} ideas={myIdeasNow} onIdeas={setIdeas} />
+            )}
+
             <WhatChanged view={state.view} organizer={organizer} />
 
             <h2 className="px-5 pt-8 pb-3 font-display text-2xl text-foreground">The plan</h2>
@@ -186,6 +199,8 @@ export default function TripLink() {
                       stopName={stop.name}
                       current={state.view.feedback.mine.stops[stop.id]}
                       onChange={setFeedback}
+                      ideas={myIdeasNow}
+                      onIdeas={setIdeas}
                     />
                   ) : undefined}
                 />

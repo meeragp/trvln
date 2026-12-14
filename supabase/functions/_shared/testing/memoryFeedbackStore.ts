@@ -3,7 +3,7 @@
 // the database enforces with unique indexes.
 
 import type {
-  EventInput, FeedbackStore, OverallRow, ParticipantRow, RevisionProposalRow, SavedTripRow, ShareLinkRow,
+  EventInput, FeedbackStore, InspirationRow, OverallRow, ParticipantRow, RevisionProposalRow, SavedTripRow, ShareLinkRow,
   StopReactionRow, TripVersionRow, VibeRow,
 } from "../feedbackStore.ts";
 
@@ -23,6 +23,7 @@ export interface MemoryFeedbackStore extends FeedbackStore {
   stopReactions: StopReactionRow[];
   summaries: { trip_version_id: string; feedback_fingerprint: string; summary: unknown }[];
   proposals: RevisionProposalRow[];
+  ideas: InspirationRow[];
 }
 
 export function memoryFeedbackStore(trips: SavedTripRow[] = []): MemoryFeedbackStore {
@@ -38,6 +39,7 @@ export function memoryFeedbackStore(trips: SavedTripRow[] = []): MemoryFeedbackS
     stopReactions: [],
     summaries: [],
     proposals: [],
+    ideas: [],
 
     getSavedTrip: async tripId => structuredClone(s.trips.find(t => t.id === tripId) ?? null),
     async setSavedTripVariants(tripId, variants) {
@@ -147,6 +149,27 @@ export function memoryFeedbackStore(trips: SavedTripRow[] = []): MemoryFeedbackS
     async updateProposal(pid, patch) {
       const p = s.proposals.find(p => p.id === pid);
       if (p) Object.assign(p, structuredClone(patch), { updated_at: stamp() });
+    },
+
+    async insertIdea(row) {
+      const at = stamp();
+      const idea: InspirationRow = {
+        ...structuredClone(row), id: id("idea"), extracted: null, place: null, status: "pending", error: null, created_at: at, updated_at: at,
+      };
+      s.ideas.push(idea);
+      return structuredClone(idea);
+    },
+    listMyIdeas: async (pid, vid) => structuredClone(s.ideas.filter(i => i.participant_id === pid && i.trip_version_id === vid)),
+    listVersionIdeas: async vid => structuredClone(s.ideas.filter(i => i.trip_version_id === vid)),
+    async updateIdea(iid, patch) {
+      const i = s.ideas.find(i => i.id === iid);
+      if (i) Object.assign(i, structuredClone(patch), { updated_at: stamp() });
+    },
+    async deleteMyIdea(pid, iid) {
+      const at = s.ideas.findIndex(i => i.id === iid && i.participant_id === pid);
+      if (at < 0) return false;
+      s.ideas.splice(at, 1);
+      return true;
     },
 
     async logEvent(event) { s.events.push(structuredClone(event)); },

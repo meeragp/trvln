@@ -68,6 +68,22 @@ export type CrewPerson = {
   stops: { stopId: string; name: string; dayNumber: number; reaction: Reaction; reasons: ReactionReason[]; note: string | null }[];
 };
 
+export type CrewIdea = {
+  id: string;
+  by: string;
+  source: "tiktok" | "instagram" | "maps" | "link" | "place";
+  sourceText: string;
+  url: string | null;
+  label: string;
+  note: string | null;
+  status: "pending" | "ready" | "error";
+  summary: string | null;
+  thumbnailUrl: string | null;
+  place: { name: string; kind: "activity" | "restaurant" | null; lat: number | null; lng: number | null } | null;
+  stop: { id: string; name: string | null; dayNumber: number | null } | null;
+  at: string;
+};
+
 export type CrewFeedback = {
   version: { number: number; isCurrent: boolean; publishedAt: string | null };
   versions: { number: number; publishedAt: string | null }[];
@@ -82,6 +98,8 @@ export type CrewFeedback = {
       love: string[]; fine: string[]; notForMe: string[]; reasons: Partial<Record<ReactionReason, number>>;
     }[];
   };
+  /** Every idea friends sent for this version, with who sent it. */
+  ideas?: CrewIdea[];
   summary: CrewSummary | null;
   hasFeedback: boolean;
   /** The pending "Revise with feedback" proposal on the current version. */
@@ -155,11 +173,31 @@ export type VibeDirection = "more" | "just_right" | "less";
 
 export type StopReaction = { reaction: Reaction; reasons: ReactionReason[]; note: string | null };
 
+export type IdeaKind = "tiktok" | "instagram" | "maps" | "link" | "place";
+export type IdeaStatus = "pending" | "ready" | "error";
+
+/** A place or link this person suggested, for the trip or instead of one stop. */
+export type MyIdea = {
+  id: string;
+  stopId: string | null;
+  stopName: string | null;
+  kind: IdeaKind;
+  url: string | null;
+  note: string | null;
+  status: IdeaStatus;
+  /** The place if it was found, else the page title or what was typed. */
+  label: string;
+  place: { name: string } | null;
+  summary: string | null;
+  thumbnailUrl: string | null;
+};
+
 /** This person's own feedback on the version they're looking at. Never anyone else's. */
 export type MyFeedback = {
   overall: { sentiment: Sentiment; note: string | null } | null;
   vibes: Partial<Record<VibeKey, VibeDirection>>;
   stops: Record<string, StopReaction>;
+  ideas?: MyIdea[];
 };
 
 /** Who has weighed in (first names) out of everyone who has joined. No content. */
@@ -219,6 +257,19 @@ export const sendReaction = (
   reaction: Reaction | null,
   details: { reasons?: ReactionReason[]; note?: string | null } = {},
 ) => post<FeedbackState>("trip-link", { action: "react", token, stopId, reaction, ...details }, inviteeHeaders());
+
+export type IdeasState = { ideas: MyIdea[] };
+
+/** Anything pasted: a TikTok, Instagram or Google Maps link, any link, a sentence with a link, or a place's name. */
+export const addIdea = (token: string, text: string, details: { note?: string | null; stopId?: string | null } = {}) =>
+  post<IdeasState>("trip-link", { action: "idea", token, text, ...details }, inviteeHeaders());
+
+export const removeIdea = (token: string, ideaId: string) =>
+  post<IdeasState>("trip-link", { action: "idea_remove", token, ideaId }, inviteeHeaders());
+
+/** This person's ideas again, while some are still being read. */
+export const myIdeas = (token: string) =>
+  post<IdeasState>("trip-link", { action: "ideas", token }, inviteeHeaders());
 
 export type CoverInfo = { imageUrl: string; attributions: { displayName: string; uri?: string }[] };
 

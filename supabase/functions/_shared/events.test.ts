@@ -85,6 +85,15 @@ Deno.test("each action logs its one event, keyed by trip, version and inviter; n
   await friend({ action: "react", stopId: stopId("Belém Tower"), reaction: null }); // clearing nothing
   expectOnly(logged(), null);
 
+  // inspiration_added: once per new idea; pasting the same one again, an
+  // unusable paste, removing one and polling are not additions.
+  await friend({ action: "idea", text: "Monte Albán" });
+  expectOnly(logged(), "inspiration_added");
+  await friend({ action: "idea", text: "monte albán" });
+  await friend({ action: "idea", text: "!!!" });
+  await friend({ action: "ideas" });
+  expectOnly(logged(), null);
+
   // summary_viewed: once per view of the summary; loading the panel isn't one.
   await organizer({ action: "get" });
   expectOnly(logged(), null);
@@ -114,7 +123,7 @@ Deno.test("each action logs its one event, keyed by trip, version and inviter; n
   strictEqual((await organizer({ action: "publish", proposalId: proposal.id })).status, 409);
   expectOnly(logged(), null);
 
-  // Every one of the 11 fired, and each carries trip, version and inviter.
+  // Every event fired, and each carries trip, version and inviter.
   assertEquals([...new Set(store.events.map(e => e.name))].sort(), [...EVENT_NAMES].sort());
   for (const e of store.events) {
     strictEqual(e.trip_id, "trip-1", e.name);

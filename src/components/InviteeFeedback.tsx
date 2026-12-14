@@ -3,10 +3,11 @@ import { Check, Loader2, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { InsteadIdea } from "@/components/InviteeIdeas";
 import { DIRECTIONS, REACTION_OPTIONS, REASON_OPTIONS, SENTIMENT_OPTIONS, VIBE_LABELS } from "@/lib/feedbackLabels";
 import {
   sendOverall, sendReaction, sendVibes,
-  type FeedbackState, type MyFeedback, type Participation, type Reaction, type ReactionReason,
+  type FeedbackState, type MyFeedback, type MyIdea, type Participation, type Reaction, type ReactionReason,
   type Sentiment, type StopReaction, type VibeDirection, type VibeKey,
 } from "@/lib/groupFeedback";
 
@@ -327,12 +328,15 @@ export function ParticipationLine({ status, you }: { status: Participation; you:
 }
 
 /** Love / Fine / Not for me under a stop. "Not for me" opens reasons and a note. */
-export function StopReactionBar({ token, stopId, stopName, current, onChange }: {
+export function StopReactionBar({ token, stopId, stopName, current, onChange, ideas, onIdeas }: {
   token: string;
   stopId: string;
   stopName: string;
   current: StopReaction | undefined;
   onChange: (next: FeedbackState) => void;
+  /** Your ideas, for "Got something better?" under Not for me. */
+  ideas?: MyIdea[];
+  onIdeas?: (ideas: MyIdea[]) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -433,6 +437,7 @@ export function StopReactionBar({ token, stopId, stopName, current, onChange }: 
             placeholder="Anything else? (optional)"
             className="min-h-[56px] resize-none rounded-xl bg-background text-base"
           />
+          {onIdeas && <InsteadIdea token={token} stopId={stopId} ideas={ideas ?? []} onIdeas={onIdeas} />}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" size="sm" onClick={() => setDetailsOpen(false)}>Later</Button>
             <Button type="button" size="sm" onClick={saveDetails} disabled={busy}>

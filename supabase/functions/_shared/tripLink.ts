@@ -8,8 +8,11 @@
 // in tripLink.test.ts check the payloads.
 
 import type {
-  FeedbackStore, ParticipantRow, Reaction, ReactionReason, Sentiment, ShareLinkRow, TripVersionRow,
+  FeedbackStore, InspirationRow, ParticipantRow, Reaction, ReactionReason, Sentiment, ShareLinkRow, TripVersionRow,
 } from "./feedbackStore.ts";
+import {
+  IDEA_NOTE_MAX, MAX_IDEAS_PER_PERSON, STALE_PENDING_MS, ideaExtract, ideaLabel, ideaPlace, parseIdea, runIdea, type IdeaDeps,
+} from "./inspiration.ts";
 import { cleanDisplayName, publicPreferences, tripHeadline } from "./shareLink.ts";
 import { latestPublished, type HandlerResult } from "./shareTrip.ts";
 import { listStops } from "./stopIds.ts";
@@ -21,7 +24,10 @@ export type TripLinkInput =
   | { action: "preview"; token: string }
   | { action: "overall"; token: string; sentiment: string; note?: string | null }
   | { action: "vibes"; token: string; vibes: Record<string, string> }
-  | { action: "react"; token: string; stopId: string; reaction: string | null; reasons?: string[]; note?: string | null };
+  | { action: "react"; token: string; stopId: string; reaction: string | null; reasons?: string[]; note?: string | null }
+  | { action: "idea"; token: string; text: string; note?: string | null; stopId?: string | null }
+  | { action: "idea_remove"; token: string; ideaId: string }
+  | { action: "ideas"; token: string };
 
 export const SENTIMENTS: readonly Sentiment[] = ["love", "mostly_good", "needs_changes"];
 export const REACTIONS: readonly Reaction[] = ["love", "fine", "not_for_me"];
@@ -44,6 +50,18 @@ export function cleanNote(raw: unknown): string | null {
 export interface TripLinkDeps {
   store: FeedbackStore;
   now?: () => Date;
+  /** Reads ideas (video service, page fetch, model, Places). Without it, ideas stay as pasted. */
+  ideas?: IdeaDeps;
+  /** Runs work after the response (EdgeRuntime.waitUntil). Without it, the work is awaited. */
+  background?: (work: Promise<unknown>) => void;
+}
+
+/** Where the trip goes, for looking places up near it. */
+export function tripDestination(preferences: unknown, itinerary: unknown): string {
+  const summary = itinerary && typeof itinerary === "object" ? (itinerary as { summary?: { destination?: unknown } }).summary : null;
+  if (typeof summary?.destination === "string" && summary.destination.trim()) return summary.destination.trim().slice(0, 120);
+  const cities = preferences && typeof preferences === "object" ? (preferences as { cities?: unknown }).cities : null;
+  return Array.isArray(cities) ? cities.filter(c => typeof c === "string").join(", ").slice(0, 120) : "";
 }
 
 /** Joins allowed per trip: far above any real group, low enough to blunt a flood. */
@@ -82,13 +100,38 @@ const headerFor = (link: ShareLinkRow, savedTitle: string, preferences: unknown,
   return { title, dates, organizerName: link.organizer_name, hasCover: !!link.cover_place_id };
 };
 
+/** One of the invitee's own ideas, as their page shows it. */
+const myIdea = (stopNames: Map<string, string>) => (i: InspirationRow) => {
+  const ex = ideaExtract(i);
+  const place = ideaPlace(i);
+  return {
+    id: i.id,
+    stopId: i.stop_id,
+    stopName: i.stop_id ? stopNames.get(i.stop_id) ?? null : null,
+    kind: i.kind,
+    url: i.url,
+    note: i.note,
+    status: i.status,
+    label: ideaLabel(i),
+    place: place ? { name: place.name } : null,
+    summary: typeof ex.summary === "string" ? ex.summary : null,
+    thumbnailUrl: typeof ex.thumbnailUrl === "string" && /^https:\/\//.test(ex.thumbnailUrl) ? ex.thumbnailUrl : null,
+  };
+};
+
 // PRIVACY: an invitee's own feedback, and nothing of anyone else's.
-async function mineFor(store: FeedbackStore, participantId: string, versionId: string) {
-  const { overall, vibes, stops } = await store.getMyFeedback(participantId, versionId);
+const stopNamesOf = (itinerary: unknown) => new Map(listStops(itinerary).map(s => [s.id, s.name]));
+
+async function mineFor(store: FeedbackStore, participantId: string, version: TripVersionRow) {
+  const [{ overall, vibes, stops }, mineIdeas] = await Promise.all([
+    store.getMyFeedback(participantId, version.id),
+    store.listMyIdeas(participantId, version.id),
+  ]);
   return {
     overall: overall ? { sentiment: overall.sentiment, note: overall.note } : null,
     vibes: Object.fromEntries(vibes.map(v => [v.vibe_key, v.direction])),
     stops: Object.fromEntries(stops.map(r => [r.stop_id, { reaction: r.reaction, reasons: r.reasons, note: r.note }])),
+    ideas: mineIdeas.map(myIdea(stopNamesOf(version.itinerary))),
   };
 }
 
@@ -137,7 +180,7 @@ export async function handleTripLink(
       // Feedback goes on the current version only; earlier ones are history.
       open: shown.id === current.id,
       vibeSections: vibeSections(shown.itinerary).map(({ key, examples }) => ({ key, examples })),
-      mine: await mineFor(store, me.id, shown.id),
+      mine: await mineFor(store, me.id, shown),
       status: await statusFor(store, trip.id, shown.id),
     },
   });
@@ -167,6 +210,57 @@ export async function handleTripLink(
     // The plan comes back with the join, so the page needn't ask again (and
     // log a second open).
     return { status: 200, body: await planFor(current, row) };
+  }
+
+  if (input.action === "idea" || input.action === "idea_remove" || input.action === "ideas") {
+    const me = deviceHash ? await store.findParticipant(trip.id, deviceHash) : null;
+    if (!me) return fail(403, "join_first");
+    const destination = tripDestination(trip.preferences, current.itinerary);
+    const later = (work: Promise<unknown>) => (deps.background ? (deps.background(work), Promise.resolve()) : work);
+    const run = (row: InspirationRow) => runIdea(store, row, destination, deps.ideas ?? {});
+    let mine = await store.listMyIdeas(me.id, current.id);
+
+    if (input.action === "idea") {
+      const parsed = parseIdea(typeof input.text === "string" ? input.text : "");
+      if (!parsed) return fail(400, "invalid_idea");
+      const stopId = input.stopId ?? null;
+      if (stopId !== null && !listStops(current.itinerary).some(st => st.id === stopId)) return fail(400, "unknown_stop");
+      const same = mine.find(i =>
+        i.stop_id === stopId &&
+        (parsed.url ? i.url === parsed.url : (i.place_name ?? "").toLowerCase() === (parsed.placeName ?? "").toLowerCase()));
+      if (!same) {
+        if (mine.length >= MAX_IDEAS_PER_PERSON) return fail(429, "too_many_ideas");
+        const note = (cleanNote(input.note) ?? cleanNote(parsed.rest))?.slice(0, IDEA_NOTE_MAX).trim() || null;
+        const row = await store.insertIdea({
+          trip_id: trip.id, trip_version_id: current.id, participant_id: me.id, stop_id: stopId,
+          kind: parsed.kind, url: parsed.url, place_name: parsed.placeName, note,
+        });
+        await store.logEvent({
+          name: "inspiration_added",
+          trip_id: trip.id,
+          trip_version_id: current.id,
+          version_number: current.version_number,
+          inviter_id: link.created_by,
+          participant_id: me.id,
+          properties: { variant_id: link.variant_id, kind: parsed.kind, stop_id: stopId, has_note: !!note },
+        });
+        mine = [...mine, row];
+        await later(run(row).then(done => { mine = mine.map(i => (i.id === done.id ? done : i)); }));
+      }
+    } else if (input.action === "idea_remove") {
+      if (typeof input.ideaId !== "string" || !mine.some(i => i.id === input.ideaId)) return fail(404, "idea_not_found");
+      await store.deleteMyIdea(me.id, input.ideaId);
+      mine = mine.filter(i => i.id !== input.ideaId);
+    } else {
+      // Polling while ideas are read. One that has sat pending too long was
+      // probably dropped when a function instance stopped: run it again.
+      const stale = mine.filter(i => i.status === "pending" && now().getTime() - Date.parse(i.updated_at) > STALE_PENDING_MS);
+      for (const row of stale) {
+        await store.updateIdea(row.id, {});
+        await later(run(row).then(done => { mine = mine.map(i => (i.id === done.id ? done : i)); }));
+      }
+    }
+    return { status: 200, body: { ideas: mine.map(myIdea(stopNamesOf(current.itinerary))) } };
   }
 
   if (input.action === "overall" || input.action === "vibes" || input.action === "react") {
@@ -230,7 +324,7 @@ export async function handleTripLink(
 
     return {
       status: 200,
-      body: { mine: await mineFor(store, me.id, current.id), status: await statusFor(store, trip.id, current.id) },
+      body: { mine: await mineFor(store, me.id, current), status: await statusFor(store, trip.id, current.id) },
     };
   }
 

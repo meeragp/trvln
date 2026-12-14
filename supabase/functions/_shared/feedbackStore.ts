@@ -88,6 +88,30 @@ export interface MyFeedback {
 
 type Written<T> = Omit<T, "updated_at">;
 
+export type IdeaStatus = "pending" | "ready" | "error";
+
+/** A friend's idea: a link or a place's name, for the trip or one stop. Never shown to other friends. */
+export interface InspirationRow {
+  id: string;
+  trip_id: string;
+  trip_version_id: string;
+  participant_id: string;
+  stop_id: string | null;
+  kind: "tiktok" | "instagram" | "maps" | "link" | "place";
+  url: string | null;
+  place_name: string | null;
+  note: string | null;
+  extracted: unknown;
+  place: unknown;
+  status: IdeaStatus;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type NewIdea = Pick<InspirationRow, "trip_id" | "trip_version_id" | "participant_id" | "stop_id" | "kind" | "url" | "place_name" | "note">;
+export type IdeaPatch = Partial<Pick<InspirationRow, "extracted" | "place" | "status" | "error">>;
+
 export type ProposalStatus = "pending" | "published" | "discarded" | "superseded";
 
 /** An AI revision of one version, and the organizer's decision on each change. */
@@ -108,6 +132,7 @@ export const EVENT_NAMES = [
   "trip_shared", "link_opened", "participant_joined", "overall_submitted",
   "vibe_submitted", "stop_reacted", "summary_viewed", "revision_requested",
   "change_accepted", "change_rejected", "version_published",
+  "inspiration_added",
 ] as const;
 export type EventName = typeof EVENT_NAMES[number];
 
@@ -169,6 +194,14 @@ export interface FeedbackStore {
   /** The newest proposal on a version, whatever its status. */
   latestProposal(baseVersionId: string): Promise<RevisionProposalRow | null>;
   updateProposal(id: string, patch: Partial<Pick<RevisionProposalRow, "status" | "changes" | "book_ahead_diff" | "result_version_id">>): Promise<void>;
+
+  /** Ideas: insertIdea, a friend's own (listMyIdeas), all of a version's (organizer only). */
+  insertIdea(row: NewIdea): Promise<InspirationRow>;
+  listMyIdeas(participantId: string, versionId: string): Promise<InspirationRow[]>;
+  listVersionIdeas(versionId: string): Promise<InspirationRow[]>;
+  updateIdea(id: string, patch: IdeaPatch): Promise<void>;
+  /** Deletes only if the idea is this participant's; returns whether it did. */
+  deleteMyIdea(participantId: string, id: string): Promise<boolean>;
 
   logEvent(event: EventInput): Promise<void>;
 }
@@ -360,6 +393,27 @@ export function supabaseFeedbackStore(db: Client): FeedbackStore {
     async updateProposal(id, patch) {
       const { error } = await db.from("revision_proposals").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id);
       if (error) throw new Error(error.message);
+    },
+    async insertIdea(row) {
+      const data = await one(db.from("inspiration").insert(row).select("*").single());
+      return data as InspirationRow;
+    },
+    async listMyIdeas(participantId, versionId) {
+      const rows = await one(db.from("inspiration").select("*")
+        .eq("participant_id", participantId).eq("trip_version_id", versionId).order("created_at", { ascending: true }));
+      return (rows ?? []) as InspirationRow[];
+    },
+    async listVersionIdeas(versionId) {
+      const rows = await one(db.from("inspiration").select("*").eq("trip_version_id", versionId).order("created_at", { ascending: true }));
+      return (rows ?? []) as InspirationRow[];
+    },
+    async updateIdea(id, patch) {
+      const { error } = await db.from("inspiration").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id);
+      if (error) throw new Error(error.message);
+    },
+    async deleteMyIdea(participantId, id) {
+      const rows = await one(db.from("inspiration").delete().eq("id", id).eq("participant_id", participantId).select("id"));
+      return ((rows ?? []) as unknown[]).length > 0;
     },
     // Instrumentation must never break the action it records.
     async logEvent(event) {

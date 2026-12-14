@@ -129,7 +129,7 @@ Deno.test("the full round: revise, accept some, publish v2; invitees see v2 with
   assertEquals(view.version.changelog.map((c: any) => c.changeType), ["swap", "add"]);
   const text = JSON.stringify(view.version.changelog);
   for (const n of NAMES) assert(!text.includes(n), `changelog names ${n}`);
-  assertEquals(view.feedback.mine, { overall: null, vibes: {}, stops: {} });
+  assertEquals(view.feedback.mine, { overall: null, vibes: {}, stops: {}, ideas: [] });
   strictEqual(view.feedback.status.weighedIn.length ?? view.feedback.status.weighedIn, 0);
   // v1 is still there to look at.
   strictEqual(((await invitee(0, { action: "view", version: 1 })).body as any).version.number, 1);
