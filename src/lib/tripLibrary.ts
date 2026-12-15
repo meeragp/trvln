@@ -25,6 +25,8 @@ export interface TripSummary {
   /** The photo that stands for the trip, when one has been found. */
   photo: PlacePhoto | null;
   createdAt: string;
+  /** When the user last opened it from Your trips; null if they never have. */
+  openedAt: string | null;
   /** Bookmarked by the user. Unsaved trips were recorded as they were made. */
   saved: boolean;
   shareToken: string | null;
@@ -87,6 +89,7 @@ export function normalizeTripRow(row: unknown): TripSummary | null {
     ...splitTitle(title),
     photo: tripPhoto(asArray(row.themes)),
     createdAt: str(row.created_at),
+    openedAt: typeof row.opened_at === "string" ? row.opened_at : null,
     saved: row.saved !== false,
     shareToken: typeof row.share_token === "string" ? row.share_token : null,
     themes: asArray(row.themes)
@@ -173,3 +176,7 @@ export function crewLine(trip: Pick<TripSummary, "shareStatus" | "people">): Cre
     live,
   };
 }
+
+/** When the trip was last looked at: opened from Your trips, else when it was made (and on screen). */
+export const lastOpened = (trip: Pick<TripSummary, "openedAt" | "createdAt">): string =>
+  trip.openedAt && trip.openedAt > trip.createdAt ? trip.openedAt : trip.createdAt;

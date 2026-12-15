@@ -4,6 +4,8 @@
 --   saved     true when the user bookmarked it (every row before this
 --             migration was an explicit save, hence the default). Trips
 --             recorded automatically go in with false and show under History.
+--   opened_at when the user last opened the trip from Your trips (null until
+--             they do; the list falls back to when it was made).
 --   batch_id  the generation batch the trip came from, so one generation is
 --             one row however many times it is recorded or saved (a reload,
 --             or Save racing the automatic record, used to make duplicates).
@@ -12,6 +14,7 @@
 
 alter table public.saved_trips add column if not exists saved boolean not null default true;
 alter table public.saved_trips add column if not exists batch_id text;
+alter table public.saved_trips add column if not exists opened_at timestamptz;
 
 -- Plain (not partial) so PostgREST upserts can name it; NULLs stay distinct,
 -- so older rows without a batch are unaffected.
@@ -32,9 +35,10 @@ create index if not exists saved_trips_user_created_idx
 -- ── list_my_trips ────────────────────────────────────────────────────────────
 -- The trips page in one call: each of the caller's trips with its options'
 -- names and photos (not the itineraries, which are fetched when a trip is
--- opened) and who it was shared with. Participants and feedback are service-role-only tables, so this
--- reads them as definer, and only for trips the caller owns. Names are the
--- first names friends gave when they joined; nothing else about them leaves.
+-- opened) and who it was shared with. Participants and feedback are
+-- service-role-only tables, so this reads them as definer, and only for trips
+-- the caller owns. Names are the first names friends gave when they joined;
+-- nothing else about them leaves.
 --
 -- share_status:
 --   'live'  a link is on (a feedback link for a theme, or the old all-themes link)
@@ -45,6 +49,7 @@ returns table (
   id uuid,
   title text,
   created_at timestamptz,
+  opened_at timestamptz,
   saved boolean,
   share_token text,
   themes jsonb,
@@ -61,6 +66,7 @@ as $$
     t.id,
     t.title,
     t.created_at,
+    t.opened_at,
     t.saved,
     t.share_token,
     coalesce((

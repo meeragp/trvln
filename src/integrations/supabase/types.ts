@@ -25,6 +25,7 @@ export type Database = {
           share_token: string | null
           saved: boolean
           batch_id: string | null
+          opened_at: string | null
         }
         Insert: {
           id?: string
@@ -36,6 +37,7 @@ export type Database = {
           share_token?: string | null
           saved?: boolean
           batch_id?: string | null
+          opened_at?: string | null
         }
         Update: {
           id?: string
@@ -47,6 +49,7 @@ export type Database = {
           share_token?: string | null
           saved?: boolean
           batch_id?: string | null
+          opened_at?: string | null
         }
         Relationships: []
       }
@@ -205,6 +208,7 @@ export type Database = {
           id: string
           title: string
           created_at: string
+          opened_at: string | null
           saved: boolean
           share_token: string | null
           themes: Json

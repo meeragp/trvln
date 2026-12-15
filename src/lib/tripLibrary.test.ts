@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { crewLine, defaultTab, namesList, normalizeTripRow, sectionsFor, splitTitle, tabCounts, tripPhoto, type TripSummary } from "./tripLibrary";
+import { crewLine, defaultTab, lastOpened, namesList, normalizeTripRow, sectionsFor, splitTitle, tabCounts, tripPhoto, type TripSummary } from "./tripLibrary";
 import { coverKey } from "./tripPictures";
 
 const trip = (over: Partial<TripSummary>): TripSummary => ({
@@ -9,6 +9,7 @@ const trip = (over: Partial<TripSummary>): TripSummary => ({
   when: "Dec 2026",
   photo: null,
   createdAt: "2026-12-14T00:00:00Z",
+  openedAt: null,
   saved: false,
   shareToken: null,
   themes: [],
@@ -37,6 +38,7 @@ describe("normalizeTripRow", () => {
       when: "May",
       photo: null,
       createdAt: "2026-12-14T00:00:00Z",
+      openedAt: null,
       saved: false,
       shareToken: null,
       themes: [{ name: "Salt & Stars", emoji: "✨" }],
@@ -129,5 +131,12 @@ describe("tripPhoto", () => {
   it("falls through to later options, and to nothing", () => {
     expect(tripPhoto([{ name: "A" }, { name: "B", photo: photo("b") }])?.name).toBe("b");
     expect(tripPhoto([{ name: "A", photo: { name: "" } }, "junk"])).toBeNull();
+  });
+});
+
+describe("lastOpened", () => {
+  it("is the last open from Your trips, else when the trip was made", () => {
+    expect(lastOpened({ createdAt: "2026-12-01T00:00:00Z", openedAt: null })).toBe("2026-12-01T00:00:00Z");
+    expect(lastOpened({ createdAt: "2026-12-01T00:00:00Z", openedAt: "2026-12-10T00:00:00Z" })).toBe("2026-12-10T00:00:00Z");
   });
 });

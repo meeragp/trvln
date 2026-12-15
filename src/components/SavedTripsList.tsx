@@ -7,6 +7,8 @@ import type { ItineraryVariant } from "@/pages/Index";
 import type { TripPreferences } from "@/components/TripInputForm";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
+import { TripPhoto } from "@/components/TripPhoto";
+import { MomentArt } from "@/components/MomentArt";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,6 +18,7 @@ import {
 import {
   crewLine,
   defaultTab,
+  lastOpened,
   normalizeTripRow,
   sectionsFor,
   tabCounts,
@@ -44,7 +47,8 @@ const EMPTY: Record<TripTab, string> = {
 
 const ago = (iso: string) => {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : formatDistanceToNow(d, { addSuffix: true });
+  // "13 hours ago", not "about 13 hours ago": the rows are short on room.
+  return Number.isNaN(d.getTime()) ? "" : formatDistanceToNow(d, { addSuffix: true }).replace(/^(about|almost|over) /, "");
 };
 
 // Before the trip-history migration is applied there is no list_my_trips and no
@@ -96,6 +100,9 @@ export function SavedTripsList({ onBack, onHome, onOpen }: SavedTripsListProps) 
   const handleOpen = async (trip: TripSummary) => {
     if (opening) return;
     setOpening(trip.id);
+    // Stamp the open for "Last opened". Fire and forget: without the
+    // trip-history migration there is no column, and the trip opens anyway.
+    void supabase.from("saved_trips").update({ opened_at: new Date().toISOString() }).eq("id", trip.id);
     const { data, error } = await supabase
       .from("saved_trips")
       .select("variants, preferences")
@@ -271,14 +278,24 @@ interface TripRowProps {
  */
 function TripRow({ trip, quiet, busy, opening, onOpen, onToggleSaved, onDelete }: TripRowProps) {
   const crew = crewLine(trip);
-  const meta = [trip.when, trip.themes.length ? plural(trip.themes.length, "option") : "", quiet ? `planned ${ago(trip.createdAt)}` : ""]
+  const opened = ago(lastOpened(trip));
+  const meta = [trip.when, trip.themes.length ? plural(trip.themes.length, "option") : "", opened ? `last opened ${opened}` : ""]
     .filter(Boolean)
     .join("  ·  ");
+  const thumb = quiet ? "h-11 w-11 rounded-md" : "h-12 w-12 rounded-lg sm:h-16 sm:w-16";
   return (
     <li className={cn(
-      "group relative isolate flex items-start gap-4 border-b border-border transition-colors has-[:focus-visible]:bg-accent/40",
-      quiet ? "py-3.5" : "py-5",
+      "group relative isolate flex gap-3 sm:gap-4 border-b border-border transition-colors has-[:focus-visible]:bg-accent/40",
+      quiet ? "items-center py-3" : "items-start py-5",
     )}>
+      <TripPhoto
+        photo={trip.photo}
+        alt=""
+        width={400}
+        credit={false}
+        className={cn("shrink-0", thumb, !quiet && "mt-1")}
+        fallback={<MomentArt title={trip.themes[0]?.name ?? trip.place} size="sm" className={cn("shrink-0", thumb, !quiet && "mt-1")} />}
+      />
       <div className="min-w-0 flex-1">
         <p className={cn(quiet ? "text-[15px] text-foreground" : "font-display text-[28px] leading-tight text-foreground")}>
           <button
@@ -308,7 +325,7 @@ function TripRow({ trip, quiet, busy, opening, onOpen, onToggleSaved, onDelete }
         )}
       </div>
 
-      <div className={cn("relative z-10 flex shrink-0 items-center", quiet ? "" : "-mt-1")}>
+      <div className="relative z-10 flex shrink-0 items-center">
         <button
           onClick={onToggleSaved}
           disabled={busy}
@@ -316,7 +333,7 @@ function TripRow({ trip, quiet, busy, opening, onOpen, onToggleSaved, onDelete }
           aria-label={trip.saved ? "Remove from saved" : "Save trip"}
           title={trip.saved ? "Remove from saved" : "Save trip"}
           className={cn(
-            "flex h-11 w-11 items-center justify-center rounded-lg transition-all hover:bg-accent",
+            "flex h-11 w-10 items-center justify-center rounded-lg transition-all hover:bg-accent",
             trip.saved
               ? "text-foreground"
               : "text-muted-foreground hover:text-foreground md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100",
@@ -327,7 +344,7 @@ function TripRow({ trip, quiet, busy, opening, onOpen, onToggleSaved, onDelete }
         <DropdownMenu>
           <DropdownMenuTrigger
             aria-label="More"
-            className="flex h-11 w-9 items-center justify-center rounded-lg text-muted-foreground transition-all hover:bg-accent hover:text-foreground md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+            className="flex h-11 w-8 items-center justify-center rounded-lg text-muted-foreground transition-all hover:bg-accent hover:text-foreground md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
           >
             <MoreHorizontal className="h-4 w-4" />
           </DropdownMenuTrigger>
