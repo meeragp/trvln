@@ -276,9 +276,9 @@ function VersionSwitch({ data, onPick }: { data: CrewFeedbackData; onPick: (v: n
 }
 
 function statusOf(p: CrewPerson) {
-  if (p.overall) return { rank: 0, label: "Weighed in", tone: "bg-success-soft text-success", avatar: "bg-marigold text-foreground" };
-  if (p.openedThisTheme) return { rank: 1, label: "Opened, no take yet", tone: "bg-warning-soft text-warning", avatar: "bg-muted text-foreground" };
-  return { rank: 2, label: "Hasn't opened this theme", tone: "bg-muted text-muted-foreground", avatar: "bg-muted text-muted-foreground" };
+  if (p.overall) return { rank: 0, label: "Weighed in", avatar: "bg-marigold text-foreground" };
+  if (p.openedThisTheme) return { rank: 1, label: "Opened, no take yet", avatar: "bg-muted text-foreground" };
+  return { rank: 2, label: "Hasn't opened this theme", avatar: "bg-muted text-muted-foreground" };
 }
 
 // Who weighed in first, then who opened it, then the rest.
@@ -591,21 +591,31 @@ function CopyLinkButton({ token, label = "Copy link", size = "default", variant 
 
 // ── Revising ─────────────────────────────────────────────────────────────────
 
-const CHANGE_META: Record<ChangeType | "edit", { label: string; icon: typeof Plus; tone: string }> = {
-  swap: { label: "Swap", icon: ArrowRightLeft, tone: "bg-primary/10 text-primary" },
-  reorder: { label: "Move", icon: MoveRight, tone: "bg-muted text-foreground" },
-  cut: { label: "Cut", icon: Scissors, tone: "bg-destructive/10 text-destructive" },
-  add: { label: "Add", icon: Plus, tone: "bg-success/15 text-success" },
-  edit: { label: "Edit", icon: Pencil, tone: "bg-muted text-foreground" },
+const CHANGE_META: Record<ChangeType | "edit", { label: string; icon: typeof Plus }> = {
+  swap: { label: "Swap", icon: ArrowRightLeft },
+  reorder: { label: "Move", icon: MoveRight },
+  cut: { label: "Cut", icon: Scissors },
+  add: { label: "Add", icon: Plus },
+  edit: { label: "Edit", icon: Pencil },
 };
 const metaFor = (type: string | null) => CHANGE_META[(type ?? "edit") as ChangeType] ?? CHANGE_META.edit;
 
-function ChangeChip({ type, fixed }: { type: string | null; fixed?: boolean }) {
+// A change's kind as a round neutral marker, the way a person has an avatar:
+// the same in the review, the success screen and "what changed". It turns
+// into a green check once a change is accepted.
+function ChangeMarker({ type, accepted, size = "md" }: { type: string | null; accepted?: boolean; size?: "sm" | "md" }) {
   const meta = metaFor(type);
-  const Icon = meta.icon;
+  const Icon = accepted ? Check : meta.icon;
   return (
-    <span className={cn("mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold", fixed && "w-[4.25rem] justify-center", meta.tone)}>
-      <Icon aria-hidden className="h-3 w-3" /> {meta.label}
+    <span
+      className={cn(
+        "flex shrink-0 items-center justify-center rounded-full transition-colors",
+        size === "sm" ? "h-7 w-7" : "h-8 w-8",
+        accepted ? "bg-success text-white" : "bg-muted text-foreground",
+      )}
+    >
+      <Icon aria-hidden className={size === "sm" ? "h-3.5 w-3.5" : "h-4 w-4"} />
+      <span className="sr-only">{accepted ? "Accepted" : meta.label}</span>
     </span>
   );
 }
@@ -709,8 +719,6 @@ function Review({ proposal, nextVersion, publishing, publishError, onDecide, onP
 // (what kind of change, or a check once accepted), the change and why in the
 // middle, and the call on the right.
 function ChangeRow({ change: c, onDecide }: { change: ProposedChange; onDecide: (d: "accepted" | "rejected" | null) => void }) {
-  const meta = metaFor(c.type);
-  const Icon = c.decision === "accepted" ? Check : meta.icon;
   const names = [...new Set(c.refs.flatMap(r => r.names))];
   const notes = [
     ...c.flags.map(f => ({ icon: f.kind === "travel" ? MapPin : Clock, text: f.text })),
@@ -725,15 +733,7 @@ function ChangeRow({ change: c, onDecide }: { change: ProposedChange; onDecide: 
   return (
     <li className="flex flex-col gap-3 px-5 py-4 text-sm sm:flex-row sm:items-start sm:gap-4">
       <div className={cn("flex min-w-0 flex-1 items-start gap-3", rejected && "opacity-50")}>
-        <span
-          className={cn(
-            "flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors",
-            c.decision === "accepted" ? "bg-success text-white" : "bg-muted text-foreground",
-          )}
-        >
-          <Icon aria-hidden className="h-4 w-4" />
-          <span className="sr-only">{c.decision === "accepted" ? "Accepted" : meta.label}</span>
-        </span>
+        <ChangeMarker type={c.type} accepted={c.decision === "accepted"} />
         <div className="min-w-0 flex-1 pt-1">
           <p className={cn("font-semibold text-foreground", rejected && "line-through decoration-muted-foreground/60")}>{c.summary}</p>
           <p className="mt-0.5 text-muted-foreground">{c.reason}</p>
@@ -791,39 +791,69 @@ function ChangeRow({ change: c, onDecide }: { change: ProposedChange; onDecide: 
 
 // ── Versions ─────────────────────────────────────────────────────────────────
 
-function ChangeList({ changes }: { changes: { type: string | null; summary: string; reason: string }[] }) {
+type ChangeLine = { type: string | null; summary: string; reason: string };
+
+// What a version changed, as rows in one card, like the review's: marker,
+// the change, and why. Book-ahead updates, when there are any, are the last row.
+function ChangeList({ changes, bookAhead }: { changes: ChangeLine[]; bookAhead?: { added: string[]; removed: string[] } }) {
+  const booked = bookAhead && (bookAhead.added.length > 0 || bookAhead.removed.length > 0);
   return (
-    <ul className="space-y-3">
+    <ul className="divide-y divide-border/70 overflow-hidden rounded-2xl border border-border bg-card text-left">
       {changes.map((c, i) => (
-        <li key={i} className="flex items-start gap-2.5 text-sm">
-          <ChangeChip type={c.type} fixed />
-          <span className="min-w-0">
-            <span className="block font-semibold text-foreground">{c.summary}</span>
-            {c.reason && <span className="block text-muted-foreground">{c.reason}</span>}
-          </span>
+        <li key={i} className="flex items-start gap-3 px-5 py-4 text-sm">
+          <ChangeMarker type={c.type} />
+          <div className="min-w-0 flex-1 pt-1">
+            <p className="font-semibold text-foreground">{c.summary}</p>
+            {c.reason && <p className="mt-0.5 text-muted-foreground">{c.reason}</p>}
+          </div>
         </li>
       ))}
+      {booked && (
+        <li className="flex items-start gap-3 px-5 py-4 text-sm">
+          <span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted text-foreground">
+            <Bookmark className="h-4 w-4" />
+          </span>
+          <div className="min-w-0 flex-1 pt-1">
+            <p className="font-semibold text-foreground">Book-ahead list updated</p>
+            {bookAhead.added.map(b => <p key={b} className="mt-0.5 text-muted-foreground">Added {b}</p>)}
+            {bookAhead.removed.map(b => <p key={b} className="mt-0.5 text-muted-foreground">{b}, no longer needed</p>)}
+          </div>
+        </li>
+      )}
     </ul>
   );
 }
 
+const LiveLabel = () => (
+  <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+    <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-success" /> Live
+  </span>
+);
+
 function WhatChanged({ number, changelog, compact }: { number: number; changelog: ChangelogEntry[]; compact?: boolean }) {
   const changes = changelog.map(c => ({ type: c.changeType, summary: c.summary, reason: c.reason }));
   if (compact) {
+    // Beside the crew list, in its style: marker and one line each.
     return (
       <section aria-label={`What changed in version ${number}`}>
         <SectionTitle>What changed in v{number}</SectionTitle>
-        <ul className="space-y-1.5 text-sm text-foreground">
-          {changes.map((c, i) => <li key={i} className="flex items-start gap-2"><ChangeChip type={c.type} fixed /><span>{c.summary}</span></li>)}
+        <ul className="space-y-2.5">
+          {changes.map((c, i) => (
+            <li key={i} className="flex items-start gap-2.5 text-sm text-foreground">
+              <ChangeMarker type={c.type} size="sm" />
+              <span className="min-w-0 pt-1">{c.summary}</span>
+            </li>
+          ))}
         </ul>
       </section>
     );
   }
   return (
-    <section aria-label={`What changed in version ${number}`} className="rounded-3xl bg-success-soft/60 p-6">
-      <p className="mb-4 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.14em] text-success">
-        <Check aria-hidden className="h-3.5 w-3.5" /> Version {number} is live · what changed
-      </p>
+    <section aria-label={`What changed in version ${number}`}>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">What changed in version {number}</h3>
+        <LiveLabel />
+      </div>
       <ChangeList changes={changes} />
     </section>
   );
@@ -833,28 +863,26 @@ function WhatChanged({ number, changelog, compact }: { number: number; changelog
 // what happens next.
 function PublishedPanel({ published, linkToken, onClose }: { published: Published; linkToken: string | null; onClose?: () => void }) {
   const n = published.changelog.filter(c => c.change_type !== "edit").length;
-  const { added, removed } = published.bookAhead;
   return (
-    <div role="status" className="mx-auto max-w-xl py-2 text-center sm:py-6">
-      <span aria-hidden className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-success text-white duration-500 animate-in fade-in zoom-in-50">
-        <Check className="h-8 w-8" strokeWidth={2.5} />
-      </span>
-      <h3 className="mt-5 font-display text-4xl leading-tight text-foreground">Version {published.versionNumber} is live</h3>
-      <p className="mx-auto mt-2 max-w-md text-base text-foreground/80">
-        {n} {n === 1 ? "change" : "changes"} went out. Everyone with your link now sees the new plan and what changed, and their feedback starts fresh.
-      </p>
+    <div role="status" className="mx-auto max-w-xl py-2 sm:py-6">
+      <div className="text-center">
+        <span aria-hidden className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-success text-white duration-500 animate-in fade-in zoom-in-50">
+          <Check className="h-7 w-7" strokeWidth={2.5} />
+        </span>
+        <h3 className="mt-5 font-display text-4xl leading-tight text-foreground">Version {published.versionNumber} is live</h3>
+        <p className="mx-auto mt-2 max-w-md text-base text-muted-foreground">
+          {n} {n === 1 ? "change" : "changes"} went out. Everyone with your link now sees the new plan and what changed, and their feedback starts fresh.
+        </p>
+      </div>
 
-      {published.changelog.length > 0 && (
-        <div className="mt-7 rounded-2xl border border-border bg-card p-5 text-left">
-          <ChangeList changes={published.changelog.map(c => ({ type: c.change_type, summary: c.summary, reason: c.reason }))} />
-        </div>
-      )}
-      {(added.length > 0 || removed.length > 0) && (
-        <div className="mt-3 rounded-2xl bg-muted/50 px-5 py-4 text-left text-sm text-foreground/80">
-          <p className="font-semibold text-foreground">Book-ahead list updated</p>
-          {added.map(b => <span key={b} className="block">+ {b}</span>)}
-          {removed.map(b => <span key={b} className="block">− {b}, no longer needed</span>)}
-        </div>
+      {(published.changelog.length > 0 || published.bookAhead.added.length > 0 || published.bookAhead.removed.length > 0) && (
+        <section aria-label="What went out" className="mt-8">
+          <SectionTitle>What went out</SectionTitle>
+          <ChangeList
+            changes={published.changelog.map(c => ({ type: c.change_type, summary: c.summary, reason: c.reason }))}
+            bookAhead={published.bookAhead}
+          />
+        </section>
       )}
 
       <div className="mt-8 flex flex-col gap-2 sm:flex-row sm:justify-center">
