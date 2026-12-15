@@ -118,23 +118,26 @@ const displayNameOf = (place: Json): string => {
 
 /** Why a search result would or would not be used: "ok", or the reason it is
  *  passed over. */
-export function placeVerdict(p: unknown, i: number, query: string): string {
+export function placeVerdict(p: unknown, i: number, query: string, trustTopSight = true): string {
   if (!p || typeof p !== "object") return "not a place";
   const place = p as Json;
   if (typeof place.id !== "string") return "no id";
   if (!Array.isArray(place.photos) || place.photos.length === 0) return "no photos";
   if (isBusiness(place)) return "a business";
-  if (!namesMatch(query, displayNameOf(place)) && !(i === 0 && isSight(place))) {
-    return i === 0 ? "name does not match, and not a sight" : "name does not match";
+  if (!namesMatch(query, displayNameOf(place)) && !(trustTopSight && i === 0 && isSight(place))) {
+    return i === 0 && trustTopSight ? "name does not match, and not a sight" : "name does not match";
   }
   return "ok";
 }
 
-/** The first result that is the sight itself and has photos, or null. */
-export function pickPlace(places: unknown, query: string): Json | null {
+/** The first result that is the sight itself and has photos, or null.
+ *  Google's top answer is trusted under another name only when it is a sight
+ *  and `trustTopSight` holds: not in a search limited to attractions, whose
+ *  top answer is always one, so it says nothing. */
+export function pickPlace(places: unknown, query: string, trustTopSight = true): Json | null {
   if (!Array.isArray(places)) return null;
   for (const [i, p] of places.entries()) {
-    if (placeVerdict(p, i, query) === "ok") return p as Json;
+    if (placeVerdict(p, i, query, trustTopSight) === "ok") return p as Json;
   }
   return null;
 }
@@ -147,7 +150,7 @@ export interface PlaceSearchTrace {
   picked: string | null;
 }
 
-const traceOf = (query: string, status: number, places: unknown, picked: Json | null): PlaceSearchTrace => ({
+const traceOf = (query: string, status: number, places: unknown, picked: Json | null, trustTopSight: boolean): PlaceSearchTrace => ({
   query,
   status,
   candidates: (Array.isArray(places) ? places : []).map((p, i) => {
@@ -157,7 +160,7 @@ const traceOf = (query: string, status: number, places: unknown, picked: Json | 
       primaryType: typeof place.primaryType === "string" ? place.primaryType : null,
       types: Array.isArray(place.types) ? place.types.filter((t): t is string => typeof t === "string") : [],
       photos: Array.isArray(place.photos) ? place.photos.length : 0,
-      verdict: placeVerdict(p, i, query),
+      verdict: placeVerdict(p, i, query, trustTopSight),
     };
   }),
   picked: picked ? displayNameOf(picked) : null,
@@ -166,13 +169,34 @@ const traceOf = (query: string, status: number, places: unknown, picked: Json | 
 /** Of a place's photos (in Google's order), the first landscape one among the
  *  first few, else the first. */
 export function pickPhoto(photos: unknown): Json | null {
-  if (!Array.isArray(photos)) return null;
+  return rankPhotos(photos)[0] ?? null;
+}
+
+/** A place's first few photos, landscape ones first, each group in Google's
+ *  order: the choices when one place stands for several moments or days. */
+export function rankPhotos(photos: unknown): Json[] {
+  if (!Array.isArray(photos)) return [];
   const usable = photos.filter((p): p is Json =>
     !!p && typeof p === "object" && typeof (p as Json).name === "string").slice(0, 6);
-  if (usable.length === 0) return null;
-  const wide = usable.find(p =>
-    typeof p.widthPx === "number" && typeof p.heightPx === "number" && p.widthPx >= p.heightPx * 1.2);
-  return wide ?? usable[0];
+  const isWide = (p: Json) =>
+    typeof p.widthPx === "number" && typeof p.heightPx === "number" && p.widthPx >= p.heightPx * 1.2;
+  return [...usable.filter(isWide), ...usable.filter(p => !isWide(p))];
+}
+
+/**
+ * One photo for each slot (a moment or day, by the query it was searched as),
+ * in order, never the same photo twice while the place has another: two
+ * moments at one place get two different photos of it. Slots without a query
+ * or a photo get null.
+ */
+export function assignPhotos(slots: (string | null)[], sets: Map<string, PlacePhoto[]>): (PlacePhoto | null)[] {
+  const used = new Set<string>();
+  return slots.map(q => {
+    const choices = q ? sets.get(q.trim()) ?? [] : [];
+    const photo = choices.find(p => !used.has(p.name)) ?? choices[0] ?? null;
+    if (photo) used.add(photo.name);
+    return photo;
+  });
 }
 
 export function toPlacePhoto(place: Json, photo: Json): PlacePhoto | null {
@@ -203,12 +227,16 @@ export const PHOTO_NAME = /^places\/[A-Za-z0-9_-]{1,300}\/photos\/[A-Za-z0-9_-]{
 const RETRY_TYPE = "tourist_attraction";
 
 /** One Text Search, optionally limited to one type: the place it is plainly
- *  about, or null; undefined when the search itself failed. */
+ *  about (or null), and whether any result bore the searched name;
+ *  undefined when the search itself failed. */
 async function searchPlace(
   query: string,
   apiKey: string,
-  opts: { timeoutMs: number; near?: Coords; includedType?: string; trace?: (t: PlaceSearchTrace) => void },
-): Promise<Json | null | undefined> {
+  opts: {
+    timeoutMs: number; near?: Coords; includedType?: string; trustTopSight: boolean;
+    trace?: (t: PlaceSearchTrace) => void;
+  },
+): Promise<{ place: Json | null; named: boolean } | undefined> {
   const label = opts.includedType ? `${query} [${opts.includedType} only]` : query;
   try {
     const response = await fetch("https://places.googleapis.com/v1/places:searchText", {
@@ -235,10 +263,12 @@ async function searchPlace(
       return undefined;
     }
     const data = await response.json();
-    const place = pickPlace(data?.places, query);
-    opts.trace?.(traceOf(label, response.status, data?.places, place));
+    const place = pickPlace(data?.places, query, opts.trustTopSight);
+    opts.trace?.(traceOf(label, response.status, data?.places, place, opts.trustTopSight));
     if (!place) console.log(`[photos] no plain match for "${label}"`);
-    return place;
+    const named = Array.isArray(data?.places) &&
+      data.places.some((p: unknown) => !!p && typeof p === "object" && namesMatch(query, displayNameOf(p as Json)));
+    return { place, named };
   } catch (error) {
     console.error(`[photos] lookup failed for "${label}":`, error instanceof Error ? error.message : error);
     opts.trace?.({ query: label, status: "error", candidates: [], picked: null });
@@ -246,8 +276,9 @@ async function searchPlace(
   }
 }
 
-/** The photo of the place a search is plainly about, or null. Searches again
- *  for tourist attractions only when the first search finds nothing usable. */
+/** Photos of the place a search is plainly about (best first; none when no
+ *  place fits). Searches again for tourist attractions only when the first
+ *  search finds nothing usable. */
 export async function findPlacePhoto(
   query: string,
   apiKey: string,
@@ -256,31 +287,38 @@ export async function findPlacePhoto(
     // Called once for each Text Search made, for its cost.
     onSearch?: () => void;
   },
-): Promise<PlacePhoto | null> {
+): Promise<PlacePhoto[]> {
   opts.onSearch?.();
-  let place = await searchPlace(query, apiKey, opts);
-  if (place === null) {
+  const first = await searchPlace(query, apiKey, { ...opts, trustTopSight: true });
+  let place = first?.place;
+  if (first && !place) {
+    // Every answer of the attractions-only search is a sight, so its top one
+    // is trusted under another name only when the first search showed the
+    // name is a real place (a road or town called "Valle de la Luna", whose
+    // park Google names "Valley of the Moon"); never for a dinner or a show.
     opts.onSearch?.();
-    place = await searchPlace(query, apiKey, { ...opts, includedType: RETRY_TYPE });
+    place = (await searchPlace(query, apiKey, { ...opts, includedType: RETRY_TYPE, trustTopSight: first.named }))?.place;
   }
-  if (!place) return null;
-  const photo = pickPhoto(place.photos);
-  return photo ? toPlacePhoto(place, photo) : null;
+  if (!place) return [];
+  return rankPhotos(place.photos).slice(0, 4)
+    .map(photo => toPlacePhoto(place!, photo))
+    .filter((p): p is PlacePhoto => !!p);
 }
 
 /**
- * Look up a photo for each query, in parallel, within a deadline. Repeated
- * queries are searched once. Returns a map from query to photo (or null).
+ * Look up photos for each query, in parallel, within a deadline. Repeated
+ * queries are searched once. Returns a map from query to its place's photos,
+ * best first (empty when no place fits).
  */
-export async function findPlacePhotos(
+export async function findPlacePhotoSets(
   queries: string[],
   opts: {
     apiKey: string | undefined; near?: Coords; deadline: number; concurrency?: number; costs?: CostTracker; phase?: string;
     // Called with what each search found, when debugging.
     trace?: (t: PlaceSearchTrace) => void;
   },
-): Promise<Map<string, PlacePhoto | null>> {
-  const out = new Map<string, PlacePhoto | null>();
+): Promise<Map<string, PlacePhoto[]>> {
+  const out = new Map<string, PlacePhoto[]>();
   const unique = [...new Set(queries.map(q => q.trim()).filter(Boolean))];
   if (!opts.apiKey || unique.length === 0) {
     if (unique.length && !opts.apiKey) console.warn("[photos] GOOGLE_PLACES_API_KEY not configured — no photos");
@@ -303,4 +341,13 @@ export async function findPlacePhotos(
   await Promise.all(Array.from({ length: Math.min(opts.concurrency ?? 8, queue.length) }, worker));
   opts.costs?.addGooglePlaces(opts.phase ?? "trip_photos", requests);
   return out;
+}
+
+/** The best photo for each query (or null): findPlacePhotoSets' first. */
+export async function findPlacePhotos(
+  queries: string[],
+  opts: Parameters<typeof findPlacePhotoSets>[1],
+): Promise<Map<string, PlacePhoto | null>> {
+  const sets = await findPlacePhotoSets(queries, opts);
+  return new Map([...sets].map(([q, photos]) => [q, photos[0] ?? null]));
 }
