@@ -117,7 +117,7 @@ function StopNotes({ items, size }: { items?: string[]; size: 'card' | 'option' 
     <div
       className={cn(
         "border-t border-warning/20 bg-warning-soft/50 space-y-1",
-        size === 'card' ? "-mx-4 -mb-4 mt-3 rounded-b-2xl px-4 py-2.5" : "-mx-3 -mb-3 mt-2.5 rounded-b-xl px-3 py-2",
+        size === 'card' ? "-mx-4 -mb-4 mt-3 rounded-b-2xl px-4 py-2.5" : "-mx-4 -mb-4 mt-3 rounded-b-xl px-4 py-2.5",
       )}
     >
       {items.map((text, i) => (
@@ -658,7 +658,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
       <div
         key={key}
         className={cn(
-          "group relative p-3 rounded-xl border transition-colors hover:bg-muted/30",
+          "group relative p-4 rounded-xl border transition-colors hover:bg-muted/30",
           stop?.key === key && activeStopKey === key && "ring-2 ring-primary/40",
           dining.isPrimary !== false ? "border-border" : "border-transparent bg-muted/20"
         )}
