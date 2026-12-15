@@ -215,6 +215,7 @@ export type Database = {
           share_status: string | null
           people: Json
           last_reply_at: string | null
+          wish: string | null
         }[]
       }
     }
