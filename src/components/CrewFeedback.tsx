@@ -458,7 +458,7 @@ function SummaryCard({ state, onRetry, weighedIn }: { state: SummaryState; onRet
 function GistLine({ state, weighedIn }: { state: SummaryState; weighedIn: number }) {
   if (state.status !== "ready") return null;
   return (
-    <details className="group rounded-2xl bg-muted/50 px-4 py-3 text-sm">
+    <details className="group rounded-2xl border border-border bg-card px-5 py-3.5 text-sm">
       <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-foreground [&::-webkit-details-marker]:hidden">
         <span><span className="font-semibold">The gist:</span> {state.summary.verdict}</span>
         <ChevronDown aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
@@ -664,35 +664,35 @@ function Review({ proposal, nextVersion, publishing, publishError, onDecide, onP
   const undecided = changes.filter(c => !c.decision).length;
   return (
     <section aria-label="Suggested changes" className="space-y-5">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-primary">Draft of version {nextVersion}</p>
-          <h3 className="mt-1 font-display text-3xl leading-tight text-foreground">
-            {changes.length} suggested {changes.length === 1 ? "change" : "changes"}
-          </h3>
-          <p className="mt-1 text-sm text-muted-foreground">Accept the ones you want. Nothing reaches your friends until you publish.</p>
-        </div>
-        {undecided > 0 && (
-          <Button variant="outline" size="sm" className="mt-5 shrink-0" onClick={() => onDecide({ all: true }, "accepted")}>
-            Accept all
-          </Button>
-        )}
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-primary">Draft of version {nextVersion}</p>
+        <h3 className="mt-1 font-display text-3xl leading-tight text-foreground">
+          {changes.length} suggested {changes.length === 1 ? "change" : "changes"}
+        </h3>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Accept the ones you want. Nothing reaches your friends until you publish, and they see what changed, never names.
+        </p>
       </div>
 
-      <ul className="divide-y divide-border/70 overflow-hidden rounded-2xl border border-border bg-card">
-        {changes.map(c => (
-          <ChangeRow key={c.id} change={c} onDecide={d => onDecide({ changeId: c.id }, d)} />
-        ))}
-      </ul>
+      <div className="overflow-hidden rounded-2xl border border-border bg-card">
+        <div className="flex min-h-11 items-center justify-between gap-3 border-b border-border/70 px-5 py-2 text-xs text-muted-foreground">
+          <span>{undecided > 0 ? `${undecided} of ${changes.length} to decide` : "All decided"}</span>
+          {undecided > 0 && (
+            <button type="button" onClick={() => onDecide({ all: true }, "accepted")} className="min-h-9 text-sm font-semibold text-primary hover:underline underline-offset-4">
+              Accept all
+            </button>
+          )}
+        </div>
+        <ul className="divide-y divide-border/70">
+          {changes.map(c => (
+            <ChangeRow key={c.id} change={c} onDecide={d => onDecide({ changeId: c.id }, d)} />
+          ))}
+        </ul>
+      </div>
 
       <div className="sticky bottom-3 z-10 flex flex-col gap-3 rounded-2xl border border-border bg-card/95 p-3 shadow-medium backdrop-blur sm:flex-row sm:items-center sm:justify-between sm:pl-5">
-        <div className="min-w-0">
-          <p className="text-sm font-semibold text-foreground">{accepted} of {changes.length} accepted</p>
-          <p className="text-xs text-muted-foreground">
-            {undecided > 0 ? `${undecided} left to decide. ` : ""}Friends see what changed and why, never names.
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <p className="text-sm font-semibold text-foreground">{accepted} of {changes.length} accepted</p>
+        <div className="flex items-center gap-2">
           <Button variant="ghost" onClick={onStartOver} className="text-muted-foreground">Start over</Button>
           <Button disabled={!accepted || publishing} onClick={onPublish} className="flex-1 gap-2 sm:flex-none">
             {publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
@@ -705,77 +705,85 @@ function Review({ proposal, nextVersion, publishing, publishError, onDecide, onP
   );
 }
 
-// One change: what it is, why, anything to know about it, and the call.
-// Everything below the title lines up under it.
+// One change, laid out like a person in Everyone: a round marker on the left
+// (what kind of change, or a check once accepted), the change and why in the
+// middle, and the call on the right.
 function ChangeRow({ change: c, onDecide }: { change: ProposedChange; onDecide: (d: "accepted" | "rejected" | null) => void }) {
+  const meta = metaFor(c.type);
+  const Icon = c.decision === "accepted" ? Check : meta.icon;
+  const names = [...new Set(c.refs.flatMap(r => r.names))];
   const notes = [
-    ...c.flags.map(f => ({ icon: f.kind === "travel" ? MapPin : Clock, text: f.text, warn: f.kind !== "unverified" })),
+    ...c.flags.map(f => ({ icon: f.kind === "travel" ? MapPin : Clock, text: f.text })),
     ...(c.bookAhead.add.length > 0 || c.bookAhead.remove.length > 0
       ? [{
         icon: Bookmark,
         text: `Book-ahead: ${[...c.bookAhead.add.map(b => `adds ${b.item}`), ...c.bookAhead.remove.map(b => `drops ${b}`)].join("; ")}`,
-        warn: false,
       }]
       : []),
   ];
+  const rejected = c.decision === "rejected";
   return (
-    <li className={cn("px-5 py-5 transition-colors", c.decision === "accepted" && "bg-success/[0.06]")}>
-      <div className="flex flex-col items-start gap-2 sm:flex-row sm:gap-3">
-        <ChangeChip type={c.type} fixed />
-        <div className={cn("min-w-0 flex-1", c.decision === "rejected" && "opacity-60")}>
-          <p className={cn("text-base font-semibold text-foreground", c.decision === "rejected" && "line-through decoration-muted-foreground/60")}>{c.summary}</p>
-          <p className="mt-1 text-sm text-muted-foreground">{c.reason}</p>
-          {c.newStop && <p className="mt-1 text-sm text-muted-foreground">{c.newStop.name}: {c.newStop.description}</p>}
-          {notes.length > 0 && (
-            <ul className="mt-3 space-y-1">
+    <li className="flex flex-col gap-3 px-5 py-4 text-sm sm:flex-row sm:items-start sm:gap-4">
+      <div className={cn("flex min-w-0 flex-1 items-start gap-3", rejected && "opacity-50")}>
+        <span
+          className={cn(
+            "flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors",
+            c.decision === "accepted" ? "bg-success text-white" : "bg-muted text-foreground",
+          )}
+        >
+          <Icon aria-hidden className="h-4 w-4" />
+          <span className="sr-only">{c.decision === "accepted" ? "Accepted" : meta.label}</span>
+        </span>
+        <div className="min-w-0 flex-1 pt-1">
+          <p className={cn("font-semibold text-foreground", rejected && "line-through decoration-muted-foreground/60")}>{c.summary}</p>
+          <p className="mt-0.5 text-muted-foreground">{c.reason}</p>
+          {c.newStop && <p className="mt-0.5 text-muted-foreground">{c.newStop.name}: {c.newStop.description}</p>}
+          {(notes.length > 0 || names.length > 0) && (
+            <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
               {notes.map((n, i) => {
-                const Icon = n.icon;
+                const NoteIcon = n.icon;
                 return (
-                  <li key={i} className="flex items-start gap-1.5 text-xs text-muted-foreground">
-                    <Icon aria-hidden className={cn("mt-0.5 h-3 w-3 shrink-0", n.warn && "text-amber-600 dark:text-amber-400")} />
+                  <li key={i} className="flex items-start gap-1.5">
+                    <NoteIcon aria-hidden className="mt-0.5 h-3 w-3 shrink-0" />
                     {n.text}
                   </li>
                 );
               })}
+              {names.length > 0 && (
+                <li className="flex items-start gap-1.5">
+                  <Users aria-hidden className="mt-0.5 h-3 w-3 shrink-0" />
+                  From {names.join(", ")}
+                </li>
+              )}
             </ul>
           )}
         </div>
       </div>
-      <div className="mt-4 flex flex-wrap items-start justify-between gap-3 sm:pl-[5rem]">
-        <details className="min-w-0 flex-1 text-xs text-muted-foreground">
-          <summary className="cursor-pointer select-none py-1.5 hover:text-foreground">Based on</summary>
-          <ul className="mt-1 space-y-1">
-            {c.refs.map(r => (
-              <li key={r.key}>
-                {r.label} <span className="font-semibold text-foreground/80">· {r.names.join(", ")}</span>
-              </li>
-            ))}
-          </ul>
-        </details>
-        <div role="group" aria-label={`Decide: ${c.summary}`} className="inline-flex shrink-0 rounded-xl bg-muted p-1">
-          <button
-            type="button"
-            aria-pressed={c.decision === "accepted"}
-            onClick={() => onDecide(c.decision === "accepted" ? null : "accepted")}
-            className={cn(
-              "inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-sm font-semibold transition-colors",
-              c.decision === "accepted" ? "bg-success text-white shadow-soft" : "text-foreground hover:bg-background/60",
-            )}
-          >
-            <Check aria-hidden className="h-4 w-4" /> Accept
-          </button>
-          <button
-            type="button"
-            aria-pressed={c.decision === "rejected"}
-            onClick={() => onDecide(c.decision === "rejected" ? null : "rejected")}
-            className={cn(
-              "inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-sm font-semibold transition-colors",
-              c.decision === "rejected" ? "bg-background text-foreground shadow-soft" : "text-foreground hover:bg-background/60",
-            )}
-          >
-            <X aria-hidden className="h-4 w-4" /> Skip
-          </button>
-        </div>
+      <div role="group" aria-label={`Decide: ${c.summary}`} className="flex shrink-0 gap-1.5 pl-11 sm:pl-0">
+        <button
+          type="button"
+          aria-pressed={rejected}
+          onClick={() => onDecide(rejected ? null : "rejected")}
+          className={cn(
+            "inline-flex h-9 items-center rounded-full px-3.5 text-sm font-semibold transition-colors",
+            rejected ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+          )}
+        >
+          Skip
+        </button>
+        <button
+          type="button"
+          aria-pressed={c.decision === "accepted"}
+          onClick={() => onDecide(c.decision === "accepted" ? null : "accepted")}
+          className={cn(
+            "inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-sm font-semibold transition-colors",
+            c.decision === "accepted"
+              ? "border-foreground bg-foreground text-background"
+              : "border-border bg-background text-foreground hover:border-foreground/40",
+          )}
+        >
+          <Check aria-hidden className="h-3.5 w-3.5" /> Accept
+        </button>
       </div>
     </li>
   );

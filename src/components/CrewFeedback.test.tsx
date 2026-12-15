@@ -192,7 +192,7 @@ describe("crew's take (organizer)", () => {
     expect(screen.getByText("Closed on Monday mornings, per Google.")).toBeInTheDocument();
     expect(screen.getByText(/drops Sintra guide/)).toBeInTheDocument();
     // Names behind each change: the organizer's view only.
-    expect(screen.getByText("· Sam, Ana")).toBeInTheDocument();
+    expect(screen.getByText("From Sam, Ana")).toBeInTheDocument();
     const publish = screen.getByRole("button", { name: "Accept a change to publish" });
     expect(publish).toBeDisabled();
 
