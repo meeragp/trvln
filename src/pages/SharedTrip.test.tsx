@@ -49,7 +49,7 @@ describe("shared trip page", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Days \(/ }));
     expect(screen.queryByTitle("Keep this")).not.toBeInTheDocument();
     expect(screen.queryByTitle("Request a change")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("Edit the itinerary")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Request changes")).not.toBeInTheDocument();
   });
 
   it("keeps the sharer's locks — the viewer can't unlock them", async () => {

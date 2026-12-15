@@ -22,7 +22,7 @@ import {
 } from "@/lib/dayRoute";
 import {
   ExternalLink, Sunrise, Sun, Moon, Utensils, ChevronRight, Info,
-  Heart, Frown, Loader2, Send, X, AlertCircle, Lock,
+  Heart, Frown, MessageSquare, Loader2, Send, X, AlertCircle, Lock,
   Footprints, Navigation, Square
 } from "lucide-react";
 
@@ -117,6 +117,11 @@ interface FeedbackState {
   isSubmitting: boolean;
   updatedName?: string;
   updatedDescription?: string;
+  // A swapped stop is a different place: its price and link replace the old
+  // one's. updatedUrl is set whenever updatedName is, so the old place's site
+  // or booking page is never shown under the new name.
+  updatedPrice?: string;
+  updatedUrl?: string;
 }
 
 /** Why locked parts are locked, for viewers who can't unlock them. */
@@ -262,6 +267,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     itemContent: string,
     itemContext: string,
     itemType: 'structured-activity' | 'structured-dining',
+    itemPrice?: string,
   ) => {
     const state = feedbacks[key] ?? { vote: null, comment: '', isSubmitting: false };
     setFeedback(key, { isSubmitting: true });
@@ -276,6 +282,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             itemContent,
             itemContext,
             itemType,
+            ...(itemPrice ? { itemPrice } : {}),
             feedback: { vote: state.vote, comment: state.comment },
             fullItinerary: rawItinerary || JSON.stringify(data),
             tripPreferences: tripPreferences || {},
@@ -289,17 +296,26 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
       setOpenComment(null);
 
       if (result.changed) {
-        // Try to parse structured {name, description} response
+        // Structured response: the new place's name, description, price and link
         let updatedName: string | undefined;
         let updatedDescription: string | undefined;
-        try {
-          const parsed = JSON.parse(result.updatedContent);
-          updatedName = parsed.name?.trim();
-          updatedDescription = parsed.description?.trim();
-        } catch {
-          updatedDescription = stripMarkdown(result.updatedContent);
+        let updatedPrice: string | undefined;
+        let updatedUrl: string | undefined;
+        if (result.replacement?.name) {
+          updatedName = result.replacement.name;
+          updatedDescription = result.replacement.description;
+          updatedPrice = result.replacement.price;
+          updatedUrl = result.replacement.url;
+        } else {
+          try {
+            const parsed = JSON.parse(result.updatedContent);
+            updatedName = parsed.name?.trim();
+            updatedDescription = parsed.description?.trim();
+          } catch {
+            updatedDescription = stripMarkdown(result.updatedContent);
+          }
         }
-        setFeedback(key, { isSubmitting: false, updatedName, updatedDescription });
+        setFeedback(key, { isSubmitting: false, updatedName, updatedDescription, updatedPrice, updatedUrl });
         toast({ title: "Updated!", description: "This recommendation has been refreshed." });
       } else {
         setFeedback(key, { isSubmitting: false });
@@ -323,11 +339,13 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     const period = data.days[dayIdx].periods[periodIdx];
     const currentName = state.updatedName ?? activity.name;
     const currentDescription = state.updatedDescription ?? activity.description;
+    const currentPrice = state.updatedName ? state.updatedPrice : activity.cost;
     return submitItemFeedback(
       key,
       `${currentName}: ${currentDescription}`,
       `Day ${day.dayNumber}: ${day.title} > ${period.label}`,
       'structured-activity',
+      currentPrice,
     );
   }, [data, feedbacks, submitItemFeedback]);
 
@@ -344,11 +362,13 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     const period = data.days[dayIdx].periods[periodIdx];
     const currentName = state.updatedName ?? dining.name;
     const currentDescription = state.updatedDescription ?? dining.description;
+    const currentPrice = state.updatedName ? state.updatedPrice : dining.priceRange;
     return submitItemFeedback(
       key,
       `${currentName}: ${currentDescription}`,
       `Day ${day.dayNumber}: ${day.title} > ${period.label}`,
       'structured-dining',
+      currentPrice,
     );
   }, [data, feedbacks, submitItemFeedback]);
 
@@ -445,11 +465,19 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     const displayName = fb.updatedName ?? activity.name;
     // A note on this stop says its booking or fee caveat once, at the foot
     // of the card; the description and price drop their copy of it.
-    const stopNotes = notes.byStop.get(activityNoteKey(dayIdx, periodIdx, actIdx));
+    // ...unless the stop was swapped: those notes were about the old place.
+    const stopNotes = fb.updatedName ? undefined : notes.byStop.get(activityNoteKey(dayIdx, periodIdx, actIdx));
     const description = fb.updatedDescription
       ? stripMarkdown(fb.updatedDescription)
       : stopNotes ? withoutLogistics(activity.description) : activity.description;
-    const cost = activity.cost && stopNotes ? priceOnly(activity.cost) : activity.cost;
+    // Once swapped, the card is the new place: its price and a link to find
+    // it; the old place's cost and booking page no longer apply.
+    const swapped = !!fb.updatedName;
+    const cost = swapped
+      ? fb.updatedPrice
+      : activity.cost && stopNotes ? priceOnly(activity.cost) : activity.cost;
+    const linkUrl = swapped ? fb.updatedUrl : activity.bookingUrl;
+    const bookingUrl = swapped ? undefined : activity.bookingUrl;
 
     return (
       <div
@@ -500,6 +528,19 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             >
               <Frown className="w-3.5 h-3.5" />
             </button>
+            {/* Chat: a comment without a vote */}
+            <button
+              onClick={() => setOpenComment(key)}
+              className={cn(
+                "p-1.5 rounded-lg transition-colors",
+                isOpen && !fb.vote
+                  ? "bg-foreground text-background"
+                  : "text-muted-foreground hover:text-foreground hover:bg-accent"
+              )}
+              title="Request a change"
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+            </button>
             </>)}
           </div>
         </div>
@@ -516,19 +557,19 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
           )}
         </p>
 
-        {(activity.duration || cost || activity.bookingUrl) && (
+        {(activity.duration || cost || linkUrl) && (
           <p className="mt-2 text-xs text-muted-foreground">
             {[activity.duration, cost].filter(Boolean).join(' · ')}
-            {activity.bookingUrl && (
+            {linkUrl && (
               <>
                 {(activity.duration || cost) && ' · '}
                 <a
-                  href={activity.bookingUrl}
+                  href={linkUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="font-medium text-primary hover:underline"
                 >
-                  Book
+                  {bookingUrl ? 'Book' : 'Find it'}
                 </a>
               </>
             )}
@@ -583,11 +624,18 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     const fb = getFeedback(key);
     const isOpen = openComment === key;
     const displayName = fb.updatedName ?? dining.name;
-    const stopNotes = notes.byStop.get(diningNoteKey(dayIdx, periodIdx, i));
+    // Notes on a swapped restaurant were about the old one.
+    const stopNotes = fb.updatedName ? undefined : notes.byStop.get(diningNoteKey(dayIdx, periodIdx, i));
     const description = fb.updatedDescription
       ? stripMarkdown(fb.updatedDescription)
       : stopNotes ? withoutLogistics(dining.description) : dining.description;
-    const priceRange = dining.priceRange && stopNotes ? priceOnly(dining.priceRange) : dining.priceRange;
+    // Once swapped, the card is the new restaurant: its price and a link to
+    // find it, never the old restaurant's.
+    const swapped = !!fb.updatedName;
+    const priceRange = swapped
+      ? fb.updatedPrice
+      : dining.priceRange && stopNotes ? priceOnly(dining.priceRange) : dining.priceRange;
+    const linkUrl = swapped ? fb.updatedUrl : dining.url;
     return (
       <div
         key={key}
@@ -601,8 +649,8 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               {dining.isPrimary === false && <span className="text-xs text-muted-foreground">Or</span>}
-              {dining.url ? (
-                <a href={dining.url} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-foreground underline-offset-2 hover:underline">{displayName}</a>
+              {linkUrl ? (
+                <a href={linkUrl} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-foreground underline-offset-2 hover:underline">{displayName}</a>
               ) : (
                 <p className="text-sm font-medium text-foreground">{displayName}</p>
               )}
@@ -647,6 +695,19 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
               aria-pressed={fb.vote === 'down'}
             >
               <Frown className="w-3.5 h-3.5" />
+            </button>
+            {/* Chat: a comment without a vote */}
+            <button
+              onClick={() => setOpenComment(key)}
+              className={cn(
+                "p-1.5 rounded-lg transition-colors",
+                isOpen && !fb.vote
+                  ? "bg-foreground text-background"
+                  : "text-muted-foreground hover:text-foreground hover:bg-accent"
+              )}
+              title="Request a change"
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
             </button>
             </>)}
           </div>

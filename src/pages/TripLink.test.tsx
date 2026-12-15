@@ -83,7 +83,7 @@ describe("feedback link page", () => {
     expect(screen.queryByLabelText("What's your first name?")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^Days \(/ }));
     expect(screen.getAllByText(DAY_ONE).length).toBeGreaterThan(0);
-    expect(screen.queryByLabelText("Edit the itinerary")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Request changes")).not.toBeInTheDocument();
     // The join brings the plan back with it: no second view call.
     expect(calls.map(c => c.body.action)).toEqual(["view", "join"]);
     const join = calls.find(c => c.body.action === "join")!;

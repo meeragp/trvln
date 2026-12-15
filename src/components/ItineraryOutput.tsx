@@ -793,8 +793,7 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
       <button
         type="button"
         onClick={() => (isPreview && onUnlockRequest ? onUnlockRequest() : setEditMode(v => !v))}
-        aria-label="Edit the itinerary"
-        title="Edit the itinerary"
+        aria-label="Request changes"
         className="flex items-center gap-1.5 min-h-11 text-sm font-medium text-primary underline underline-offset-4 hover:text-foreground transition-colors"
       >
         <span className="sm:hidden">Edit</span>

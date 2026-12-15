@@ -27,7 +27,7 @@ import { toast } from "@/hooks/use-toast";
 import type { ItineraryData, PlacePhoto } from "@/types/itinerary";
 import { parseStructuredItinerary, stripPlanningSection, buildEditableItinerary, mergeEditedItinerary } from "@/lib/itineraryEdit";
 import { applyStayPages, fetchStayPages, staysToLookUp, type FoundStayPages } from "@/lib/stayPagesLookup";
-import { applyTripPictures, buildPicturesRequest, coverOption, fetchTripCovers, fetchTripPictures, needsCover, needsPictures } from "@/lib/tripPictures";
+import { applyTripPictures, buildPicturesRequest, coverKey, coverOption, fetchTripCovers, fetchTripPictures, needsCover, needsPictures } from "@/lib/tripPictures";
 import type { Json } from "@/integrations/supabase/types";
 import {
   changedFields, fillFromReading, mergeReadings, readingTargets, syncNotePlaces,
@@ -84,7 +84,7 @@ export type ItineraryVariant = {
   // place before its itinerary is written (see lib/tripPictures.ts). Kept
   // once found, so the card does not change photo when the trip is written;
   // a null photo means it was looked up and nothing fit.
-  cover?: { photo: PlacePhoto | null };
+  cover?: { for?: string; photo: PlacePhoto | null };
 };
 
 type IdentifiedDestination = {
@@ -1087,9 +1087,21 @@ const Index = () => {
     setView('results');
   }, [resetReadings]);
 
+  // Start the next trip from a blank form. Supersede any generation still in
+  // flight first: it would otherwise finish by writing the previous trip's
+  // answers (and its itineraries) back over the reset.
   const handleNewSearch = useCallback(() => {
+    runIdRef.current += 1;
+    generationContextRef.current = null;
+    startedVariantsRef.current = new Set();
+    setIsGenerating(false);
+    setIsReconnecting(false);
+    setIsSuggestingThemes(false);
+    setIsAnalyzingMedia(false);
+    setComparing(false);
     setPreferences(defaultPreferences);
     resetReadings();
+    presetFieldsRef.current = {};
     dismissedPlacesRef.current = new Set();
     setDestinationHints(null);
     setItineraries([]);
@@ -1424,21 +1436,27 @@ const Index = () => {
   // waiting for its itinerary: one lookup for every option still without one.
   // An option is asked about once per session; a failed lookup is tried again
   // on the next visit.
+  // Asked-about options are remembered by id and what the cover is found
+  // from, since ids repeat across trips, and an answer lands only on the
+  // option it was asked for: another trip opened meanwhile keeps its own.
   const coversAskedRef = useRef(new Set<string>());
   useEffect(() => {
-    const options = itineraries
-      .filter(v => needsCover(v) && !coversAskedRef.current.has(v.id))
+    const asked = (v: ItineraryVariant) => `${v.id}\u0000${coverKey(v)}`;
+    const pending = itineraries.filter(v => needsCover(v) && !coversAskedRef.current.has(asked(v)));
+    const options = pending
       .map(v => coverOption(v, preferences.cities[0] ?? ''))
       .filter((o): o is NonNullable<typeof o> => !!o);
     if (options.length === 0) return;
-    for (const o of options) coversAskedRef.current.add(o.id);
+    const keyById = new Map(pending.map(v => [v.id, coverKey(v)]));
+    for (const v of pending) coversAskedRef.current.add(asked(v));
     void (async () => {
       const found = await fetchTripCovers(options, await getHeaders());
       if (!found) return;
       setItineraries(prev => prev.map(it => {
-        if (!found.has(it.id) || it.cover) return it;
+        const key = keyById.get(it.id);
+        if (!found.has(it.id) || key !== coverKey(it) || !needsCover(it)) return it;
         stayPagesUnsavedRef.current = true;
-        return { ...it, cover: { photo: found.get(it.id) ?? null } };
+        return { ...it, cover: { for: key, photo: found.get(it.id) ?? null } };
       }));
     })();
   }, [itineraries, preferences.cities, getHeaders]);
@@ -1697,6 +1715,7 @@ const Index = () => {
         if (allImageUrls.length > 0) {
           const source = hasPhotos && hasVideoFrames ? 'mixed' : hasVideoFrames ? 'video' : 'image';
           const { destinations: identified, reading, error: detectError } = await analyzeInspiration(allImageUrls, source);
+          if (isStale()) return;
           if (detectError) toast({ title: "Couldn't identify locations from your media", description: detectError });
           if (reading) {
             mediaNow = mergeReadings(mediaNow, reading);
@@ -1903,7 +1922,7 @@ const Index = () => {
           <ChevronLeft className="w-4 h-4" />
           Back
         </button>
-        <HomeLink onNavigate={() => setView('input')} aria-label="Travellin' home" className="flex items-center gap-2">
+        <HomeLink onNavigate={handleNewSearch} aria-label="Travellin' home" className="flex items-center gap-2">
           <img src="/favicon.svg" alt="" className="w-5 h-5" />
           <span className="font-display text-lg leading-none">Travellin'</span>
         </HomeLink>
@@ -1925,7 +1944,7 @@ const Index = () => {
   if (view === 'saved-list') {
     return (
       <>
-        <SavedTripsList onBack={() => setView('input')} onOpen={handleOpenSavedTrip} />
+        <SavedTripsList onBack={() => setView('input')} onHome={handleNewSearch} onOpen={handleOpenSavedTrip} />
         <AuthModal
           open={showAuthModal}
           onOpenChange={handleAuthModalOpenChange}
@@ -2015,7 +2034,7 @@ const Index = () => {
               >
                 <div ref={tripHeaderRef} className="sticky top-[57px] z-20 bg-card/95 backdrop-blur-sm px-6 py-5 md:px-8 rounded-t-2xl flex items-start justify-between gap-4">
                   <div className="min-w-0">
-                    {itineraries.length > 1 && currentItinerary && !(comparing) && (
+                    {itineraries.length > 1 && currentItinerary && (
                       <p className="text-xs text-muted-foreground mb-0.5">Option {activeVariant + 1} of {itineraries.length}</p>
                     )}
                     <h2 className="font-display text-xl text-foreground leading-tight">
