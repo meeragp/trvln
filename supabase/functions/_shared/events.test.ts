@@ -123,8 +123,9 @@ Deno.test("each action logs its one event, keyed by trip, version and inviter; n
   strictEqual((await organizer({ action: "publish", proposalId: proposal.id })).status, 409);
   expectOnly(logged(), null);
 
-  // Every event fired, and each carries trip, version and inviter.
-  assertEquals([...new Set(store.events.map(e => e.name))].sort(), [...EVENT_NAMES].sort());
+  // Every event fired, and each carries trip, version and inviter. (A pick is
+  // about the whole trip, not one version: see the whole-trip test below.)
+  assertEquals([...new Set(store.events.map(e => e.name))].sort(), EVENT_NAMES.filter(n => n !== "option_picked").sort());
   for (const e of store.events) {
     strictEqual(e.trip_id, "trip-1", e.name);
     assert(e.trip_version_id, `${e.name}: version id`);
@@ -141,4 +142,34 @@ Deno.test("each action logs its one event, keyed by trip, version and inviter; n
   // The published version's event names the new version.
   const pub = store.events.find(e => e.name === "version_published")!;
   assertEquals([pub.version_number, (pub.properties as any).from_version], [2, 1]);
+});
+
+Deno.test("a whole-trip link logs per option, and a pick once per change", async () => {
+  const store = memoryFeedbackStore([fixtureTrip()]);
+  const { body } = await handleShareTrip({ store }, ORGANIZER, { action: "share", tripId: "trip-1", variantId: null, organizerName: "Maya" });
+  assertEquals(store.events.map(e => [e.name, (e.properties as any).scope, (e.properties as any).variant_ids]),
+    [["trip_shared", "trip", ["slow", "nightlife"]]]);
+  await handleShareTrip({ store }, ORGANIZER, { action: "share", tripId: "trip-1", variantId: null });
+  strictEqual(store.events.length, 1, "sharing again is not a new share");
+
+  const friend = (input: Record<string, unknown>) => handleTripLink({ store }, device(1), { token: body.token, ...input } as any);
+  await friend({ action: "join", name: "Sam" });
+  store.events.length = 0;
+
+  // Opens and feedback name the option they were about, and the link they came by.
+  await friend({ action: "view", variantId: "nightlife" });
+  await friend({ action: "overall", variantId: "nightlife", sentiment: "love" });
+  assertEquals(store.events.map(e => [e.name, (e.properties as any).variant_id, (e.properties as any).via, e.version_number]),
+    [["link_opened", "nightlife", "trip", 1], ["overall_submitted", "nightlife", "trip", 1]]);
+  store.events.length = 0;
+
+  await friend({ action: "pick", variantId: "nightlife" });
+  await friend({ action: "pick", variantId: "nightlife" }); // no change
+  await friend({ action: "pick", variantId: null });
+  assertEquals(store.events.map(e => [e.name, (e.properties as any).variant_id, (e.properties as any).from]),
+    [["option_picked", "nightlife", null], ["option_picked", null, "nightlife"]]);
+  for (const e of store.events) {
+    strictEqual(e.inviter_id, ORGANIZER);
+    strictEqual(e.participant_id, store.participants[0].id);
+  }
 });

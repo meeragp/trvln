@@ -5,9 +5,10 @@ import { supabaseFeedbackStore } from "../_shared/feedbackStore.ts";
 import { handleShareTrip } from "../_shared/shareTrip.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 
-// The organizer shares one theme of a saved trip for group feedback, or stops
-// sharing it. Sharing snapshots the theme as v1 (first time only) and returns
-// its link token. All logic is in _shared/shareTrip.ts.
+// The organizer shares one theme of a saved trip for group feedback, or the
+// whole trip (every theme, variantId null), or stops sharing it. Sharing
+// snapshots each theme as v1 (first time only) and returns the link token.
+// All logic is in _shared/shareTrip.ts.
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -35,13 +36,14 @@ const RequestSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("share"),
     tripId: z.string().uuid(),
-    variantId: z.string().min(1).max(100),
+    // null: the whole trip, every written-out option.
+    variantId: z.string().min(1).max(100).nullable(),
     organizerName: z.string().max(100).nullish(),
   }),
   z.object({
     action: z.literal("unshare"),
     tripId: z.string().uuid(),
-    variantId: z.string().min(1).max(100),
+    variantId: z.string().min(1).max(100).nullable(),
   }),
 ]);
 

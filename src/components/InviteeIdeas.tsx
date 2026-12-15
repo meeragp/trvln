@@ -3,7 +3,7 @@ import { Loader2, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { IDEA_SOURCES } from "@/lib/feedbackLabels";
-import { addIdea, myIdeas, removeIdea, type MyIdea } from "@/lib/groupFeedback";
+import { addIdea, linkKey, myIdeas, removeIdea, type LinkTarget, type MyIdea } from "@/lib/groupFeedback";
 
 // Ideas: a friend pastes a TikTok, an Instagram post, a Google Maps pin, any
 // link, a sentence with a link in it, or just types a place. It's read in the
@@ -16,11 +16,15 @@ const POLL_MS = 3000;
 const POLL_MAX = 40;
 
 /** Polls while any idea is still being read, then stops. */
-export function useIdeaPolling(token: string, ideas: MyIdea[], onIdeas: (ideas: MyIdea[]) => void) {
+export function useIdeaPolling(link: LinkTarget, ideas: MyIdea[], onIdeas: (ideas: MyIdea[]) => void) {
   const pending = ideas.some(i => i.status === "pending");
   const polls = useRef(0);
   const latest = useRef(onIdeas);
   latest.current = onIdeas;
+  // A whole-trip link's target is rebuilt each render; poll on what it names.
+  const key = linkKey(link);
+  const target = useRef(link);
+  target.current = link;
   useEffect(() => {
     if (!pending) {
       polls.current = 0;
@@ -30,18 +34,18 @@ export function useIdeaPolling(token: string, ideas: MyIdea[], onIdeas: (ideas: 
     const timer = window.setTimeout(async () => {
       polls.current++;
       try {
-        latest.current((await myIdeas(token)).ideas);
+        latest.current((await myIdeas(link)).ideas);
       } catch {
         /* try again on the next tick */
       }
     }, POLL_MS);
     return () => window.clearTimeout(timer);
-  }, [token, pending, ideas]);
+  }, [key, pending, ideas]);
 }
 
 /** The paste box: one field, Enter or the button sends it. */
-function IdeaInput({ token, stopId, autoFocus, onIdeas, onDone, compact }: {
-  token: string;
+function IdeaInput({ link, stopId, autoFocus, onIdeas, onDone, compact }: {
+  link: LinkTarget;
   stopId?: string;
   autoFocus?: boolean;
   onIdeas: (ideas: MyIdea[]) => void;
@@ -58,7 +62,7 @@ function IdeaInput({ token, stopId, autoFocus, onIdeas, onDone, compact }: {
     setBusy(true);
     setError(null);
     try {
-      onIdeas((await addIdea(token, text, stopId ? { stopId } : {})).ideas);
+      onIdeas((await addIdea(link, text, stopId ? { stopId } : {})).ideas);
       setText("");
       onDone?.();
     } catch (err) {
@@ -100,8 +104,8 @@ function IdeaInput({ token, stopId, autoFocus, onIdeas, onDone, compact }: {
 }
 
 /** One of your ideas: what it is, what we made of it, and a way to take it back. */
-export function IdeaRow({ token, idea, organizer, onIdeas }: {
-  token: string;
+export function IdeaRow({ link, idea, organizer, onIdeas }: {
+  link: LinkTarget;
   idea: MyIdea;
   organizer: string | null;
   onIdeas: (ideas: MyIdea[]) => void;
@@ -112,7 +116,7 @@ export function IdeaRow({ token, idea, organizer, onIdeas }: {
   const remove = async () => {
     setBusy(true);
     try {
-      onIdeas((await removeIdea(token, idea.id)).ideas);
+      onIdeas((await removeIdea(link, idea.id)).ideas);
     } catch {
       setBusy(false);
     }
@@ -153,8 +157,8 @@ export function IdeaRow({ token, idea, organizer, onIdeas }: {
 }
 
 /** "Got a spot in mind?": ideas for the whole trip, plus a list of all yours. */
-export function IdeasCard({ token, organizer, ideas, onIdeas }: {
-  token: string;
+export function IdeasCard({ link, organizer, ideas, onIdeas }: {
+  link: LinkTarget;
   organizer: string | null;
   ideas: MyIdea[];
   onIdeas: (ideas: MyIdea[]) => void;
@@ -178,12 +182,12 @@ export function IdeasCard({ token, organizer, ideas, onIdeas }: {
       </div>
       {open && (
         <div className="mt-3">
-          <IdeaInput token={token} autoFocus onIdeas={onIdeas} onDone={() => setOpen(false)} />
+          <IdeaInput link={link} autoFocus onIdeas={onIdeas} onDone={() => setOpen(false)} />
         </div>
       )}
       {ideas.length > 0 && (
         <ul className="mt-2 divide-y divide-border/60">
-          {ideas.map(i => <IdeaRow key={i.id} token={token} idea={i} organizer={organizer} onIdeas={onIdeas} />)}
+          {ideas.map(i => <IdeaRow key={i.id} link={link} idea={i} organizer={organizer} onIdeas={onIdeas} />)}
         </ul>
       )}
     </section>
@@ -191,8 +195,8 @@ export function IdeasCard({ token, organizer, ideas, onIdeas }: {
 }
 
 /** Inside "Not for me": a place to say what would be better instead. */
-export function InsteadIdea({ token, stopId, ideas, onIdeas }: {
-  token: string;
+export function InsteadIdea({ link, stopId, ideas, onIdeas }: {
+  link: LinkTarget;
   stopId: string;
   ideas: MyIdea[];
   onIdeas: (ideas: MyIdea[]) => void;
@@ -211,7 +215,7 @@ export function InsteadIdea({ token, stopId, ideas, onIdeas }: {
           ))}
         </ul>
       )}
-      {mine.length < 2 && <IdeaInput token={token} stopId={stopId} onIdeas={onIdeas} compact />}
+      {mine.length < 2 && <IdeaInput link={link} stopId={stopId} onIdeas={onIdeas} compact />}
     </div>
   );
 }

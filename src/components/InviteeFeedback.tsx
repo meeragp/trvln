@@ -7,7 +7,7 @@ import { InsteadIdea } from "@/components/InviteeIdeas";
 import { DIRECTIONS, REACTION_OPTIONS, REASON_OPTIONS, SENTIMENT_OPTIONS, VIBE_LABELS } from "@/lib/feedbackLabels";
 import {
   sendOverall, sendReaction, sendVibes,
-  type FeedbackState, type MyFeedback, type MyIdea, type Participation, type Reaction, type ReactionReason,
+  type FeedbackState, type LinkTarget, type MyFeedback, type MyIdea, type Participation, type Reaction, type ReactionReason,
   type Sentiment, type StopReaction, type VibeDirection, type VibeKey,
 } from "@/lib/groupFeedback";
 
@@ -21,24 +21,32 @@ const ERROR = "That didn't save. Try again?";
 type Step = "overall" | "vibes" | "done";
 
 /** The take card: step 1 overall, step 2 vibe check, then a summary to edit from. */
-export function TakeCard({ token, organizer, name, feedback, vibeSections, onChange }: {
-  token: string;
+export function TakeCard({ link, organizer, name, feedback, vibeSections, onChange, planLabel, raised = true }: {
+  link: LinkTarget;
   organizer: string | null;
   name: string;
   feedback: FeedbackState;
   vibeSections: { key: VibeKey; examples: string[] }[];
   onChange: (next: FeedbackState) => void;
+  /** Which plan this is about, when the link carries several ("🌙 Lisbon After Dark"). */
+  planLabel?: string;
+  /** Overlaps the hero above it (the one-plan page); off when it sits lower down. */
+  raised?: boolean;
 }) {
   const { mine, status } = feedback;
   const [step, setStep] = useState<Step>(mine.overall ? "done" : "overall");
   const who = organizer ?? "The organizer";
 
   return (
-    <section aria-label="Your take" className="relative z-10 mx-3 -mt-5 rounded-3xl bg-card px-5 pt-5 pb-5 shadow-medium">
+    <section
+      aria-label="Your take"
+      className={cn("relative z-10 mx-3 rounded-3xl bg-card px-5 pt-5 pb-5 shadow-medium", raised ? "-mt-5" : "mt-3")}
+    >
       {step === "overall" && (
         <OverallStep
           name={name}
-          token={token}
+          link={link}
+          planLabel={planLabel}
           organizer={organizer}
           initial={mine.overall}
           editing={!!mine.overall}
@@ -51,7 +59,7 @@ export function TakeCard({ token, organizer, name, feedback, vibeSections, onCha
       )}
       {step === "vibes" && (
         <VibeStep
-          token={token}
+          link={link}
           sections={vibeSections}
           initial={mine.vibes}
           onSaved={next => { onChange(next); setStep("done"); }}
@@ -77,9 +85,10 @@ function StepLabel({ children }: { children: ReactNode }) {
   return <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">{children}</p>;
 }
 
-function OverallStep({ name, token, organizer, initial, editing, onSaved, onCancel }: {
+function OverallStep({ name, link, planLabel, organizer, initial, editing, onSaved, onCancel }: {
   name: string;
-  token: string;
+  link: LinkTarget;
+  planLabel?: string;
   organizer: string | null;
   initial: MyFeedback["overall"];
   editing: boolean;
@@ -98,7 +107,7 @@ function OverallStep({ name, token, organizer, initial, editing, onSaved, onCanc
     setBusy(true);
     setError(null);
     try {
-      onSaved(await sendOverall(token, sentiment, note.trim() || null));
+      onSaved(await sendOverall(link, sentiment, note.trim() || null));
     } catch {
       setError(ERROR);
     } finally {
@@ -109,7 +118,7 @@ function OverallStep({ name, token, organizer, initial, editing, onSaved, onCanc
   return (
     <form onSubmit={submit}>
       <StepLabel>{editing ? "Your take" : `Hi ${name} · Step 1 of 2`}</StepLabel>
-      <h2 className="mt-1 font-display text-[28px] leading-tight text-foreground">How's the plan looking?</h2>
+      <h2 className="mt-1 font-display text-[28px] leading-tight text-foreground">{planLabel ? `How's ${planLabel} looking?` : "How's the plan looking?"}</h2>
       <div role="radiogroup" aria-label="Your overall take" className="mt-4 grid grid-cols-3 gap-2">
         {SENTIMENT_OPTIONS.map(o => (
           <button
@@ -159,8 +168,8 @@ function OverallStep({ name, token, organizer, initial, editing, onSaved, onCanc
   );
 }
 
-function VibeStep({ token, sections, initial, onSaved, onSkip }: {
-  token: string;
+function VibeStep({ link, sections, initial, onSaved, onSkip }: {
+  link: LinkTarget;
   sections: { key: VibeKey; examples: string[] }[];
   initial: MyFeedback["vibes"];
   onSaved: (next: FeedbackState) => void;
@@ -176,7 +185,7 @@ function VibeStep({ token, sections, initial, onSaved, onSkip }: {
     setBusy(true);
     setError(null);
     try {
-      onSaved(await sendVibes(token, vibes));
+      onSaved(await sendVibes(link, vibes));
     } catch {
       setError(ERROR);
     } finally {
@@ -328,8 +337,8 @@ export function ParticipationLine({ status, you }: { status: Participation; you:
 }
 
 /** Love / Fine / Not for me under a stop. "Not for me" opens reasons and a note. */
-export function StopReactionBar({ token, stopId, stopName, current, onChange, ideas, onIdeas }: {
-  token: string;
+export function StopReactionBar({ link, stopId, stopName, current, onChange, ideas, onIdeas }: {
+  link: LinkTarget;
   stopId: string;
   stopName: string;
   current: StopReaction | undefined;
@@ -348,7 +357,7 @@ export function StopReactionBar({ token, stopId, stopName, current, onChange, id
     setBusy(true);
     setError(null);
     try {
-      onChange(await sendReaction(token, stopId, reaction, details));
+      onChange(await sendReaction(link, stopId, reaction, details));
       return true;
     } catch {
       setError(ERROR);
@@ -437,7 +446,7 @@ export function StopReactionBar({ token, stopId, stopName, current, onChange, id
             placeholder="Anything else? (optional)"
             className="min-h-[56px] resize-none rounded-xl bg-background text-base"
           />
-          {onIdeas && <InsteadIdea token={token} stopId={stopId} ideas={ideas ?? []} onIdeas={onIdeas} />}
+          {onIdeas && <InsteadIdea link={link} stopId={stopId} ideas={ideas ?? []} onIdeas={onIdeas} />}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" size="sm" onClick={() => setDetailsOpen(false)}>Later</Button>
             <Button type="button" size="sm" onClick={saveDetails} disabled={busy}>

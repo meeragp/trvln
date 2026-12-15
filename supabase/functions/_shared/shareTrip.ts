@@ -8,9 +8,10 @@ import { ensureStopIds } from "./stopIds.ts";
 
 export type HandlerResult = { status: number; body: Record<string, unknown> };
 
+// variantId null: the whole trip, every option that is written out.
 export type ShareTripInput =
-  | { action: "share"; tripId: string; variantId: string; organizerName?: string | null }
-  | { action: "unshare"; tripId: string; variantId: string };
+  | { action: "share"; tripId: string; variantId: string | null; organizerName?: string | null }
+  | { action: "unshare"; tripId: string; variantId: string | null };
 
 export interface ShareTripDeps {
   store: FeedbackStore;
@@ -38,6 +39,13 @@ function findShareableVariant(variants: unknown, variantId: string): { index: nu
 export const latestPublished = (versions: TripVersionRow[]): TripVersionRow | null =>
   [...versions].reverse().find(v => v.status === "published" || v.status === "locked") ?? null;
 
+/** Every option with a written-out itinerary, in the trip's order. */
+function shareableVariants(variants: unknown): { index: number; variant: Json; itinerary: Json }[] {
+  if (!Array.isArray(variants)) return [];
+  return variants.flatMap(v => (isObj(v) && typeof v.id === "string" ? [findShareableVariant(variants, v.id)] : []))
+    .filter((v): v is { index: number; variant: Json; itinerary: Json } => v !== null);
+}
+
 export async function handleShareTrip(
   deps: ShareTripDeps,
   userId: string | null,
@@ -60,33 +68,46 @@ export async function handleShareTrip(
     return { status: 200, body: { ok: true } };
   }
 
-  const found = findShareableVariant(trip.variants, input.variantId);
-  if (!found) return fail(409, "theme_not_ready");
+  // The options this link carries: one, or every one that is written out.
+  // One still being written joins a whole-trip link the next time it's shared.
+  const wholeTrip = input.variantId === null;
+  const found = wholeTrip
+    ? shareableVariants(trip.variants)
+    : [findShareableVariant(trip.variants, input.variantId as string)].filter(f => f !== null);
+  if (!found.length) return fail(409, "theme_not_ready");
 
   // Every stop needs its id before v1 is snapshotted. The browser mints them
   // before saving; any it missed are minted here and written back, so the
   // organizer's copy and the snapshot agree.
-  const { itinerary, minted } = ensureStopIds(found.itinerary);
-  if (minted) {
+  const withIds = found.map(f => {
+    const { itinerary, minted } = ensureStopIds(f.itinerary);
+    return { ...f, itinerary, minted: minted > 0 };
+  });
+  if (withIds.some(f => f.minted)) {
     const variants = [...(trip.variants as unknown[])];
-    variants[found.index] = { ...found.variant, structuredData: itinerary };
+    for (const f of withIds) if (f.minted) variants[f.index] = { ...f.variant, structuredData: f.itinerary };
     await store.setSavedTripVariants(trip.id, variants);
   }
 
-  const versions = await store.listVersions(trip.id, input.variantId);
-  let current = latestPublished(versions);
-  if (!current) {
-    const stamp = now().toISOString();
-    current = await store.insertVersion({
-      trip_id: trip.id,
-      variant_id: input.variantId,
-      version_number: (versions.at(-1)?.version_number ?? 0) + 1,
-      itinerary,
-      changelog: [],
-      status: "published",
-      published_at: stamp,
-      created_by: userId,
-    });
+  const shared: { variantId: string; current: TripVersionRow; minted: boolean; itinerary: unknown }[] = [];
+  for (const f of withIds) {
+    const variantId = f.variant.id as string;
+    const versions = await store.listVersions(trip.id, variantId);
+    let current = latestPublished(versions);
+    if (!current) {
+      const stamp = now().toISOString();
+      current = await store.insertVersion({
+        trip_id: trip.id,
+        variant_id: variantId,
+        version_number: (versions.at(-1)?.version_number ?? 0) + 1,
+        itinerary: f.itinerary,
+        changelog: [],
+        status: "published",
+        published_at: stamp,
+        created_by: userId,
+      });
+    }
+    shared.push({ variantId, current, minted: f.minted, itinerary: f.itinerary });
   }
 
   const organizerName = cleanDisplayName(input.organizerName);
@@ -94,7 +115,8 @@ export async function handleShareTrip(
   if (!link) {
     let coverPlaceId: string | null = null;
     if (deps.findCoverPlace) {
-      const { title } = tripHeadline(trip.title, trip.preferences, current.itinerary);
+      // A whole-trip link is headed by where the trip goes, not one option's take on it.
+      const { title } = tripHeadline(trip.title, trip.preferences, wholeTrip ? null : shared[0].current.itinerary);
       coverPlaceId = await deps.findCoverPlace(title).catch(() => null);
     }
     link = await store.insertLink({
@@ -108,26 +130,41 @@ export async function handleShareTrip(
     await store.logEvent({
       name: "trip_shared",
       trip_id: trip.id,
-      trip_version_id: current.id,
-      version_number: current.version_number,
+      trip_version_id: wholeTrip ? null : shared[0].current.id,
+      version_number: wholeTrip ? null : shared[0].current.version_number,
       inviter_id: userId,
       user_id: userId,
-      properties: { variant_id: input.variantId },
+      properties: wholeTrip
+        ? { scope: "trip", variant_ids: shared.map(s => s.variantId) }
+        : { variant_id: input.variantId },
     });
   } else if (organizerName && organizerName !== link.organizer_name) {
     await store.updateLink(link.id, { organizer_name: organizerName });
     link = { ...link, organizer_name: organizerName };
   }
 
+  // Ids minted here come back, so the browser adopts them and its next edit
+  // or save carries them.
+  const minted = shared.filter(s => s.minted);
+  if (wholeTrip) {
+    return {
+      status: 200,
+      body: {
+        token: link.token,
+        organizerName: link.organizer_name,
+        scope: "trip",
+        variantIds: shared.map(s => s.variantId),
+        ...(minted.length ? { itineraries: Object.fromEntries(minted.map(s => [s.variantId, s.itinerary])) } : {}),
+      },
+    };
+  }
   return {
     status: 200,
     body: {
       token: link.token,
       organizerName: link.organizer_name,
-      versionNumber: current.version_number,
-      // Only when ids were minted here: the browser adopts them, so its next
-      // edit or save carries them.
-      ...(minted ? { itinerary } : {}),
+      versionNumber: shared[0].current.version_number,
+      ...(minted.length ? { itinerary: minted[0].itinerary } : {}),
     },
   };
 }

@@ -12,6 +12,8 @@ interface ItinerarySwitcherProps {
   loadingVariants: Record<string, boolean>;
   // In the side-by-side view no single trip is open, so none is marked.
   noneActive?: boolean;
+  // A short note under a card, by variant id ("★ Your pick").
+  marks?: Record<string, string>;
 }
 
 /** One card per trip option: a photo of it, its name and where it goes. The
@@ -23,6 +25,7 @@ export function ItinerarySwitcher({
   onSelect,
   loadingVariants,
   noneActive,
+  marks,
 }: ItinerarySwitcherProps) {
   // On a phone the cards scroll sideways: keep the open trip's card in view.
   const rowRef = useRef<HTMLDivElement>(null);
@@ -78,6 +81,7 @@ export function ItinerarySwitcher({
                 {isLoading && hasContent && <Loader2 className="ml-auto h-3 w-3 shrink-0 animate-spin" />}
               </span>
               {place && <span className="truncate text-[13px] text-muted-foreground">{place}</span>}
+              {marks?.[variant.id] && <span className="truncate text-[13px] font-semibold text-primary">{marks[variant.id]}</span>}
             </div>
           </button>
         );
