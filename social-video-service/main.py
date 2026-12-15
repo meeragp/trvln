@@ -225,6 +225,23 @@ def read_caption(tmpdir: str) -> str:
     return ""
 
 
+def read_author(tmpdir: str) -> str:
+    """Who posted the video, as yt-dlp names them (on TikTok, the handle).
+    Empty when unknown; like the caption, it never fails an import."""
+    for path in glob.glob(os.path.join(tmpdir, "*.info.json")):
+        try:
+            with open(path, encoding="utf-8") as f:
+                info = json.load(f)
+        except (OSError, ValueError):
+            continue
+        for key in ("uploader", "channel", "uploader_id", "creator"):
+            name = info.get(key)
+            # Some platforms' ids are bare numbers, which name nobody
+            if isinstance(name, str) and name.strip() and not name.strip().isdigit():
+                return name.strip()[:80]
+    return ""
+
+
 @app.get("/health")
 def health():
     # Report the running yt-dlp version so a deploy can be verified from the
@@ -300,4 +317,9 @@ def extract_video(req: ExtractRequest):
         if not frame_urls:
             raise HTTPException(status_code=500, detail="Failed to upload frames")
 
-        return {"frameUrls": frame_urls, "thumbnailUrl": frame_urls[0], "caption": read_caption(tmpdir)}
+        return {
+            "frameUrls": frame_urls,
+            "thumbnailUrl": frame_urls[0],
+            "caption": read_caption(tmpdir),
+            "author": read_author(tmpdir),
+        }

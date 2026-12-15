@@ -30,7 +30,7 @@ import { parseStructuredItinerary, stripPlanningSection, buildEditableItinerary,
 import { applyStayPages, fetchStayPages, staysToLookUp, type FoundStayPages } from "@/lib/stayPagesLookup";
 import { applyTripPictures, buildPicturesRequest, coverKey, coverOption, fetchTripCovers, fetchTripPictures, needsCover, needsPictures } from "@/lib/tripPictures";
 import type { Json } from "@/integrations/supabase/types";
-import { tripWish, inspirationThumbs } from "@/lib/tripPrompt";
+import { tripWish, inspirationItems, withItemPlaces } from "@/lib/tripPrompt";
 import { TripWish } from "@/components/TripWish";
 import {
   changedFields, fillFromReading, mergeReadings, readingTargets, syncNotePlaces,
@@ -1699,10 +1699,14 @@ const Index = () => {
             mediaNow = mergeReadings(mediaNow, reading);
             setMediaReading(mediaNow);
           }
-          const newLocations = identified
+          const spotted = identified
             .filter(d => d.confidence === 'high' || d.confidence === 'medium')
             .map(d => d.location)
-            .filter(loc => !isDismissed(loc))
+            .filter(loc => !isDismissed(loc));
+          // Kept on the item too, when it was read on its own, so the trip
+          // can say where each piece of inspiration is
+          effectivePreferences = { ...effectivePreferences, media: withItemPlaces(effectivePreferences.media, allImageUrls, spotted) };
+          const newLocations = spotted
             .filter(loc => !effectivePreferences.cities.some(c =>
               c.toLowerCase().includes(loc.toLowerCase()) || loc.toLowerCase().includes(c.toLowerCase())
             ));
@@ -1961,7 +1965,7 @@ const Index = () => {
                 {/* What they asked for, in their words and pictures, so the
                     options read as answers to it and one trip looks unlike
                     another */}
-                <TripWish wish={tripWish(preferences)} thumbs={inspirationThumbs(preferences)} />
+                <TripWish wish={tripWish(preferences)} inspiration={inspirationItems(preferences)} />
                 {itineraries.length > 1 && (
                   <div className="flex items-start justify-between gap-4">
                     <div>
@@ -2170,10 +2174,17 @@ const Index = () => {
                 if (reading) setMediaReading(prev => mergeReadings(prev, reading));
                 const overlaps = (cities: string[], loc: string) => cities.some(c =>
                   c.toLowerCase().includes(loc.toLowerCase()) || loc.toLowerCase().includes(c.toLowerCase()));
-                const newLocations = identified
+                const spotted = identified
                   .filter(d => d.confidence === 'high' || d.confidence === 'medium')
                   .map(d => d.location)
-                  .filter(loc => !isDismissed(loc))
+                  .filter(loc => !isDismissed(loc));
+                if (spotted.length > 0) {
+                  setPreferences(prev => {
+                    const media = withItemPlaces(prev.media, frameUrls, spotted);
+                    return media === prev.media ? prev : { ...prev, media };
+                  });
+                }
+                const newLocations = spotted
                   .filter(loc => !overlaps(preferencesRef.current.cities, loc));
                 if (newLocations.length > 0) {
                   // No toast: the places appear in the list right under the input
