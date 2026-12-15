@@ -1,19 +1,25 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { AlertCircle, ArrowRightLeft, Check, Clock, Loader2, MapPin, MoveRight, Plus, RefreshCw, Scissors, X } from "lucide-react";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  AlertCircle, ArrowRight, ArrowRightLeft, Check, ChevronDown, Clock, Copy, Loader2, Lock, MapPin, MoveRight, Pencil, Plus,
+  RefreshCw, Scissors, Sparkles, Users, X,
+} from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { IDEA_SOURCES, REACTION_OPTIONS, REASON_OPTIONS, SENTIMENT_OPTIONS, VIBE_LABELS } from "@/lib/feedbackLabels";
 import {
-  crewFeedback, crewSummary, decideChange, publishRevision, reviseTheme,
-  type ChangeType, type CrewFeedback as CrewFeedbackData, type CrewIdea, type CrewPerson, type CrewSummary, type Proposal,
-  type ProposedChange, type Published, type VibeDirection, type VibeKey,
+  crewFeedback, crewSummary, decideChange, feedbackUrlFor, publishRevision, reviseTheme,
+  type ChangeType, type ChangelogEntry, type CrewFeedback as CrewFeedbackData, type CrewIdea, type CrewPerson, type CrewSummary,
+  type Proposal, type ProposedChange, type Published, type VibeDirection, type VibeKey,
 } from "@/lib/groupFeedback";
 
-// The organizer's view of what the group said about one shared theme: who has
-// opened it and weighed in, an AI summary, the tallies, and every person's
-// feedback under their name. Only the trip's owner can load it (the server
-// checks); friends never see any of this.
+// The organizer's view of what the group said about one shared theme. Only
+// the trip's owner can load it (the server checks); friends never see any of
+// this.
+//
+// It leads with the one thing to do next: read the gist and turn it into a
+// new version, review the suggested changes, or wait for the crew. Everything
+// else people said, stop by stop and person by person, sits on its own tab.
 
 type Load =
   | { status: "loading" }
@@ -26,7 +32,15 @@ type SummaryState =
   | { status: "error" }
   | { status: "ready"; summary: CrewSummary };
 
-export function CrewFeedbackSheet({ open, onOpenChange, tripId, variantId, themeLabel, onPublished }: {
+type ReviseState =
+  | { status: "idle"; note?: string }
+  | { status: "working" }
+  | { status: "error" }
+  | { status: "ready"; proposal: Proposal };
+
+type Tab = "overview" | "all";
+
+export function CrewFeedbackDialog({ open, onOpenChange, tripId, variantId, themeLabel, onPublished }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   tripId: string;
@@ -35,35 +49,54 @@ export function CrewFeedbackSheet({ open, onOpenChange, tripId, variantId, theme
   onPublished?: (published: Published) => void;
 }) {
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full overflow-y-auto p-0 sm:max-w-xl">
-        {open && <CrewFeedbackBody tripId={tripId} variantId={variantId} themeLabel={themeLabel} onPublished={onPublished} />}
-      </SheetContent>
-    </Sheet>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex h-[100dvh] max-h-[100dvh] w-full max-w-none flex-col gap-0 overflow-hidden border-0 bg-background p-0 sm:h-[min(90vh,880px)] sm:max-w-5xl sm:rounded-3xl sm:border">
+        {open && (
+          <CrewFeedbackBody
+            tripId={tripId}
+            variantId={variantId}
+            themeLabel={themeLabel}
+            onPublished={onPublished}
+            onClose={() => onOpenChange(false)}
+          />
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
 
-export function CrewFeedbackBody({ tripId, variantId, themeLabel, onPublished }: {
+export function CrewFeedbackBody({ tripId, variantId, themeLabel, onPublished, onClose }: {
   tripId: string;
   variantId: string;
   themeLabel: string;
   onPublished?: (published: Published) => void;
+  onClose?: () => void;
 }) {
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [summary, setSummary] = useState<SummaryState>({ status: "idle" });
+  const [revise, setRevise] = useState<ReviseState>({ status: "idle" });
+  const [publishing, setPublishing] = useState(false);
+  const [publishError, setPublishError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   // undefined: the current version.
   const [version, setVersion] = useState<number | undefined>(undefined);
   const [justPublished, setJustPublished] = useState<Published | null>(null);
+  const [tab, setTab] = useState<Tab>("overview");
+  // After a publish the success screen stays up while the new version loads.
+  const quiet = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
-    setLoad({ status: "loading" });
+    if (!quiet.current) setLoad({ status: "loading" });
+    quiet.current = false;
     setSummary({ status: "idle" });
     crewFeedback(tripId, variantId, version)
       .then(data => {
         if (cancelled) return;
         setLoad({ status: "ready", data });
+        // A pending proposal comes back with the version it's for.
+        setRevise(data.proposal ? { status: "ready", proposal: data.proposal } : { status: "idle" });
+        setPublishError(null);
         if (!data.hasFeedback) return;
         // Cached summaries come straight back; a new one takes a few seconds.
         setSummary(data.summary ? { status: "ready", summary: data.summary } : { status: "loading" });
@@ -75,82 +108,312 @@ export function CrewFeedbackBody({ tripId, variantId, themeLabel, onPublished }:
     return () => { cancelled = true; };
   }, [tripId, variantId, attempt, version]);
 
-  return (
-    <div className="pb-10">
-      <SheetHeader className="space-y-1 border-b border-border px-6 pt-6 pb-5 text-left">
-        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">{themeLabel}</p>
-        <SheetTitle className="font-display text-3xl font-normal leading-tight">The crew's take</SheetTitle>
-        <SheetDescription>
-          {load.status === "ready"
-            ? `Version ${load.data.version.number}. Only you can see this page, names included.`
-            : "Only you can see this page, names included."}
-        </SheetDescription>
-      </SheetHeader>
+  const pickVersion = (v: number | undefined) => {
+    setJustPublished(null);
+    setTab("overview");
+    setVersion(v);
+  };
 
-      {load.status === "loading" && (
-        <div className="flex justify-center py-20"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
-      )}
-      {load.status === "error" && (
-        <div className="px-6 py-16 text-center">
-          <p className="mb-4 text-base text-foreground">Couldn't load the feedback.</p>
-          <Button variant="outline" onClick={() => setAttempt(a => a + 1)}>Try again</Button>
+  const startRevision = () => {
+    setRevise({ status: "working" });
+    setPublishError(null);
+    reviseTheme(tripId, variantId)
+      .then(r => setRevise(r.proposal
+        ? { status: "ready", proposal: r.proposal }
+        : { status: "idle", note: "Nothing in the feedback calls for a change. The plan can stay as it is." }))
+      .catch(() => setRevise({ status: "error" }));
+  };
+
+  const decide = (target: { changeId: string } | { all: true }, decision: "accepted" | "rejected" | null) => {
+    if (revise.status !== "ready") return;
+    const proposal = revise.proposal;
+    // Show it straight away; the server's answer replaces it.
+    const ids = "all" in target ? proposal.changes.map(c => c.id) : [target.changeId];
+    setRevise({ status: "ready", proposal: { ...proposal, changes: proposal.changes.map(c => (ids.includes(c.id) ? { ...c, decision } : c)) } });
+    decideChange(tripId, variantId, proposal.id, target, decision)
+      .then(r => setRevise({ status: "ready", proposal: r.proposal }))
+      .catch(() => setRevise({ status: "ready", proposal }));
+  };
+
+  const publish = () => {
+    if (revise.status !== "ready") return;
+    setPublishing(true);
+    setPublishError(null);
+    publishRevision(tripId, variantId, revise.proposal.id)
+      .then(p => {
+        setJustPublished(p);
+        setTab("overview");
+        quiet.current = true;
+        setVersion(undefined);
+        setAttempt(a => a + 1);
+        onPublished?.(p);
+      })
+      .catch(() => setPublishError("Couldn't publish. Try again in a moment."))
+      .finally(() => setPublishing(false));
+  };
+
+  const data = load.status === "ready" ? load.data : null;
+  const showTabs = !!data?.hasFeedback && !justPublished;
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <header className="shrink-0 border-b border-border px-5 pt-5 sm:px-8 sm:pt-7">
+        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 pr-10 sm:pr-8">
+          <div className="min-w-0">
+            {themeLabel && (
+              <p className="truncate text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">{themeLabel}</p>
+            )}
+            <DialogTitle className="mt-1 font-display text-3xl font-normal leading-tight sm:text-4xl">The crew's take</DialogTitle>
+          </div>
+          {data && <VersionSwitch data={data} onPick={pickVersion} />}
         </div>
-      )}
-      {load.status === "ready" && (
-        <div className="space-y-8 px-6 pt-6">
-          <VersionPicker data={load.data} onPick={v => { setJustPublished(null); setVersion(v); }} />
-          {justPublished && <PublishedNote published={justPublished} />}
-          <Counts counts={load.data.counts} />
-          {!load.data.hasFeedback ? (
-            <p className="rounded-2xl bg-accent px-5 py-4 text-base text-foreground">
-              {justPublished
-                ? "Feedback on this version starts fresh. It shows up here as friends weigh in."
-                : "No one has weighed in yet. Once friends open your link and add their take, it shows up here."}
-            </p>
-          ) : (
-            <>
-              <SummaryCard state={summary} onRetry={() => setAttempt(a => a + 1)} weighedIn={load.data.counts.weighedIn} />
-              {load.data.version.isCurrent && (
-                <Revise
-                  key={load.data.version.number}
-                  tripId={tripId}
-                  variantId={variantId}
-                  versionNumber={load.data.version.number}
-                  initial={load.data.proposal}
-                  onPublished={p => {
-                    setJustPublished(p);
-                    setVersion(undefined);
-                    setAttempt(a => a + 1);
-                    onPublished?.(p);
-                  }}
-                />
-              )}
-              <Tallies data={load.data} />
-              {(load.data.ideas?.length ?? 0) > 0 && <Ideas ideas={load.data.ideas!} />}
-            </>
-          )}
-          {load.data.people.length > 0 && <People people={load.data.people} />}
+        <div className={cn("mt-4 flex flex-wrap items-center gap-x-4 gap-y-2", showTabs ? "pb-4" : "pb-5")}>
+          {data && <Participation data={data} />}
+          <DialogDescription className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Lock aria-hidden className="h-3 w-3" /> Only you can see this page, names included.
+          </DialogDescription>
         </div>
-      )}
+        {showTabs && data && (
+          <div role="tablist" aria-label="Feedback views" className="-mb-px flex gap-6">
+            <TabButton id="overview" active={tab === "overview"} onClick={() => setTab("overview")}>Overview</TabButton>
+            <TabButton id="all" active={tab === "all"} onClick={() => setTab("all")}>
+              All feedback
+              <span className="ml-1.5 rounded-full bg-muted px-1.5 text-xs font-semibold text-foreground">{data.counts.weighedIn}</span>
+            </TabButton>
+          </div>
+        )}
+      </header>
+
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {load.status === "loading" && (
+          <div className="flex justify-center py-24"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
+        )}
+        {load.status === "error" && (
+          <div className="px-6 py-20 text-center">
+            <p className="mb-4 text-base text-foreground">Couldn't load the feedback.</p>
+            <Button variant="outline" onClick={() => setAttempt(a => a + 1)}>Try again</Button>
+          </div>
+        )}
+        {data && (
+          <div
+            role={showTabs ? "tabpanel" : undefined}
+            id={showTabs ? `crew-panel-${tab}` : undefined}
+            className="px-5 py-6 sm:px-8 sm:py-8"
+          >
+            {justPublished ? (
+              <PublishedPanel published={justPublished} linkToken={data.linkToken} onClose={onClose} />
+            ) : tab === "all" && data.hasFeedback ? (
+              <AllFeedback data={data} />
+            ) : (
+              <Overview
+                data={data}
+                summary={summary}
+                revise={revise}
+                publishing={publishing}
+                publishError={publishError}
+                onRetrySummary={() => setAttempt(a => a + 1)}
+                onPickVersion={pickVersion}
+                onSeeAll={() => setTab("all")}
+                onStart={startRevision}
+                onDecide={decide}
+                onPublish={publish}
+              />
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
-function Counts({ counts }: { counts: CrewFeedbackData["counts"] }) {
-  const tiles = [
-    { label: "Opened the link", value: counts.opened },
-    { label: "Joined", value: counts.joined },
-    { label: "Weighed in", value: counts.weighedIn },
-  ];
+// ── Header ───────────────────────────────────────────────────────────────────
+
+function TabButton({ id, active, onClick, children }: { id: Tab; active: boolean; onClick: () => void; children: ReactNode }) {
   return (
-    <dl className="grid grid-cols-3 gap-2">
-      {tiles.map(t => (
-        <div key={t.label} className="rounded-2xl bg-muted/50 px-3 py-3">
-          <dd className="font-display text-3xl leading-none text-foreground">{t.value}</dd>
-          <dt className="mt-1.5 text-xs text-muted-foreground">{t.label}</dt>
+    <button
+      type="button"
+      role="tab"
+      id={`crew-tab-${id}`}
+      aria-selected={active}
+      aria-controls={`crew-panel-${id}`}
+      onClick={onClick}
+      className={cn(
+        "inline-flex min-h-11 items-center border-b-2 text-sm font-semibold transition-colors",
+        active ? "border-foreground text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+function VersionSwitch({ data, onPick }: { data: CrewFeedbackData; onPick: (v: number | undefined) => void }) {
+  if (data.versions.length < 2) return null;
+  const latest = data.versions[data.versions.length - 1].number;
+  return (
+    <div role="group" aria-label="Version" className="inline-flex rounded-full bg-muted p-1">
+      {data.versions.map(v => {
+        const active = v.number === data.version.number;
+        return (
+          <button
+            key={v.number}
+            type="button"
+            aria-pressed={active}
+            aria-label={v.number === latest ? `v${v.number} · live` : `v${v.number}`}
+            onClick={() => onPick(v.number === latest ? undefined : v.number)}
+            className={cn(
+              "inline-flex h-8 items-center rounded-full px-3.5 text-sm font-semibold transition-colors",
+              active ? "bg-background text-foreground shadow-soft" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            v{v.number}
+            {v.number === latest && <span className="ml-1 font-medium text-success">· live</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function statusOf(p: CrewPerson) {
+  if (p.overall) return { rank: 0, label: "Weighed in", tone: "bg-success-soft text-success", avatar: "bg-marigold text-foreground" };
+  if (p.openedThisTheme) return { rank: 1, label: "Opened, no take yet", tone: "bg-warning-soft text-warning", avatar: "bg-muted text-foreground" };
+  return { rank: 2, label: "Hasn't opened this theme", tone: "bg-muted text-muted-foreground", avatar: "bg-muted text-muted-foreground" };
+}
+
+// Who weighed in first, then who opened it, then the rest.
+const byStatus = (people: CrewPerson[]) => [...people].sort((a, b) => statusOf(a).rank - statusOf(b).rank);
+
+function Avatar({ person, className }: { person: CrewPerson; className?: string }) {
+  return (
+    <span aria-hidden className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold", statusOf(person).avatar, className)}>
+      {person.name.slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
+
+// One line instead of three tiles: who weighed in out of who joined, then
+// how many opened the link.
+function Participation({ data }: { data: CrewFeedbackData }) {
+  const { counts, people, versions, version } = data;
+  const shown = byStatus(people).slice(0, 5);
+  const onVersion = versions.length > 1 ? ` on v${version.number}` : "";
+  return (
+    <div className="flex items-center gap-3">
+      {shown.length > 0 && (
+        <div className="flex -space-x-2">
+          {shown.map((p, i) => <Avatar key={i} person={p} className="h-7 w-7 ring-2 ring-background" />)}
         </div>
-      ))}
-    </dl>
+      )}
+      <p className="text-sm text-muted-foreground" data-testid="participation">
+        {counts.joined > 0 ? (
+          <>
+            <span className="font-semibold text-foreground">{counts.weighedIn} of {counts.joined}</span> weighed in{onVersion}
+          </>
+        ) : (
+          "No one has joined yet"
+        )}
+        {counts.opened > 0 && <> · {counts.opened} opened the link</>}
+      </p>
+    </div>
+  );
+}
+
+// ── Overview: the next step ──────────────────────────────────────────────────
+
+function Overview({
+  data, summary, revise, publishing, publishError, onRetrySummary, onPickVersion, onSeeAll, onStart, onDecide, onPublish,
+}: {
+  data: CrewFeedbackData;
+  summary: SummaryState;
+  revise: ReviseState;
+  publishing: boolean;
+  publishError: string | null;
+  onRetrySummary: () => void;
+  onPickVersion: (v: number | undefined) => void;
+  onSeeAll: () => void;
+  onStart: () => void;
+  onDecide: (target: { changeId: string } | { all: true }, decision: "accepted" | "rejected" | null) => void;
+  onPublish: () => void;
+}) {
+  const { version, versions } = data;
+  const latest = versions[versions.length - 1]?.number ?? version.number;
+  const changelog = version.changelog ?? [];
+  const inReview = version.isCurrent && revise.status === "ready";
+
+  return (
+    <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_17rem] lg:gap-12">
+      <div className="min-w-0 space-y-6">
+        {!version.isCurrent && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-muted/60 px-4 py-3 text-sm text-foreground">
+            <p>This is version {version.number}. Version {latest} is live, so this one is history.</p>
+            <button type="button" onClick={() => onPickVersion(undefined)} className="inline-flex min-h-9 items-center gap-1 font-semibold text-primary">
+              Go to v{latest} <ArrowRight aria-hidden className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {!data.hasFeedback ? (
+          <Waiting data={data} />
+        ) : (
+          <>
+            {inReview
+              ? <GistLine state={summary} weighedIn={data.counts.weighedIn} />
+              : <SummaryCard state={summary} onRetry={onRetrySummary} weighedIn={data.counts.weighedIn} />}
+            {version.isCurrent && (revise.status === "ready" ? (
+              <Review
+                proposal={revise.proposal}
+                nextVersion={version.number + 1}
+                publishing={publishing}
+                publishError={publishError}
+                onDecide={onDecide}
+                onPublish={onPublish}
+                onStartOver={onStart}
+              />
+            ) : (
+              <ReviseCta state={revise} nextVersion={version.number + 1} onStart={onStart} />
+            ))}
+          </>
+        )}
+      </div>
+
+      <aside className="min-w-0 space-y-8">
+        <CrewList people={data.people} linkToken={data.linkToken} onSeeAll={data.hasFeedback ? onSeeAll : undefined} />
+        {data.hasFeedback && changelog.length > 0 && <WhatChanged number={version.number} changelog={changelog} compact />}
+      </aside>
+    </div>
+  );
+}
+
+function Waiting({ data }: { data: CrewFeedbackData }) {
+  const { number, isCurrent } = data.version;
+  const changelog = data.version.changelog ?? [];
+  if (!isCurrent) {
+    return (
+      <div className="space-y-6">
+        {changelog.length > 0 && <WhatChanged number={number} changelog={changelog} />}
+        <p className="rounded-2xl bg-muted/50 px-5 py-4 text-base text-foreground">No one weighed in on version {number}.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-6">
+      {changelog.length > 0 && <WhatChanged number={number} changelog={changelog} />}
+      <div className="rounded-3xl border border-dashed border-border px-6 py-10 text-center">
+        <span aria-hidden className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
+          <Users className="h-5 w-5" />
+        </span>
+        <p className="mt-4 font-display text-2xl text-foreground">Waiting on the crew</p>
+        <p className="mx-auto mt-2 max-w-md text-sm text-foreground/80">
+          {number > 1
+            ? `Feedback on version ${number} starts fresh. It shows up here as friends weigh in.`
+            : "No one has weighed in yet. Once friends open your link and add their take, it shows up here."}
+        </p>
+        {data.linkToken && (
+          <div className="mt-5 flex justify-center"><CopyLinkButton token={data.linkToken} label="Copy link to nudge them" /></div>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -158,19 +421,20 @@ function SectionTitle({ children }: { children: ReactNode }) {
   return <h3 className="mb-3 text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">{children}</h3>;
 }
 
-// "2 of 5" plus the names, so the organizer sees weight and who at a glance.
-const Who = ({ names, of }: { names: string[]; of: number }) => (
-  <span className="mt-0.5 block text-xs text-muted-foreground">
+// "2 of 5 · Sam, Priya": weight and who at a glance. With one person it's
+// always them, so it says nothing.
+const Who = ({ names, of }: { names: string[]; of: number }) => (of > 1 ? (
+  <span className="mt-1 block text-xs text-muted-foreground">
     <span className="font-semibold text-foreground/80">{names.length} of {of}</span> · {names.join(", ")}
   </span>
-);
+) : null);
 
 function SummaryCard({ state, onRetry, weighedIn }: { state: SummaryState; onRetry: () => void; weighedIn: number }) {
   if (state.status === "idle") return null;
   return (
-    <section aria-label="AI summary" className="rounded-3xl border border-border bg-card p-5 shadow-medium">
+    <section aria-label="AI summary" className="rounded-3xl border border-border bg-card p-6 shadow-medium sm:p-7">
       <p className="mb-3 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.14em] text-primary">
-        The gist
+        <Sparkles aria-hidden className="h-3.5 w-3.5" /> The gist
       </p>
       {state.status === "loading" && (
         <p className="flex items-center gap-2 text-base text-muted-foreground">
@@ -190,26 +454,40 @@ function SummaryCard({ state, onRetry, weighedIn }: { state: SummaryState; onRet
   );
 }
 
+// While the organizer reviews changes, the gist shrinks to its verdict.
+function GistLine({ state, weighedIn }: { state: SummaryState; weighedIn: number }) {
+  if (state.status !== "ready") return null;
+  return (
+    <details className="group rounded-2xl bg-muted/50 px-4 py-3 text-sm">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-foreground [&::-webkit-details-marker]:hidden">
+        <span><span className="font-semibold">The gist:</span> {state.summary.verdict}</span>
+        <ChevronDown aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
+      </summary>
+      <div className="pt-4"><SummaryContent summary={state.summary} weighedIn={weighedIn} hideVerdict /></div>
+    </details>
+  );
+}
+
 function Group({ title, dot, children }: { title: string; dot: string; children: ReactNode }) {
   return (
     <div>
-      <h3 className="mb-2 flex items-center gap-2 font-sans text-sm font-semibold text-foreground">
-        <span aria-hidden className={`h-2 w-2 rounded-full ${dot}`} /> {title}
-      </h3>
-      <ul className="divide-y divide-border/60 rounded-2xl bg-muted/40">{children}</ul>
+      <h4 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+        <span aria-hidden className={`h-2 w-2 rounded-full ${dot}`} />{title}
+      </h4>
+      <ul className="mt-1 divide-y divide-border/60">{children}</ul>
     </div>
   );
 }
 
-function SummaryContent({ summary, weighedIn }: { summary: CrewSummary; weighedIn: number }) {
+function SummaryContent({ summary, weighedIn, hideVerdict }: { summary: CrewSummary; weighedIn: number; hideVerdict?: boolean }) {
   const of = Math.max(weighedIn, 1);
   return (
-    <div className="space-y-5">
-      <p className="font-display text-2xl leading-snug text-foreground">{summary.verdict}</p>
+    <div className="space-y-6">
+      {!hideVerdict && <p className="font-display text-2xl leading-snug text-foreground sm:text-3xl">{summary.verdict}</p>}
       {summary.change.length > 0 && (
         <Group title="Change" dot="bg-marigold">
           {summary.change.map((c, i) => (
-            <li key={i} className="px-3.5 py-2.5 text-sm">
+            <li key={i} className="py-3 text-sm">
               <p className="font-semibold text-foreground">{c.what}</p>
               <p className="text-foreground/80">{c.why}</p>
               <Who names={c.who} of={of} />
@@ -220,9 +498,9 @@ function SummaryContent({ summary, weighedIn }: { summary: CrewSummary; weighedI
       {summary.decide.length > 0 && (
         <Group title="Your call" dot="bg-primary">
           {summary.decide.map((d, i) => (
-            <li key={i} className="px-3.5 py-2.5 text-sm">
+            <li key={i} className="py-3 text-sm">
               <p className="font-semibold text-foreground">{d.what}</p>
-              <ul className="mt-1 space-y-1">
+              <ul className="mt-1 space-y-1.5">
                 {d.options.map((o, j) => (
                   <li key={j} className="text-foreground/80">
                     <span aria-hidden className="mr-1.5 text-muted-foreground">•</span>
@@ -238,7 +516,7 @@ function SummaryContent({ summary, weighedIn }: { summary: CrewSummary; weighedI
       {summary.keep.length > 0 && (
         <Group title="Keep" dot="bg-success">
           {summary.keep.map((k, i) => (
-            <li key={i} className="px-3.5 py-2.5 text-sm">
+            <li key={i} className="py-3 text-sm">
               <p className="font-semibold text-foreground">{k.what}</p>
               {k.why && <p className="text-foreground/80">{k.why}</p>}
               <Who names={k.who} of={of} />
@@ -250,236 +528,340 @@ function SummaryContent({ summary, weighedIn }: { summary: CrewSummary; weighedI
   );
 }
 
-function VersionPicker({ data, onPick }: { data: CrewFeedbackData; onPick: (v: number | undefined) => void }) {
-  if (data.versions.length < 2) return null;
-  const latest = data.versions[data.versions.length - 1].number;
+function CrewList({ people, linkToken, onSeeAll }: { people: CrewPerson[]; linkToken: string | null; onSeeAll?: () => void }) {
   return (
-    <div role="group" aria-label="Version" className="flex flex-wrap gap-2">
-      {data.versions.map(v => {
-        const active = v.number === data.version.number;
-        return (
-          <button
-            key={v.number}
-            type="button"
-            aria-pressed={active}
-            onClick={() => onPick(v.number === latest ? undefined : v.number)}
-            className={cn(
-              "min-h-9 rounded-full border px-3.5 text-sm font-semibold transition-colors",
-              active ? "border-foreground bg-foreground text-background" : "border-border bg-card text-foreground hover:bg-muted",
-            )}
-          >
-            v{v.number}{v.number === latest ? " · live" : ""}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function PublishedNote({ published }: { published: Published }) {
-  const n = published.changelog.filter(c => c.change_type !== "edit").length;
-  return (
-    <div role="status" className="rounded-3xl bg-success/10 px-5 py-4 text-foreground">
-      <p className="font-display text-xl">Version {published.versionNumber} is live</p>
-      <p className="mt-1 text-sm text-foreground/80">
-        {n} {n === 1 ? "change" : "changes"} went out. Everyone with your link now sees the new plan and what changed, and their feedback starts fresh.
-      </p>
-      {(published.bookAhead.added.length > 0 || published.bookAhead.removed.length > 0) && (
-        <p className="mt-2 text-sm text-foreground/80">
-          Book-ahead list updated:
-          {published.bookAhead.added.map(b => <span key={b} className="block">+ {b}</span>)}
-          {published.bookAhead.removed.map(b => <span key={b} className="block">− {b}, no longer needed</span>)}
-        </p>
+    <section aria-label="The crew">
+      <SectionTitle>The crew</SectionTitle>
+      {people.length === 0 ? (
+        <div className="space-y-3 text-sm text-muted-foreground">
+          <p>Friends show up here once they open your link and add their name.</p>
+          {linkToken && <CopyLinkButton token={linkToken} size="sm" />}
+        </div>
+      ) : (
+        <ul className="space-y-1">
+          {byStatus(people).map((p, i) => {
+            const take = SENTIMENT_OPTIONS.find(o => o.value === p.overall?.sentiment);
+            return (
+              <li key={i} className="flex items-center gap-2.5 py-1">
+                <Avatar person={p} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold text-foreground">{p.name}</span>
+                  <span className="block truncate text-xs text-muted-foreground">
+                    {take ? take.label : p.openedThisTheme ? "Opened, no take yet" : "Hasn't opened it"}
+                  </span>
+                </span>
+                {take && <span aria-hidden className="text-base">{take.emoji}</span>}
+              </li>
+            );
+          })}
+        </ul>
       )}
-    </div>
+      {onSeeAll && (
+        <button type="button" onClick={onSeeAll} className="mt-3 inline-flex min-h-9 items-center gap-1 text-sm font-semibold text-primary">
+          See everyone's feedback <ArrowRight aria-hidden className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </section>
   );
 }
 
-const CHANGE_META: Record<ChangeType, { label: string; icon: typeof Plus; tone: string }> = {
+function CopyLinkButton({ token, label = "Copy link", size = "default", variant = "outline" }: {
+  token: string;
+  label?: string;
+  size?: "sm" | "default" | "lg";
+  variant?: "outline" | "default";
+}) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(feedbackUrlFor(token));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard blocked: nothing to show.
+    }
+  };
+  return (
+    <Button type="button" variant={variant} size={size} onClick={copy} className="gap-1.5">
+      {copied ? <Check aria-hidden className="h-4 w-4" /> : <Copy aria-hidden className="h-4 w-4" />}
+      {copied ? "Copied" : label}
+    </Button>
+  );
+}
+
+// ── Revising ─────────────────────────────────────────────────────────────────
+
+const CHANGE_META: Record<ChangeType | "edit", { label: string; icon: typeof Plus; tone: string }> = {
   swap: { label: "Swap", icon: ArrowRightLeft, tone: "bg-primary/10 text-primary" },
   reorder: { label: "Move", icon: MoveRight, tone: "bg-muted text-foreground" },
   cut: { label: "Cut", icon: Scissors, tone: "bg-destructive/10 text-destructive" },
   add: { label: "Add", icon: Plus, tone: "bg-success/15 text-success" },
+  edit: { label: "Edit", icon: Pencil, tone: "bg-muted text-foreground" },
 };
+const metaFor = (type: string | null) => CHANGE_META[(type ?? "edit") as ChangeType] ?? CHANGE_META.edit;
 
-type ReviseState =
-  | { status: "idle"; note?: string }
-  | { status: "working" }
-  | { status: "error" }
-  | { status: "ready"; proposal: Proposal };
-
-function Revise({ tripId, variantId, versionNumber, initial, onPublished }: {
-  tripId: string;
-  variantId: string;
-  versionNumber: number;
-  initial: Proposal | null;
-  onPublished: (p: Published) => void;
-}) {
-  const [state, setState] = useState<ReviseState>(initial ? { status: "ready", proposal: initial } : { status: "idle" });
-  const [busy, setBusy] = useState(false);
-  const [publishError, setPublishError] = useState<string | null>(null);
-
-  const start = () => {
-    setState({ status: "working" });
-    setPublishError(null);
-    reviseTheme(tripId, variantId)
-      .then(r => setState(r.proposal
-        ? { status: "ready", proposal: r.proposal }
-        : { status: "idle", note: "Nothing in the feedback calls for a change. The plan can stay as it is." }))
-      .catch(() => setState({ status: "error" }));
-  };
-
-  const decide = (target: { changeId: string } | { all: true }, decision: "accepted" | "rejected" | null) => {
-    if (state.status !== "ready") return;
-    const proposal = state.proposal;
-    // Show it straight away; the server's answer replaces it.
-    const ids = "all" in target ? proposal.changes.map(c => c.id) : [target.changeId];
-    setState({ status: "ready", proposal: { ...proposal, changes: proposal.changes.map(c => (ids.includes(c.id) ? { ...c, decision } : c)) } });
-    decideChange(tripId, variantId, proposal.id, target, decision)
-      .then(r => setState({ status: "ready", proposal: r.proposal }))
-      .catch(() => setState({ status: "ready", proposal }));
-  };
-
-  const publish = () => {
-    if (state.status !== "ready") return;
-    setBusy(true);
-    setPublishError(null);
-    publishRevision(tripId, variantId, state.proposal.id)
-      .then(onPublished)
-      .catch(() => setPublishError("Couldn't publish. Try again in a moment."))
-      .finally(() => setBusy(false));
-  };
-
+function ChangeChip({ type, fixed }: { type: string | null; fixed?: boolean }) {
+  const meta = metaFor(type);
+  const Icon = meta.icon;
   return (
-    <section aria-label="Revise with feedback" className="rounded-3xl border border-border bg-card p-5 shadow-medium">
-      <p className="mb-3 text-xs font-semibold uppercase tracking-[0.14em] text-primary">Version {versionNumber + 1}</p>
+    <span className={cn("mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold", fixed && "w-[4.25rem] justify-center", meta.tone)}>
+      <Icon aria-hidden className="h-3 w-3" /> {meta.label}
+    </span>
+  );
+}
 
-      {(state.status === "idle" || state.status === "error") && (
-        <div className="space-y-4">
-          <p className="font-display text-2xl leading-snug text-foreground">Turn this into a new version</p>
-          <p className="text-sm text-foreground/80">
-            Get a list of changes based on what everyone said. You pick which ones to keep, and nothing reaches your friends until you publish.
+// The next step, kept in view at the foot of the gist however long it runs.
+function ReviseCta({ state, nextVersion, onStart }: { state: ReviseState; nextVersion: number; onStart: () => void }) {
+  return (
+    <section
+      aria-label="Revise with feedback"
+      className="sticky bottom-3 z-10 rounded-2xl border border-primary/25 bg-card/95 p-4 shadow-medium backdrop-blur sm:p-5"
+    >
+      {state.status === "working" ? (
+        <div role="status" className="space-y-3">
+          <p className="flex items-center gap-2 text-base font-semibold text-foreground">
+            <Loader2 className="h-4 w-4 animate-spin text-primary" /> Working through everyone's feedback…
           </p>
-          {state.status === "idle" && state.note && <p className="rounded-2xl bg-accent px-4 py-3 text-sm text-foreground">{state.note}</p>}
+          <div className="h-1 overflow-hidden rounded-full bg-primary/10">
+            <div className="h-full w-1/3 animate-pulse rounded-full bg-primary/60" />
+          </div>
+          <p className="text-sm text-muted-foreground">This takes about a minute. It also checks opening hours and travel time for anything new.</p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+            <div className="min-w-0">
+              <p className="font-display text-xl leading-snug text-foreground">Ready for version {nextVersion}?</p>
+              <p className="mt-0.5 text-sm text-foreground/80">
+                Get suggested changes from what everyone said. You pick which to keep, and nothing reaches friends until you publish.
+              </p>
+            </div>
+            <Button size="lg" className="shrink-0 gap-2" onClick={onStart}>
+              <Sparkles aria-hidden className="h-4 w-4" />Revise with feedback
+            </Button>
+          </div>
+          {state.status === "idle" && state.note && <p className="rounded-xl bg-muted/60 px-3 py-2 text-sm text-foreground">{state.note}</p>}
           {state.status === "error" && (
             <p className="flex items-center gap-2 text-sm text-muted-foreground"><AlertCircle className="h-4 w-4" /> That didn't come through. Try again.</p>
           )}
-          <Button size="lg" className="w-full" onClick={start}>Revise with feedback</Button>
         </div>
       )}
+    </section>
+  );
+}
 
-      {state.status === "working" && (
-        <div className="space-y-2 py-2" role="status">
-          <p className="flex items-center gap-2 text-base text-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Working through everyone's feedback…</p>
-          <p className="text-sm text-muted-foreground">This takes about a minute. It also checks opening hours and travel time for anything new.</p>
+function Review({ proposal, nextVersion, publishing, publishError, onDecide, onPublish, onStartOver }: {
+  proposal: Proposal;
+  nextVersion: number;
+  publishing: boolean;
+  publishError: string | null;
+  onDecide: (target: { changeId: string } | { all: true }, decision: "accepted" | "rejected" | null) => void;
+  onPublish: () => void;
+  onStartOver: () => void;
+}) {
+  const { changes } = proposal;
+  const accepted = changes.filter(c => c.decision === "accepted").length;
+  const undecided = changes.filter(c => !c.decision).length;
+  return (
+    <section aria-label="Suggested changes" className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-primary">Draft of version {nextVersion}</p>
+          <h3 className="mt-1 font-display text-3xl leading-tight text-foreground">
+            {changes.length} suggested {changes.length === 1 ? "change" : "changes"}
+          </h3>
+          <p className="mt-1 text-sm text-muted-foreground">Accept the ones you want. Nothing reaches your friends until you publish.</p>
         </div>
-      )}
+        {undecided > 0 && (
+          <button type="button" onClick={() => onDecide({ all: true }, "accepted")} className="min-h-9 text-sm font-semibold text-primary underline-offset-4 hover:underline">
+            Accept all
+          </button>
+        )}
+      </div>
+      <ul className="space-y-3">
+        {changes.map(c => (
+          <ChangeCard key={c.id} change={c} onDecide={d => onDecide({ changeId: c.id }, d)} />
+        ))}
+      </ul>
 
-      {state.status === "ready" && (() => {
-        const { changes } = state.proposal;
-        const accepted = changes.filter(c => c.decision === "accepted").length;
-        const undecided = changes.filter(c => !c.decision).length;
-        return (
-          <div className="space-y-4">
-            <div className="flex items-end justify-between gap-3">
-              <p className="font-display text-2xl leading-snug text-foreground">
-                {changes.length} suggested {changes.length === 1 ? "change" : "changes"}
-              </p>
-              {undecided > 0 && (
-                <button type="button" onClick={() => decide({ all: true }, "accepted")} className="min-h-9 text-sm font-semibold text-primary underline-offset-4 hover:underline">
-                  Accept all
-                </button>
-              )}
-            </div>
-            <ul className="space-y-3">
-              {changes.map(c => (
-                <ChangeCard key={c.id} change={c} onDecide={d => decide({ changeId: c.id }, d)} />
-              ))}
-            </ul>
-            {publishError && <p className="text-sm text-destructive">{publishError}</p>}
-            <Button size="lg" className="w-full" disabled={!accepted || busy} onClick={publish}>
-              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              {accepted ? `Publish version ${versionNumber + 1} with ${accepted} ${accepted === 1 ? "change" : "changes"}` : "Accept a change to publish"}
-            </Button>
-            <p className="text-center text-xs text-muted-foreground">
-              Friends see what changed and why, with counts, never names.{" "}
-              <button type="button" onClick={start} className="underline underline-offset-4 hover:text-primary">Start over</button>
-            </p>
-          </div>
-        );
-      })()}
+      <div className="sticky bottom-3 z-10 flex flex-col gap-3 rounded-2xl border border-border bg-card/95 p-3 shadow-medium backdrop-blur sm:flex-row sm:items-center sm:justify-between sm:pl-5">
+        <p className="text-sm text-muted-foreground">
+          <span className="font-semibold text-foreground">{accepted} of {changes.length} accepted</span>
+          {undecided > 0 && <> · {undecided} to decide</>}
+          {" · "}
+          <button type="button" onClick={onStartOver} className="underline underline-offset-4 hover:text-primary">Start over</button>
+        </p>
+        <Button size="lg" disabled={!accepted || publishing} onClick={onPublish} className="gap-2">
+          {publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+          {accepted ? `Publish version ${nextVersion} with ${accepted} ${accepted === 1 ? "change" : "changes"}` : "Accept a change to publish"}
+        </Button>
+      </div>
+      {publishError && <p className="text-sm text-destructive">{publishError}</p>}
+      <p className="text-center text-xs text-muted-foreground">Friends see what changed and why, with counts, never names.</p>
     </section>
   );
 }
 
 function ChangeCard({ change: c, onDecide }: { change: ProposedChange; onDecide: (d: "accepted" | "rejected" | null) => void }) {
-  const meta = CHANGE_META[c.type];
-  const Icon = meta.icon;
   return (
     <li className={cn(
-      "rounded-2xl border p-4 transition-colors",
-      c.decision === "accepted" ? "border-success/60 bg-success/5" : c.decision === "rejected" ? "border-border bg-muted/30 opacity-70" : "border-border bg-background",
+      "rounded-2xl border p-4 transition-colors sm:p-5",
+      c.decision === "accepted" ? "border-success/60 bg-success/5" : c.decision === "rejected" ? "border-border bg-muted/30 opacity-70" : "border-border bg-card",
     )}>
-      <div className="flex items-start gap-3">
-        <span className={cn("mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold", meta.tone)}>
-          <Icon aria-hidden className="h-3 w-3" /> {meta.label}
-        </span>
-        <p className={cn("text-base font-semibold text-foreground", c.decision === "rejected" && "line-through decoration-muted-foreground/60")}>{c.summary}</p>
-      </div>
-      <p className="mt-2 text-sm text-foreground/85">{c.reason}</p>
-      {c.newStop && <p className="mt-1 text-sm text-muted-foreground">{c.newStop.name}: {c.newStop.description}</p>}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start gap-2.5">
+            <ChangeChip type={c.type} />
+            <p className={cn("text-base font-semibold text-foreground", c.decision === "rejected" && "line-through decoration-muted-foreground/60")}>{c.summary}</p>
+          </div>
+          <p className="mt-2 text-sm text-foreground/85">{c.reason}</p>
+          {c.newStop && <p className="mt-1 text-sm text-muted-foreground">{c.newStop.name}: {c.newStop.description}</p>}
 
-      {c.flags.length > 0 && (
-        <ul className="mt-3 space-y-1">
-          {c.flags.map((f, i) => (
-            <li key={i} className={cn("flex items-start gap-1.5 text-xs", f.kind === "unverified" ? "text-muted-foreground" : "text-amber-700 dark:text-amber-400")}>
-              {f.kind === "travel" ? <MapPin aria-hidden className="mt-0.5 h-3 w-3 shrink-0" /> : <Clock aria-hidden className="mt-0.5 h-3 w-3 shrink-0" />}
-              {f.text}
-            </li>
-          ))}
-        </ul>
-      )}
-      {(c.bookAhead.add.length > 0 || c.bookAhead.remove.length > 0) && (
-        <p className="mt-2 text-xs text-muted-foreground">
-          Book-ahead:{" "}
-          {[...c.bookAhead.add.map(b => `adds ${b.item}`), ...c.bookAhead.remove.map(b => `drops ${b}`)].join("; ")}
-        </p>
-      )}
-      <details className="mt-2 text-xs text-muted-foreground">
-        <summary className="cursor-pointer select-none py-1 hover:text-foreground">Based on</summary>
-        <ul className="mt-1 space-y-1">
-          {c.refs.map(r => (
-            <li key={r.key}>
-              {r.label} <span className="font-semibold text-foreground/80">· {r.names.join(", ")}</span>
-            </li>
-          ))}
-        </ul>
-      </details>
-      <div role="group" aria-label={`Decide: ${c.summary}`} className="mt-3 grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          aria-pressed={c.decision === "accepted"}
-          onClick={() => onDecide(c.decision === "accepted" ? null : "accepted")}
-          className={cn(
-            "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl text-sm font-semibold transition-colors",
-            c.decision === "accepted" ? "bg-success text-white" : "bg-muted text-foreground hover:bg-muted/70",
+          {c.flags.length > 0 && (
+            <ul className="mt-3 space-y-1">
+              {c.flags.map((f, i) => (
+                <li key={i} className={cn("flex items-start gap-1.5 text-xs", f.kind === "unverified" ? "text-muted-foreground" : "text-amber-700 dark:text-amber-400")}>
+                  {f.kind === "travel" ? <MapPin aria-hidden className="mt-0.5 h-3 w-3 shrink-0" /> : <Clock aria-hidden className="mt-0.5 h-3 w-3 shrink-0" />}
+                  {f.text}
+                </li>
+              ))}
+            </ul>
           )}
-        >
-          <Check aria-hidden className="h-4 w-4" /> Accept
-        </button>
-        <button
-          type="button"
-          aria-pressed={c.decision === "rejected"}
-          onClick={() => onDecide(c.decision === "rejected" ? null : "rejected")}
-          className={cn(
-            "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl text-sm font-semibold transition-colors",
-            c.decision === "rejected" ? "bg-foreground text-background" : "bg-muted text-foreground hover:bg-muted/70",
+          {(c.bookAhead.add.length > 0 || c.bookAhead.remove.length > 0) && (
+            <p className="mt-2 text-xs text-muted-foreground">
+              Book-ahead:{" "}
+              {[...c.bookAhead.add.map(b => `adds ${b.item}`), ...c.bookAhead.remove.map(b => `drops ${b}`)].join("; ")}
+            </p>
           )}
-        >
-          <X aria-hidden className="h-4 w-4" /> Skip
-        </button>
+          <details className="mt-2 text-xs text-muted-foreground">
+            <summary className="cursor-pointer select-none py-1 hover:text-foreground">Based on</summary>
+            <ul className="mt-1 space-y-1">
+              {c.refs.map(r => (
+                <li key={r.key}>
+                  {r.label} <span className="font-semibold text-foreground/80">· {r.names.join(", ")}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        </div>
+        <div role="group" aria-label={`Decide: ${c.summary}`} className="grid shrink-0 grid-cols-2 gap-2 sm:flex">
+          <button
+            type="button"
+            aria-pressed={c.decision === "accepted"}
+            onClick={() => onDecide(c.decision === "accepted" ? null : "accepted")}
+            className={cn(
+              "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold transition-colors",
+              c.decision === "accepted" ? "bg-success text-white" : "bg-muted text-foreground hover:bg-muted/70",
+            )}
+          >
+            <Check aria-hidden className="h-4 w-4" /> Accept
+          </button>
+          <button
+            type="button"
+            aria-pressed={c.decision === "rejected"}
+            onClick={() => onDecide(c.decision === "rejected" ? null : "rejected")}
+            className={cn(
+              "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold transition-colors",
+              c.decision === "rejected" ? "bg-foreground text-background" : "bg-muted text-foreground hover:bg-muted/70",
+            )}
+          >
+            <X aria-hidden className="h-4 w-4" /> Skip
+          </button>
+        </div>
       </div>
     </li>
+  );
+}
+
+// ── Versions ─────────────────────────────────────────────────────────────────
+
+function ChangeList({ changes }: { changes: { type: string | null; summary: string; reason: string }[] }) {
+  return (
+    <ul className="space-y-3">
+      {changes.map((c, i) => (
+        <li key={i} className="flex items-start gap-2.5 text-sm">
+          <ChangeChip type={c.type} fixed />
+          <span className="min-w-0">
+            <span className="block font-semibold text-foreground">{c.summary}</span>
+            {c.reason && <span className="block text-muted-foreground">{c.reason}</span>}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function WhatChanged({ number, changelog, compact }: { number: number; changelog: ChangelogEntry[]; compact?: boolean }) {
+  const changes = changelog.map(c => ({ type: c.changeType, summary: c.summary, reason: c.reason }));
+  if (compact) {
+    return (
+      <section aria-label={`What changed in version ${number}`}>
+        <SectionTitle>What changed in v{number}</SectionTitle>
+        <ul className="space-y-1.5 text-sm text-foreground">
+          {changes.map((c, i) => <li key={i} className="flex items-start gap-2"><ChangeChip type={c.type} fixed /><span>{c.summary}</span></li>)}
+        </ul>
+      </section>
+    );
+  }
+  return (
+    <section aria-label={`What changed in version ${number}`} className="rounded-3xl bg-success-soft/60 p-6">
+      <p className="mb-4 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.14em] text-success">
+        <Check aria-hidden className="h-3.5 w-3.5" /> Version {number} is live · what changed
+      </p>
+      <ChangeList changes={changes} />
+    </section>
+  );
+}
+
+// Right after publishing: say plainly that it worked, what went out, and
+// what happens next.
+function PublishedPanel({ published, linkToken, onClose }: { published: Published; linkToken: string | null; onClose?: () => void }) {
+  const n = published.changelog.filter(c => c.change_type !== "edit").length;
+  const { added, removed } = published.bookAhead;
+  return (
+    <div role="status" className="mx-auto max-w-xl py-2 text-center sm:py-6">
+      <span aria-hidden className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-success text-white duration-500 animate-in fade-in zoom-in-50">
+        <Check className="h-8 w-8" strokeWidth={2.5} />
+      </span>
+      <h3 className="mt-5 font-display text-4xl leading-tight text-foreground">Version {published.versionNumber} is live</h3>
+      <p className="mx-auto mt-2 max-w-md text-base text-foreground/80">
+        {n} {n === 1 ? "change" : "changes"} went out. Everyone with your link now sees the new plan and what changed, and their feedback starts fresh.
+      </p>
+
+      {published.changelog.length > 0 && (
+        <div className="mt-7 rounded-2xl border border-border bg-card p-5 text-left">
+          <ChangeList changes={published.changelog.map(c => ({ type: c.change_type, summary: c.summary, reason: c.reason }))} />
+        </div>
+      )}
+      {(added.length > 0 || removed.length > 0) && (
+        <div className="mt-3 rounded-2xl bg-muted/50 px-5 py-4 text-left text-sm text-foreground/80">
+          <p className="font-semibold text-foreground">Book-ahead list updated</p>
+          {added.map(b => <span key={b} className="block">+ {b}</span>)}
+          {removed.map(b => <span key={b} className="block">− {b}, no longer needed</span>)}
+        </div>
+      )}
+
+      <div className="mt-8 flex flex-col gap-2 sm:flex-row sm:justify-center">
+        {onClose && <Button size="lg" onClick={onClose}>See the new plan</Button>}
+        {linkToken && <CopyLinkButton token={linkToken} size="lg" label="Copy link for the crew" />}
+      </div>
+    </div>
+  );
+}
+
+// ── All feedback: everything people said ─────────────────────────────────────
+
+function AllFeedback({ data }: { data: CrewFeedbackData }) {
+  return (
+    <div className="grid gap-10 lg:grid-cols-2 lg:gap-12">
+      <div className="min-w-0 space-y-10">
+        <Tallies data={data} />
+        {(data.ideas?.length ?? 0) > 0 && <Ideas ideas={data.ideas!} />}
+      </div>
+      <div className="min-w-0">
+        <People people={data.people} />
+      </div>
+    </div>
   );
 }
 
@@ -495,9 +877,15 @@ function Tallies({ data }: { data: CrewFeedbackData }) {
         <SectionTitle>Overall</SectionTitle>
         <div className="flex flex-wrap gap-2">
           {SENTIMENT_OPTIONS.map(o => (
-            <span key={o.value} className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-3.5 py-2 text-sm font-semibold text-foreground">
+            <span
+              key={o.value}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-semibold",
+                sentiments[o.value] ? "border-border bg-card text-foreground" : "border-transparent bg-muted/40 text-muted-foreground",
+              )}
+            >
               <span aria-hidden>{o.emoji}</span>{o.label}
-              <span className="ml-0.5 rounded-full bg-muted px-2 text-xs">{sentiments[o.value]}</span>
+              <span className="ml-0.5 tabular-nums">{sentiments[o.value]}</span>
             </span>
           ))}
         </div>
@@ -506,28 +894,30 @@ function Tallies({ data }: { data: CrewFeedbackData }) {
       {answeredVibes.length > 0 && (
         <section>
           <SectionTitle>Vibe check</SectionTitle>
-          <ul className="space-y-3">
-            {answeredVibes.map(v => (
-              <li key={v.key}>
-                <p className="text-sm font-semibold text-foreground">
-                  <span aria-hidden className="mr-1.5">{VIBE_LABELS[v.key].emoji}</span>{VIBE_LABELS[v.key].label}
-                </p>
-                <div className="mt-1.5 grid grid-cols-3 gap-1.5">
-                  {(["less", "just_right", "more"] as const).map(d => (
-                    <div
-                      key={d}
-                      className={cn(
-                        "rounded-xl px-2 py-1.5 text-center text-xs",
-                        v[d] === Math.max(v.less, v.just_right, v.more) && v[d] > 0 ? "bg-foreground text-background" : "bg-muted/50 text-muted-foreground",
-                      )}
-                    >
-                      <span className="block text-base font-semibold">{v[d]}</span>
-                      {directionLabel(v.key, d)}
-                    </div>
-                  ))}
-                </div>
-              </li>
-            ))}
+          <ul className="divide-y divide-border/60 rounded-2xl border border-border">
+            {answeredVibes.map(v => {
+              const top = Math.max(v.less, v.just_right, v.more);
+              return (
+                <li key={v.key} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                  <p className="text-sm font-semibold text-foreground">
+                    <span aria-hidden className="mr-1.5">{VIBE_LABELS[v.key].emoji}</span>{VIBE_LABELS[v.key].label}
+                  </p>
+                  <div className="flex flex-wrap gap-1">
+                    {(["less", "just_right", "more"] as const).map(d => (
+                      <span
+                        key={d}
+                        className={cn(
+                          "rounded-full px-2.5 py-1 text-xs",
+                          v[d] === top && v[d] > 0 ? "bg-foreground font-semibold text-background" : v[d] ? "bg-muted text-foreground" : "text-muted-foreground/70",
+                        )}
+                      >
+                        {directionLabel(v.key, d)} <span className="tabular-nums">{v[d]}</span>
+                      </span>
+                    ))}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}
@@ -535,13 +925,13 @@ function Tallies({ data }: { data: CrewFeedbackData }) {
       {stops.length > 0 && (
         <section>
           <SectionTitle>Stops people reacted to</SectionTitle>
-          <ul className="divide-y divide-border rounded-2xl border border-border">
+          <ul className="divide-y divide-border/60 rounded-2xl border border-border">
             {stops.map(s => (
               <li key={s.stopId} className="px-4 py-3">
                 <p className="text-sm font-semibold text-foreground">
                   {s.name} <span className="font-normal text-muted-foreground">· Day {s.dayNumber}</span>
                 </p>
-                <div className="mt-1 space-y-0.5 text-sm">
+                <div className="mt-1 space-y-0.5 text-sm text-foreground/85">
                   {s.love.length > 0 && <p>😍 {s.love.join(", ")}</p>}
                   {s.fine.length > 0 && <p>👌 {s.fine.join(", ")}</p>}
                   {s.notForMe.length > 0 && <p className="text-destructive">🙅 {s.notForMe.join(", ")}</p>}
@@ -575,7 +965,7 @@ function Ideas({ ideas }: { ideas: CrewIdea[] }) {
   return (
     <section>
       <SectionTitle>Ideas from the group</SectionTitle>
-      <ul className="divide-y divide-border rounded-2xl border border-border">
+      <ul className="divide-y divide-border/60 rounded-2xl border border-border">
         {[...groups.values()].map(group => {
           const first = group[0];
           const thumb = group.find(i => i.thumbnailUrl)?.thumbnailUrl ?? null;
@@ -616,31 +1006,21 @@ function Ideas({ ideas }: { ideas: CrewIdea[] }) {
   );
 }
 
-function personStatus(p: CrewPerson) {
-  if (p.overall) return { label: "Weighed in", tone: "bg-success-soft text-success" };
-  if (p.openedThisTheme) return { label: "Opened, no take yet", tone: "bg-warning-soft text-warning" };
-  return { label: "Hasn't opened this theme", tone: "bg-muted text-muted-foreground" };
-}
-
 function People({ people }: { people: CrewPerson[] }) {
-  // Who weighed in first, then who opened it, then the rest.
-  const rank = (p: CrewPerson) => (p.overall ? 0 : p.openedThisTheme ? 1 : 2);
-  const sorted = [...people].sort((a, b) => rank(a) - rank(b));
   return (
     <section>
       <SectionTitle>Everyone</SectionTitle>
       <ul className="space-y-3">
-        {sorted.map((p, i) => {
-          const status = personStatus(p);
+        {byStatus(people).map((p, i) => {
+          const status = statusOf(p);
           const take = SENTIMENT_OPTIONS.find(o => o.value === p.overall?.sentiment);
           const vibes = (Object.entries(p.vibes) as [VibeKey, VibeDirection][]);
+          const hasDetail = !!take || vibes.length > 0 || p.stops.length > 0;
           return (
-            <li key={i} className="rounded-2xl border border-border bg-card p-4">
+            <li key={i} className={cn("rounded-2xl border border-border p-4", hasDetail ? "bg-card" : "bg-transparent")}>
               <div className="flex items-center justify-between gap-3">
                 <p className="flex items-center gap-2.5 text-base font-semibold text-foreground">
-                  <span aria-hidden className="flex h-8 w-8 items-center justify-center rounded-full bg-marigold text-xs font-bold">
-                    {p.name.slice(0, 1).toUpperCase()}
-                  </span>
+                  <Avatar person={p} />
                   {p.name}
                 </p>
                 <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-semibold", status.tone)}>{status.label}</span>

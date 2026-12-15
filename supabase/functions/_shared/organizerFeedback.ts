@@ -16,7 +16,7 @@ import { checkRevision, type LookupPlace } from "./revisionChecks.ts";
 import { ideaExtract, ideaPlace, ideaSourceText, runIdea, toSummaryIdea, type IdeaDeps } from "./inspiration.ts";
 import { latestPublished, type HandlerResult } from "./shareTrip.ts";
 import { tripHeadline } from "./shareLink.ts";
-import { tripDestination } from "./tripLink.ts";
+import { publicChangelog as changelogView, tripDestination } from "./tripLink.ts";
 import { ensureStopIds, listStops, type StopRef } from "./stopIds.ts";
 import { vibeSections } from "./vibeSections.ts";
 
@@ -260,6 +260,8 @@ export async function handleOrganizerFeedback(
         number: shown.version_number,
         isCurrent: shown.id === current.id,
         publishedAt: shown.published_at,
+        // What this version changed from the one before (empty for the first).
+        changelog: changelogView(shown.changelog),
       },
       versions: versions.map(v => ({ number: v.version_number, publishedAt: v.published_at })),
       linkToken: link?.token ?? null,

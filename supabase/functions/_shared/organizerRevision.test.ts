@@ -122,6 +122,10 @@ Deno.test("the full round: revise, accept some, publish v2; invitees see v2 with
   assert(!v2stops.some(s => s.name === "Sintra hike"));
   // The organizer's own copy is the new version too.
   assertEquals((store.trips[0].variants as any[])[0].structuredData, v2.itinerary);
+  // The organizer's view of v2 says what changed; v1 changed nothing.
+  const organizerV2 = (await organizer({ action: "get" })).body as any;
+  assertEquals(organizerV2.version.changelog.map((c: any) => c.changeType), ["swap", "add"]);
+  assertEquals(((await organizer({ action: "get", version: 1 })).body as any).version.changelog, []);
 
   // Invitees: v2, a changelog with no names, and a fresh slate for feedback.
   const view = (await invitee(0, { action: "view" })).body as any;

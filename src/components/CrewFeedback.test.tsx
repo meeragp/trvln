@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 
 vi.mock("@/lib/supabase", () => ({ supabase: {}, functionHeaders: async () => ({ Authorization: "Bearer x" }) }));
 
-import { CrewFeedbackSheet } from "./CrewFeedback";
+import { CrewFeedbackDialog } from "./CrewFeedback";
 
 type Call = { body: Record<string, unknown> };
 let calls: Call[] = [];
@@ -49,7 +49,8 @@ const SUMMARY = {
   decide: [{ what: "Sintra hike", options: [{ choice: "Keep it", who: ["Leo"] }, { choice: "Drop it", who: ["Sam"] }] }],
 };
 
-const open = () => render(<CrewFeedbackSheet open onOpenChange={() => {}} tripId="trip-1" variantId="slow" themeLabel="🌿 Slow Lisbon" />);
+const open = () => render(<CrewFeedbackDialog open onOpenChange={() => {}} tripId="trip-1" variantId="slow" themeLabel="🌿 Slow Lisbon" />);
+const showAll = async () => fireEvent.click(await screen.findByRole("tab", { name: /All feedback/ }));
 
 describe("crew's take (organizer)", () => {
   it("0 people: counts and an empty state, no summary call", async () => {
@@ -58,12 +59,18 @@ describe("crew's take (organizer)", () => {
     expect(await screen.findByText(/No one has weighed in yet/)).toBeInTheDocument();
     expect(calls.map(c => c.body.action)).toEqual(["get"]);
     expect(screen.queryByText("Everyone")).not.toBeInTheDocument();
+    // Nothing to break down yet: no tabs.
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    expect(screen.getByTestId("participation")).toHaveTextContent("No one has joined yet · 1 opened the link");
   });
 
   it("1 person: their take, note, vibe and stop reaction under their name", async () => {
     respond = c => ({ status: 200, body: c.body.action === "get" ? data(1, 1) : { summary: { ...SUMMARY, verdict: "Sam mostly likes it" } } });
     open();
     expect(await screen.findByText("Sam mostly likes it")).toBeInTheDocument();
+    // The full breakdown waits on its own tab.
+    expect(screen.queryByText("Everyone")).not.toBeInTheDocument();
+    await showAll();
     const sam = screen.getByText("Sam", { selector: "p" }).closest("li")!;
     expect(within(sam).getByText("Weighed in")).toBeInTheDocument();
     expect(within(sam).getByText('"Less walking"')).toBeInTheDocument();
@@ -82,12 +89,15 @@ describe("crew's take (organizer)", () => {
     expect(screen.getByText("Change")).toBeInTheDocument();
     expect(screen.getByText("Your call")).toBeInTheDocument();
     expect(screen.getByText("Too late after the hike")).toBeInTheDocument();
+    expect(screen.getByTestId("participation")).toHaveTextContent("6 of 8 weighed in · 9 opened the link");
+    // The crew at a glance beside the gist; their full feedback on the next tab.
+    expect(within(screen.getByRole("region", { name: "The crew" })).getAllByRole("listitem")).toHaveLength(8);
+    fireEvent.click(screen.getByRole("button", { name: /See everyone's feedback/ }));
     const everyone = screen.getByText("Everyone").closest("section")!;
     expect(within(everyone).getAllByRole("listitem").filter(li => li.parentElement?.parentElement === everyone)).toHaveLength(8);
     expect(within(everyone).getAllByText("Weighed in")).toHaveLength(6);
     expect(within(everyone).getByText("Opened, no take yet")).toBeInTheDocument();
     expect(within(everyone).getByText("Hasn't opened this theme")).toBeInTheDocument();
-    expect(screen.getByText("Opened the link").previousSibling).toHaveTextContent("9");
   });
 
   it("ideas: grouped by place with who sent each, a link to the source, and the stop it would replace", async () => {
@@ -108,6 +118,7 @@ describe("crew's take (organizer)", () => {
     ];
     respond = c => ({ status: 200, body: c.body.action === "get" ? { ...data(3, 1), ideas } : { summary: SUMMARY } });
     open();
+    await showAll();
     const section = (await screen.findByText("Ideas from the group")).closest("section")!;
     const groups = within(section).getAllByRole("listitem").filter(li => li.parentElement?.parentElement === section);
     expect(groups).toHaveLength(2);
@@ -150,6 +161,11 @@ describe("crew's take (organizer)", () => {
       bookAhead: { add: [], remove: [] }, flags: [], decision: null,
     },
   ];
+  const V2 = {
+    ...data(3, 0),
+    version: { number: 2, isCurrent: true, publishedAt: "", changelog: [{ changeType: "swap", summary: "Swap Sintra hike for Gulbenkian", reason: "Based on feedback from 2 people." }] },
+    versions: [{ number: 1, publishedAt: "" }, { number: 2, publishedAt: "" }],
+  };
   const proposalWith = (decisions: (string | null)[]) => ({
     id: "p1", status: "pending", createdAt: "", changes: CHANGES.map((c, i) => ({ ...c, decision: decisions[i] })),
   });
@@ -158,7 +174,7 @@ describe("crew's take (organizer)", () => {
     let version = 1;
     respond = c => {
       switch (c.body.action) {
-        case "get": return { status: 200, body: version === 1 ? data(3, 3) : { ...data(3, 0), version: { number: 2, isCurrent: true, publishedAt: "" }, versions: [{ number: 1 }, { number: 2 }] } };
+        case "get": return { status: 200, body: version === 1 ? data(3, 3) : V2 };
         case "summary": return { status: 200, body: { summary: SUMMARY } };
         case "revise": return { status: 200, body: { proposal: proposalWith([null, null]) } };
         case "decide": return { status: 200, body: { proposal: proposalWith([c.body.decision as string, null]) } };
@@ -169,7 +185,8 @@ describe("crew's take (organizer)", () => {
       }
     };
     const onPublished = vi.fn();
-    render(<CrewFeedbackSheet open onOpenChange={() => {}} tripId="trip-1" variantId="slow" themeLabel="Slow" onPublished={onPublished} />);
+    const onOpenChange = vi.fn();
+    render(<CrewFeedbackDialog open onOpenChange={onOpenChange} tripId="trip-1" variantId="slow" themeLabel="Slow" onPublished={onPublished} />);
     fireEvent.click(await screen.findByRole("button", { name: "Revise with feedback" }));
     expect(await screen.findByText("Swap Sintra hike for Gulbenkian")).toBeInTheDocument();
     expect(screen.getByText("Closed on Monday mornings, per Google.")).toBeInTheDocument();
@@ -184,10 +201,30 @@ describe("crew's take (organizer)", () => {
     await waitFor(() => expect(calls.some(c => c.body.action === "decide" && c.body.changeId === "c1" && c.body.decision === "accepted")).toBe(true));
     fireEvent.click(await screen.findByRole("button", { name: "Publish version 2 with 1 change" }));
 
+    // A clear confirmation: it's live, what went out, and a way back to the plan.
     expect(await screen.findByText("Version 2 is live")).toBeInTheDocument();
     expect(onPublished).toHaveBeenCalledWith(expect.objectContaining({ versionNumber: 2 }));
     expect(screen.getByText(/Sintra guide, no longer needed/)).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "v2 · live" })).toBeInTheDocument();
+    // Still up once v2 has loaded.
+    expect(screen.getByText("Version 2 is live")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "See the new plan" }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("the live version says what changed while the crew's take on it comes in; an old version is marked as history", async () => {
+    respond = c => ({ status: 200, body: c.body.action === "summary" ? { summary: SUMMARY } : c.body.version === 1 ? { ...data(3, 3), version: { number: 1, isCurrent: false, publishedAt: "" }, versions: V2.versions } : V2 });
+    open();
+    const changed = await screen.findByRole("region", { name: "What changed in version 2" });
+    expect(within(changed).getByText("Swap Sintra hike for Gulbenkian")).toBeInTheDocument();
+    expect(screen.getByText("Waiting on the crew")).toBeInTheDocument();
+    expect(screen.getByText(/Feedback on version 2 starts fresh/)).toBeInTheDocument();
+    expect(screen.getByTestId("participation")).toHaveTextContent("0 of 3 weighed in on v2");
+
+    fireEvent.click(screen.getByRole("button", { name: "v1" }));
+    expect(await screen.findByText(/Version 2 is live, so this one is history/)).toBeInTheDocument();
+    expect(await screen.findByText(SUMMARY.verdict)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Revise with feedback" })).not.toBeInTheDocument();
   });
 
   it("a pending proposal comes back when the panel reopens, and accept all accepts every change", async () => {
@@ -197,6 +234,7 @@ describe("crew's take (organizer)", () => {
       : { status: 200, body: { summary: SUMMARY } });
     open();
     expect(await screen.findByText("2 suggested changes")).toBeInTheDocument();
+    expect(screen.getByText("0 of 2 accepted")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Accept all" }));
     expect(await screen.findByRole("button", { name: "Publish version 2 with 2 changes" })).toBeEnabled();
     expect(calls.find(c => c.body.action === "decide")!.body).toMatchObject({ all: true, decision: "accepted", proposalId: "p1" });
