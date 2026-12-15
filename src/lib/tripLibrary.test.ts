@@ -16,6 +16,7 @@ const trip = (over: Partial<TripSummary>): TripSummary => ({
   shareStatus: null,
   people: [],
   lastReplyAt: null,
+  wish: "",
   ...over,
 });
 
@@ -45,7 +46,14 @@ describe("normalizeTripRow", () => {
       shareStatus: "live",
       people: [{ name: "Ana", weighedIn: true }, { name: "Ben", weighedIn: false }],
       lastReplyAt: null,
+      wish: "",
     });
+  });
+
+  it("keeps the trip's wish with its pasted links taken out", () => {
+    expect(normalizeTripRow({ id: "a", title: "x", wish: "https://www.tiktok.com/t/1 dark skies,  no crowds" })?.wish)
+      .toBe("dark skies, no crowds");
+    expect(normalizeTripRow({ id: "a", title: "x", wish: null })?.wish).toBe("");
   });
 
   it("treats a row without the saved column as saved (older rows were all explicit saves)", () => {

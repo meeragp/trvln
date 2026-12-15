@@ -61,11 +61,12 @@ async function loadTrips(): Promise<TripSummary[]> {
   }
   const { data: rows } = await supabase
     .from("saved_trips")
-    .select("id, title, variants, created_at, share_token")
+    .select("id, title, variants, preferences, created_at, share_token")
     .order("created_at", { ascending: false });
-  return ((rows ?? []) as unknown as { id: string; title: string; variants: unknown; created_at: string; share_token: string | null }[])
-    .map(r => normalizeTripRow({
+  return ((rows ?? []) as unknown as { id: string; title: string; variants: unknown; preferences: { additionalNotes?: unknown } | null; created_at: string; share_token: string | null }[])
+    .map(({ preferences, ...r }) => normalizeTripRow({
       ...r,
+      wish: preferences?.additionalNotes,
       saved: true,
       // The same shape list_my_trips gives each option.
       themes: (Array.isArray(r.variants) ? (r.variants as ItineraryVariant[]) : []).map(v => ({
@@ -287,6 +288,10 @@ function TripRow({ trip, busy, opening, onOpen, onToggleSaved, onDelete }: TripR
           </button>
           {opening && <Loader2 className="ml-2 inline h-3.5 w-3.5 animate-spin text-muted-foreground" />}
         </p>
+        {/* Their own words tell one trip from another better than its place */}
+        {trip.wish && (
+          <p className="mt-1 line-clamp-2 text-[15px] leading-snug text-foreground/80">“{trip.wish}”</p>
+        )}
         {meta && <p className="mt-1 text-sm text-muted-foreground">{meta}</p>}
         {crew && (
           <p className="mt-1.5 flex items-start gap-2 text-sm leading-snug">

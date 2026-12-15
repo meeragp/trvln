@@ -3,6 +3,7 @@
 // many of them have weighed in.
 import { coverKey } from "@/lib/tripPictures";
 import type { PlacePhoto } from "@/types/itinerary";
+import { tripWish } from "@/lib/tripPrompt";
 
 export type ShareStatus = "live" | "off" | null;
 
@@ -35,6 +36,8 @@ export interface TripSummary {
   shareStatus: ShareStatus;
   people: TripPerson[];
   lastReplyAt: string | null;
+  /** What the traveler wrote for the trip, links taken out; "" if nothing. */
+  wish: string;
 }
 
 export type TripTab = "saved" | "shared" | "history";
@@ -103,6 +106,7 @@ export function normalizeTripRow(row: unknown): TripSummary | null {
       .map(p => ({ name: str(p.name).trim(), weighedIn: p.weighedIn === true }))
       .filter(p => p.name),
     lastReplyAt: typeof row.last_reply_at === "string" ? row.last_reply_at : null,
+    wish: tripWish({ additionalNotes: str(row.wish) }),
   };
 }
 

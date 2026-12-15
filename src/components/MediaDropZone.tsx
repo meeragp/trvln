@@ -13,6 +13,9 @@ export interface MediaItem {
   uploading?: boolean;
   frameUrls?: string[]; // Extracted video frames for AI analysis
   caption?: string; // An imported post's caption, read for timing and length
+  sourceUrl?: string; // The TikTok or Instagram link an imported post came from
+  author?: string; // Who posted it, when the platform says
+  places?: string[]; // Places read from this item alone, when it was read on its own
 }
 
 export type MediaSource = 'image' | 'video' | 'mixed';
@@ -220,7 +223,8 @@ export const MediaDropZone = forwardRef<MediaDropZoneHandle, MediaDropZoneProps 
       const frameUrls: string[] = data.frameUrls || [];
       const thumbnailUrl: string = data.thumbnailUrl || frameUrls[0] || "";
       const caption: string = typeof data.caption === "string" ? data.caption.slice(0, 2000) : "";
-      return { thumbnailUrl, frameUrls, caption };
+      const author: string = typeof data.author === "string" ? data.author.slice(0, 80) : "";
+      return { thumbnailUrl, frameUrls, caption, author };
     }));
 
     // Replace each placeholder with its result; drop the ones that failed
@@ -234,12 +238,14 @@ export const MediaDropZone = forwardRef<MediaDropZoneHandle, MediaDropZoneProps 
         if (!firstError) firstError = result.reason instanceof Error ? result.reason.message : "Please try again";
         return null;
       }
-      const { thumbnailUrl, frameUrls, caption } = result.value;
+      const { thumbnailUrl, frameUrls, caption, author } = result.value;
       framesPerVideo.push(frameUrls);
       return {
         type: 'video' as const, url: thumbnailUrl, preview: thumbnailUrl, uploading: false,
         frameUrls: frameUrls.length > 0 ? frameUrls : undefined,
         caption: caption || undefined,
+        sourceUrl: urls[resultIndex],
+        author: author || undefined,
       };
     });
     onMediaChange(completed.filter((m): m is MediaItem => m !== null));

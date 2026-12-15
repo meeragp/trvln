@@ -12,6 +12,7 @@ const rows = [
     id: "uyuni", title: "Uyuni, Bolivia · May", created_at: "2026-12-13T10:00:00Z", opened_at: "2026-12-15T09:00:00Z",
     saved: true, share_token: null, share_status: null, last_reply_at: null,
     themes: [{ name: "Uyuni Salt & Stars", emoji: "✨" }], people: [],
+    wish: "Stars, salt flats and https://www.instagram.com/reel/abc nothing too rushed",
   },
   {
     id: "oaxaca", title: "Oaxaca, Mexico · Dec 2026 – Jan 2027", created_at: "2026-12-12T10:00:00Z",
@@ -51,6 +52,13 @@ describe("Your trips", () => {
     expect(screen.queryByRole("button", { name: /Oaxaca/ })).not.toBeInTheDocument();
     expect(screen.getByText("Shared with Ana and Ben")).toBeInTheDocument();
     expect(screen.getByText(/1 of 2 weighed in/)).toBeInTheDocument();
+  });
+
+  it("quotes what the traveler wrote for a trip, without the links", async () => {
+    renderList();
+    expect(await screen.findByText("“Stars, salt flats and nothing too rushed”")).toBeInTheDocument();
+    // A trip with nothing written shows no quote
+    expect(screen.getAllByText(/^“/)).toHaveLength(1);
   });
 
   it("shows only shared trips under Shared, and every trip under History, last opened first", async () => {
