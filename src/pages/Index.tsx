@@ -411,12 +411,16 @@ const Index = () => {
   // Options the traveler passed on. One still waiting its turn in the
   // generation queue is skipped, and their ids are never handed out again.
   const discardedRef = useRef<Set<string>>(new Set());
+  // Ids handed to new options, claimed as each lands: two suggestions in
+  // flight at once can come back with the same id.
+  const claimedIdsRef = useRef<Set<string>>(new Set());
   // Options being swapped for new ones (by id), and new ones being found.
   const [replacingOptions, setReplacingOptions] = useState<Record<string, boolean>>({});
   const [addingOptions, setAddingOptions] = useState(0);
   // A different trip on screen: nothing in flight belongs to it.
   const resetOptionShaping = useCallback(() => {
     discardedRef.current = new Set();
+    claimedIdsRef.current = new Set();
     setReplacingOptions({});
     setAddingOptions(0);
   }, []);
@@ -1667,24 +1671,39 @@ const Index = () => {
   const comparingRef = useRef(comparing);
   comparingRef.current = comparing;
 
-  const suggestMoreOptions = useCallback(async (
-    prefs: TripPreferences,
-    keep: ItineraryVariant[],
-    ask: string,
-  ): Promise<ItineraryVariant> => {
-    // Every id this trip has used, passed-on ones too: a reused id would be
-    // taken for an option already started.
-    const taken = [...new Set([...itinerariesRef.current.map(o => o.id), ...discardedRef.current])];
+  // Every id this trip has used, passed-on ones too: a reused id would be
+  // taken for an option already started.
+  const usedOptionIds = useCallback(() => new Set([
+    ...itinerariesRef.current.map(o => o.id),
+    ...discardedRef.current,
+    ...claimedIdsRef.current,
+    ...(preferencesRef.current.passedOptions ?? []).flatMap(p => (p.id ? [p.id] : [])),
+  ]), []);
+
+  const suggestMoreOptions = useCallback(async (prefs: TripPreferences, ask: string): Promise<ItineraryVariant> => {
+    // The options they are keeping: not the ones they passed on, including
+    // any other swap still in flight.
+    const keep = itinerariesRef.current.filter(o => !discardedRef.current.has(o.id));
     const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/suggest-themes`, {
       method: "POST", headers: await getHeaders(),
-      body: JSON.stringify({ preferences: prefs, more: { count: 1, current: currentOptions(keep), taken: taken.slice(-40), ask } }),
+      body: JSON.stringify({
+        preferences: prefs,
+        more: { count: 1, current: currentOptions(keep), taken: [...usedOptionIds()].slice(-40), ask },
+      }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : "Couldn't find another option");
     const theme = (data.themes as (ThemeRef & { tagline?: string })[] | undefined)?.[0];
-    if (!theme) throw new Error("Couldn't find another option");
-    return { ...theme, id: uniqueOptionId(theme.id, taken), content: "" };
-  }, [getHeaders]);
+    if (!theme?.id || !theme.name) throw new Error("Couldn't find another option");
+    return { ...theme, content: "" };
+  }, [getHeaders, usedOptionIds]);
+
+  // Gives a new option an id no option of this trip has had, as it lands.
+  const claimOptionId = useCallback((fresh: ItineraryVariant): ItineraryVariant => {
+    const id = uniqueOptionId(fresh.id, usedOptionIds());
+    claimedIdsRef.current.add(id);
+    return { ...fresh, id };
+  }, [usedOptionIds]);
 
   const handlePassOption = useCallback(async (index: number, action: PassAction, reason: string) => {
     const option = itineraries[index];
@@ -1730,10 +1749,11 @@ const Index = () => {
     const runId = runIdRef.current;
     setReplacingOptions(prev => ({ ...prev, [option.id]: true }));
     try {
-      const fresh = await suggestMoreOptions(prefs, itinerariesRef.current.filter(it => it.id !== option.id), "");
+      const suggested = await suggestMoreOptions(prefs, "");
       if (runIdRef.current !== runId) return;
       const at = itinerariesRef.current.findIndex(it => it.id === option.id);
       if (at < 0) return;
+      const fresh = claimOptionId(suggested);
       setItineraries(prev => prev.map(it => (it.id === option.id ? fresh : it)));
       // In the open slot it is what they're looking at, so write it now.
       if (at === activeVariantRef.current && !comparingRef.current) startVariant(fresh);
@@ -1747,7 +1767,12 @@ const Index = () => {
         });
       } else {
         // The only option stays: a trip with none would have nothing to show.
+        // It is no longer passed on, so later suggestions may sit beside it.
         discardedRef.current.delete(option.id);
+        setPreferences(prev => ({
+          ...prev,
+          passedOptions: (prev.passedOptions ?? []).filter(p => p.id !== option.id),
+        }));
         toast({
           title: "Couldn't find a new option",
           description: error instanceof Error ? error.message : "Please try again",
@@ -1759,15 +1784,16 @@ const Index = () => {
         setReplacingOptions(prev => { const { [option.id]: _, ...rest } = prev; return rest; });
       }
     }
-  }, [itineraries, loadingVariants, suggestMoreOptions, startVariant]);
+  }, [itineraries, loadingVariants, suggestMoreOptions, claimOptionId, startVariant]);
 
   const handleAddOption = useCallback(async (ask: string) => {
     if (itinerariesRef.current.length + addingOptions >= MAX_OPTIONS) return;
     const runId = runIdRef.current;
     setAddingOptions(n => n + 1);
     try {
-      const fresh = await suggestMoreOptions(preferencesRef.current, itinerariesRef.current, ask);
+      const suggested = await suggestMoreOptions(preferencesRef.current, ask);
       if (runIdRef.current !== runId) return;
+      const fresh = claimOptionId(suggested);
       setItineraries(prev => [...prev, fresh]);
     } catch (error) {
       if (runIdRef.current !== runId) return;
@@ -1779,7 +1805,7 @@ const Index = () => {
     } finally {
       if (runIdRef.current === runId) setAddingOptions(n => Math.max(0, n - 1));
     }
-  }, [addingOptions, suggestMoreOptions]);
+  }, [addingOptions, suggestMoreOptions, claimOptionId]);
 
   // ── Generate ───────────────────────────────────────────────────────────────
   const handleGenerate = useCallback(async (pendingCity?: string) => {

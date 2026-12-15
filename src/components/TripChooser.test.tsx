@@ -199,4 +199,18 @@ describe("trip chooser", () => {
     fireEvent.click(screen.getByRole("button", { name: "Suggest one" }));
     expect(onAdd).toHaveBeenCalledWith("somewhere warm");
   });
+
+  it("gives a shared trip's viewer no way to pass on or add options", () => {
+    render(
+      <ItinerarySwitcher
+        variants={[variant("a", "Desert", pictured()), variant("b", "Coast")]}
+        activeIndex={0}
+        onSelect={vi.fn()}
+        loadingVariants={{}}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /^Not feeling/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Add an option/ })).not.toBeInTheDocument();
+  });
 });
+

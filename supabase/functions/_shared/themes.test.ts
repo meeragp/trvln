@@ -1,5 +1,5 @@
 import { deepStrictEqual as assertEquals, ok as assert } from "node:assert/strict";
-import { destinationInstructions, FALLBACK_THEMES, finalizeThemes, moreInstructions, passedOnSection, responseFormat, uniqueId } from "./themes.ts";
+import { destinationInstructions, FALLBACK_THEMES, finalizeThemes, moreInstructions, passedOnSection, responseFormat, themeContextFor, uniqueId } from "./themes.ts";
 
 const raw = [
   { id: "volcano", name: "Jungle Volcano Trek", emoji: "🌋", tagline: "a", destination: ["Antigua, Guatemala"] },
@@ -83,5 +83,46 @@ Deno.test("more options keep only what was asked for, with ids not already taken
   const twins = finalizeThemes([raw[0], raw[0]], { pickDestinations: false, chosen: null });
   assertEquals(twins.map(t => t.id), ["volcano", "volcano_2"]);
   assertEquals(uniqueId("coast", new Set(["coast", "coast_2"])), "coast_3");
+});
+
+Deno.test("a note left on an option before it was written reaches its plan, and outranks the theme", () => {
+  const plain = themeContextFor({ name: "Volcano & Jungle", emoji: "🌋" });
+  assert(plain.startsWith("## 🌋 THEME: VOLCANO & JUNGLE"));
+  assert(!plain.includes("asked, in their words"));
+  // Blank notes are no note.
+  assertEquals(themeContextFor({ name: "Volcano & Jungle", emoji: "🌋", note: "   " }), plain);
+  const noted = themeContextFor({ name: "Volcano & Jungle", emoji: "🌋", note: " less driving between towns " });
+  assert(noted.startsWith(plain));
+  assert(noted.includes('asked, in their words: "less driving between towns"'));
+  assert(noted.includes("their ask wins"));
+  assertEquals(themeContextFor(undefined), "");
+  assertEquals(themeContextFor({ name: "" }), "");
+});
+
+Deno.test("more options: ids the model repeats, or leaves out, still come back unique", () => {
+  const taken = new Set(["theme_1"]);
+  const [noId] = finalizeThemes([{ name: "Coast", emoji: "🌊", tagline: "x" }], { pickDestinations: false, chosen: null, count: 1, taken });
+  assertEquals(noId.id, "theme_1_2");
+  // The caller's set is left alone: it may be reused for the next request.
+  assertEquals([...taken], ["theme_1"]);
+  // Asking for one never returns more than one, whatever the model sends.
+  assertEquals(finalizeThemes(raw, { pickDestinations: true, chosen: null, count: 1, taken: new Set() }).length, 1);
+  // An empty answer is nothing, not the generic fallbacks.
+  assertEquals(finalizeThemes([], { pickDestinations: true, chosen: null, count: 1, taken: new Set() }), []);
+});
+
+Deno.test("a name written with its emoji in front loses the repeat, and nothing else", () => {
+  const [a, b, c] = finalizeThemes([
+    { id: "a", name: "🌵 Desert Canyons", emoji: "🌵", tagline: "" },
+    { id: "b", name: "Desert 🌵 Canyons", emoji: "🌵", tagline: "" },
+    { id: "c", name: "🌵", emoji: "🌵", tagline: "" },
+  ], { pickDestinations: false, chosen: null });
+  assertEquals([a.name, b.name, c.name], ["Desert Canyons", "Desert 🌵 Canyons", "🌵"]);
+});
+
+Deno.test("asking for more says every input still holds and an empty answer is not one", () => {
+  const text = moreInstructions(1, [], [], "");
+  assert(text.includes("Everything in their inputs still applies"));
+  assert(text.includes("never an empty array"));
 });
 

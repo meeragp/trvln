@@ -20,12 +20,13 @@ describe("passing on a trip option", () => {
       name: "Glaciers & Waterfalls", destination: ["South Coast, Iceland"], tagline: "Ice caves and black sand.",
     });
     expect(passedFrom(iceland, "Wrong time of year")).toEqual({
+      id: "glaciers",
       name: "Glaciers & Waterfalls",
       destination: ["South Coast, Iceland"],
       tagline: "Ice caves and black sand.",
       reason: "Wrong time of year",
     });
-    expect(passedFrom(option("coast"), " ")).toEqual({ name: "coast" });
+    expect(passedFrom(option("coast"), " ")).toEqual({ id: "coast", name: "coast" });
   });
 
   it("keeps the newest passed options when there are many", () => {

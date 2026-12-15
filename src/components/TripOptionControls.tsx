@@ -51,7 +51,7 @@ export function PassOptionButton({ name, unbuilt, canRemove, onPass, className }
           </span>
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 max-w-[calc(100vw-2rem)] space-y-3 rounded-2xl border-input bg-card p-4">
+      <PopoverContent align="end" collisionPadding={16} className="w-80 max-w-[calc(100vw-2rem)] space-y-3 rounded-2xl border-input bg-card p-4">
         <div className="space-y-0.5">
           <p className="text-[15px] font-medium text-foreground">Not feeling {name}?</p>
           <p className="text-[13px] leading-snug text-muted-foreground">
@@ -143,7 +143,7 @@ export function AddOptionCard({ onAdd }: AddOptionCardProps) {
           <span className="text-[13px]">Another way to do this trip</span>
         </button>
       </PopoverTrigger>
-      <PopoverContent align="center" className="w-80 max-w-[calc(100vw-2rem)] space-y-3 rounded-2xl border-input bg-card p-4">
+      <PopoverContent align="center" collisionPadding={16} className="w-80 max-w-[calc(100vw-2rem)] space-y-3 rounded-2xl border-input bg-card p-4">
         <form className="space-y-3" onSubmit={e => { e.preventDefault(); submit(); }}>
           <div className="space-y-0.5">
             <p className="text-[15px] font-medium text-foreground">Add an option</p>

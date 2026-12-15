@@ -6,6 +6,8 @@
 import type { ItineraryVariant } from "@/pages/Index";
 
 export type PassedOption = {
+  // The option's id, so a later option of this trip never reuses it.
+  id?: string;
   name: string;
   destination?: string[];
   tagline?: string;
@@ -37,6 +39,7 @@ export function composeReason(chips: string[], text: string): string {
 /** What the next suggestion needs to know about an option they set aside. */
 export function passedFrom(variant: ItineraryVariant, reason: string): PassedOption {
   return {
+    id: variant.id,
     name: variant.name,
     ...(variant.destination?.length ? { destination: variant.destination } : {}),
     ...(variant.tagline ? { tagline: variant.tagline } : {}),

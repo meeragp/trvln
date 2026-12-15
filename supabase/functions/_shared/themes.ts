@@ -77,8 +77,10 @@ Each new theme must be clearly different from every one of them: a different ang
   return `
 MORE OPTIONS: The traveler wants ${count === 1 ? "one more option" : `${count} more options`} to choose from.
 ${onScreen}
-${passed.length > 0 ? `Never suggest an option they passed on (see OPTIONS THEY ALREADY PASSED ON), nor one that the reason they gave would rule out just the same. Read each reason as a preference about the whole trip.` : ""}
+Everything in their inputs still applies to the new ${count === 1 ? "option" : "options"}: their notes, dates, budget and where they fly from. If they asked for an international trip, it must be international.
+${passed.length > 0 ? `Never suggest an option they passed on (see OPTIONS THEY ALREADY PASSED ON), nor one that the reason they gave would rule out just the same. Read each reason as a preference about the whole trip: it rules out what it names, not everything loosely like the option.` : ""}
 ${ask ? `What they asked for in the new option, in their words: "${ask}". Honour it, within their logistics.` : ""}
+Always answer with exactly ${count === 1 ? "one theme" : `${count} themes`}, never an empty array: if no option fits everything perfectly, suggest the closest fit.
 `.replace(/\n{2,}/g, "\n");
 }
 
@@ -116,6 +118,17 @@ export function uniqueId(id: string, taken: Set<string>): string {
   return `${id}_${n}`;
 }
 
+// The card shows the emoji before the name, so a name the model wrote with
+// its emoji in front ("🌵 Desert Canyons") would show it twice.
+function themeName(name: unknown, emoji: unknown, i: number): string {
+  if (typeof name !== "string" || !name.trim()) return `Theme ${i + 1}`;
+  const trimmed = name.trim();
+  if (typeof emoji === "string" && emoji && trimmed.startsWith(emoji)) {
+    return trimmed.slice(emoji.length).trim() || trimmed;
+  }
+  return trimmed;
+}
+
 // `raw` is the model's parsed array, or null when it could not be parsed.
 // More options for a trip (`count` and `taken` set) get no generic fallbacks:
 // one would repeat an option or ignore what the traveler said, so nothing is
@@ -135,7 +148,7 @@ export function finalizeThemes(
     taken.add(id);
     const theme: Theme = {
       id,
-      name: typeof t.name === "string" && t.name ? t.name : `Theme ${i + 1}`,
+      name: themeName(t.name, t.emoji, i),
       emoji: typeof t.emoji === "string" && t.emoji ? t.emoji : ["🌟", "✨", "🎯"][i],
       tagline: typeof t.tagline === "string" ? t.tagline : "",
     };
@@ -151,4 +164,24 @@ export function finalizeThemes(
     }
     return theme;
   });
+}
+
+// The theme's section of generate-itinerary's prompt: what the theme is, and
+// what the traveler asked of it from its card before it was written.
+export function themeContextFor(theme?: { name?: string; emoji?: string; note?: string } | null): string {
+  if (!theme?.name) return "";
+  let context = `## ${theme.emoji || "🌟"} THEME: ${theme.name.toUpperCase()}
+This itinerary MUST embody the "${theme.name}" theme throughout.
+- Every activity, restaurant, and experience should reinforce this theme
+- Make bold choices that fit this specific angle on the trip
+- This theme should make this itinerary feel DISTINCTLY different from other possible versions
+- The theme should influence: which neighborhoods to visit, which activities to prioritize, dining choices, timing of activities, and overall vibe`;
+  const note = theme.note?.trim();
+  if (note) {
+    context += `
+
+The traveler saw this theme before it was planned and asked, in their words: "${note}"
+Plan this version of the trip with that in mind. Where it conflicts with the theme, their ask wins.`;
+  }
+  return context;
 }
