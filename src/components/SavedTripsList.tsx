@@ -1,14 +1,18 @@
 import { useState, useEffect, useMemo } from "react";
 import { supabase } from "@/lib/supabase";
 import { HomeLink } from "@/components/HomeLink";
-import { ChevronLeft, Trash2, Loader2, Bookmark, BookmarkCheck, Plus, Users } from "lucide-react";
+import { ChevronLeft, Trash2, Loader2, Bookmark, BookmarkCheck, MoreHorizontal } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import type { ItineraryVariant } from "@/pages/Index";
 import type { TripPreferences } from "@/components/TripInputForm";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
-import { TripPhoto } from "@/components/TripPhoto";
-import { MomentArt } from "@/components/MomentArt";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   crewLine,
   defaultTab,
@@ -31,12 +35,6 @@ const TABS: { id: TripTab; label: string }[] = [
   { id: "shared", label: "Shared" },
   { id: "all", label: "All" },
 ];
-
-const EMPTY_TITLE: Record<TripTab, string> = {
-  saved: "Nothing saved yet.",
-  shared: "Nothing shared yet.",
-  all: "No trips yet.",
-};
 
 const EMPTY: Record<TripTab, string> = {
   saved: "Tap the bookmark on any trip to keep it here.",
@@ -143,7 +141,7 @@ export function SavedTripsList({ onBack, onHome, onOpen }: SavedTripsListProps) 
     <div className="min-h-screen bg-background">
       {/* Nav */}
       <div className="sticky top-0 z-30 bg-background/95 backdrop-blur-sm border-b border-border">
-        <div className="container max-w-5xl mx-auto flex items-center justify-between px-4 py-3">
+        <div className="container max-w-3xl mx-auto flex items-center justify-between px-4 py-3">
           <button
             onClick={onBack}
             className="flex min-h-11 items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
@@ -160,26 +158,20 @@ export function SavedTripsList({ onBack, onHome, onOpen }: SavedTripsListProps) 
       </div>
 
       <main className="container pb-24">
-        <div className="max-w-5xl mx-auto">
-          {/* Title, a line on what's here, and the way to the next trip */}
-          <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4 border-b border-foreground pt-10 pb-6 md:pt-14">
-            <div>
-              <h1 className="font-display text-6xl leading-[0.95] text-foreground md:text-7xl">Your trips</h1>
-              {!loading && trips.length > 0 && (
-                <p className="mt-3 text-[15px] text-muted-foreground">{summaryLine(counts)}</p>
-              )}
-            </div>
+        <div className="max-w-3xl mx-auto">
+          <header className="flex items-baseline justify-between gap-6 pt-10 md:pt-14">
+            <h1 className="font-display text-5xl leading-none text-foreground md:text-6xl">Your trips</h1>
             <HomeLink
               onNavigate={onHome}
-              className="flex min-h-11 items-center gap-1.5 text-[15px] font-medium text-primary underline underline-offset-4 hover:text-foreground transition-colors"
+              className="shrink-0 text-sm font-medium text-primary underline underline-offset-4 hover:text-foreground transition-colors"
             >
-              <Plus className="w-4 h-4" />
               Plan a new trip
             </HomeLink>
           </header>
 
+          {/* Tabs: plain words on a rule; the open one is ink, underlined */}
           {!loading && trips.length > 0 && (
-            <div role="tablist" aria-label="Which trips" className="flex flex-wrap gap-2 pt-6">
+            <div role="tablist" aria-label="Which trips" className="mt-8 flex gap-7 border-b border-border">
               {TABS.map(t => (
                 <button
                   key={t.id}
@@ -187,16 +179,14 @@ export function SavedTripsList({ onBack, onHome, onOpen }: SavedTripsListProps) 
                   aria-selected={tab === t.id}
                   onClick={() => setTab(t.id)}
                   className={cn(
-                    "min-h-11 rounded-xl border px-4 text-sm font-medium transition-colors",
+                    "-mb-px min-h-11 border-b-2 text-[15px] transition-colors",
                     tab === t.id
-                      ? "border-foreground bg-foreground text-background"
-                      : "border-input text-foreground hover:border-foreground",
+                      ? "border-foreground font-medium text-foreground"
+                      : "border-transparent text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {t.label}
-                  <span className={cn("ml-1.5 tabular-nums", tab === t.id ? "text-background/70" : "text-muted-foreground")}>
-                    {counts[t.id]}
-                  </span>
+                  <span className="ml-1.5 tabular-nums text-muted-foreground">{counts[t.id]}</span>
                 </button>
               ))}
             </div>
@@ -204,23 +194,18 @@ export function SavedTripsList({ onBack, onHome, onOpen }: SavedTripsListProps) 
 
           {loading ? (
             <div className="flex items-center justify-center py-24">
-              <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+              <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
             </div>
           ) : trips.length === 0 || empty ? (
-            <div className="py-20 max-w-md">
-              <p className="font-display text-3xl leading-tight text-foreground">
-                {trips.length === 0 ? "No trips yet." : EMPTY_TITLE[tab]}
-              </p>
-              <p className="mt-2 text-[15px] text-muted-foreground">
-                {trips.length === 0 ? "Every trip you plan shows up here, saved or not." : EMPTY[tab]}
-              </p>
-            </div>
+            <p className="py-16 text-[15px] text-muted-foreground">
+              {trips.length === 0 ? "Every trip you plan shows up here, saved or not." : EMPTY[tab]}
+            </p>
           ) : (
-            <div className="pt-6">
+            <>
               {main.length > 0 && (
-                <div className="grid gap-5 sm:grid-cols-2">
+                <ul>
                   {main.map(trip => (
-                    <TripCard
+                    <TripRow
                       key={trip.id}
                       trip={trip}
                       busy={busy === trip.id}
@@ -230,31 +215,31 @@ export function SavedTripsList({ onBack, onHome, onOpen }: SavedTripsListProps) 
                       onDelete={() => handleDelete(trip)}
                     />
                   ))}
-                </div>
+                </ul>
               )}
 
               {history.length > 0 && (
-                <section aria-labelledby="trip-history" className={cn(main.length > 0 && "mt-14")}>
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-foreground pb-3">
-                    <h2 id="trip-history" className="font-display text-3xl leading-none text-foreground">History</h2>
-                    <p className="text-sm text-muted-foreground">Trips you planned but didn't save</p>
-                  </div>
-                  <ul>
+                <section aria-labelledby="trip-history" className="mt-14">
+                  <h2 id="trip-history" className="font-body text-sm text-muted-foreground">
+                    History <span className="text-muted-foreground/70">· planned, not saved</span>
+                  </h2>
+                  <ul className="mt-2 border-t border-border">
                     {history.map(trip => (
-                      <HistoryRow
+                      <TripRow
                         key={trip.id}
                         trip={trip}
+                        quiet
                         busy={busy === trip.id}
                         opening={opening === trip.id}
                         onOpen={() => handleOpen(trip)}
-                        onSave={() => handleToggleSaved(trip)}
+                        onToggleSaved={() => handleToggleSaved(trip)}
                         onDelete={() => handleDelete(trip)}
                       />
                     ))}
                   </ul>
                 </section>
               )}
-            </div>
+            </>
           )}
         </div>
       </main>
@@ -264,212 +249,96 @@ export function SavedTripsList({ onBack, onHome, onOpen }: SavedTripsListProps) 
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** "6 trips planned · 3 saved · 2 shared with friends" */
-function summaryLine(counts: Record<TripTab, number>): string {
-  const parts = [`${plural(counts.all, "trip")} planned`];
-  if (counts.saved) parts.push(`${counts.saved} saved`);
-  if (counts.shared) parts.push(`${counts.shared} shared with friends`);
-  return parts.join("  ·  ");
-}
+// The row opens with one button whose ::after covers the whole row; the
+// bookmark and the menu sit above it (z-10) as their own targets.
+const STRETCH = "after:absolute after:inset-0 after:content-[''] focus-visible:outline-none";
 
-const optionsLine = (trip: TripSummary) => {
-  const [first, ...rest] = trip.themes;
-  if (!first) return "";
-  const lead = first.emoji ? `${first.emoji} ${first.name}` : first.name;
-  return rest.length ? `${lead}  +${plural(rest.length, "more option")}` : lead;
-};
-
-interface RowProps {
+interface TripRowProps {
   trip: TripSummary;
+  /** A history row: smaller, in the body face. */
+  quiet?: boolean;
   busy: boolean;
   opening: boolean;
   onOpen: () => void;
+  onToggleSaved: () => void;
   onDelete: () => void;
 }
 
-// Each card and row opens with one button whose ::after covers the whole of
-// it, so the photo and the text are one target. The bookmark, delete and the
-// photographer's credit sit above that (z-10) and stay their own targets.
-const STRETCH = "after:absolute after:inset-0 after:content-[''] focus-visible:outline-none";
-const ABOVE_LINKS = "[&_a]:relative [&_a]:z-10";
-
-function TripCard({ trip, busy, opening, onOpen, onToggleSaved, onDelete }: RowProps & { onToggleSaved: () => void }) {
+/**
+ * One trip as a line of type: the place, then the dates and options, and for
+ * a shared trip who it went to and how it's going. The bookmark shows when the
+ * trip is saved (or on hover, to save it); delete waits in the menu.
+ */
+function TripRow({ trip, quiet, busy, opening, onOpen, onToggleSaved, onDelete }: TripRowProps) {
   const crew = crewLine(trip);
-  const artTitle = trip.themes[0]?.name ?? trip.place;
+  const meta = [trip.when, trip.themes.length ? plural(trip.themes.length, "option") : "", quiet ? `planned ${ago(trip.createdAt)}` : ""]
+    .filter(Boolean)
+    .join("  ·  ");
   return (
-    <article className="group relative isolate flex flex-col overflow-hidden rounded-2xl border border-border bg-card transition-colors hover:border-foreground has-[:focus-visible]:border-foreground has-[:focus-visible]:ring-1 has-[:focus-visible]:ring-foreground">
-      <div className={ABOVE_LINKS}>
-        <TripPhoto
-          photo={trip.photo}
-          alt={trip.place}
-          width={800}
-          className="aspect-[16/9] w-full"
-          fallback={<MomentArt title={artTitle} place={trip.place} className="aspect-[16/9] w-full" />}
-        />
-      </div>
-
-      <div className="flex flex-1 flex-col px-5 pt-4 pb-5">
-        {trip.when && <p className="text-sm text-muted-foreground">{trip.when}</p>}
-        <h3 className="mt-0.5 font-display text-3xl leading-[1.1] text-foreground">
-          <button onClick={onOpen} disabled={opening} className={cn("text-left", STRETCH)}>
+    <li className={cn(
+      "group relative isolate flex items-start gap-4 border-b border-border transition-colors has-[:focus-visible]:bg-accent/40",
+      quiet ? "py-3.5" : "py-5",
+    )}>
+      <div className="min-w-0 flex-1">
+        <p className={cn(quiet ? "text-[15px] text-foreground" : "font-display text-[28px] leading-tight text-foreground")}>
+          <button
+            onClick={onOpen}
+            disabled={opening}
+            className={cn("text-left decoration-1 underline-offset-4 group-hover:underline", STRETCH)}
+          >
             {trip.place}
           </button>
-        </h3>
-        {trip.themes.length > 0 && (
-          <p className="mt-2 text-sm text-muted-foreground line-clamp-1">{optionsLine(trip)}</p>
+          {opening && <Loader2 className="ml-2 inline h-3.5 w-3.5 animate-spin text-muted-foreground" />}
+        </p>
+        {meta && <p className={cn("text-muted-foreground", quiet ? "mt-0.5 text-[13px]" : "mt-1 text-sm")}>{meta}</p>}
+        {crew && (
+          <p className="mt-1.5 flex items-start gap-2 text-sm leading-snug">
+            <span
+              aria-hidden
+              className={cn(
+                "mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full",
+                crew.complete ? "bg-success" : crew.live ? "bg-marigold" : "bg-muted-foreground/40",
+              )}
+            />
+            <span className="min-w-0 text-foreground">
+              {crew.headline}
+              <span className={cn(crew.complete ? "text-success" : "text-muted-foreground")}> · {crew.detail}</span>
+            </span>
+          </p>
         )}
-
-        <div className="mt-auto pt-4">
-          {crew ? (
-            <div className="flex items-start gap-3 border-t border-border pt-4">
-              {trip.people.length > 0
-                ? <Faces people={trip.people} />
-                : <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent"><Users className="h-3.5 w-3.5 text-muted-foreground" /></span>}
-              <div className="min-w-0 text-sm leading-snug">
-                <p className="font-medium text-foreground">{crew.headline}</p>
-                <p className={cn("mt-0.5 flex items-center gap-1.5", crew.complete ? "text-success" : "text-muted-foreground")}>
-                  {crew.live && !crew.complete && <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-marigold" />}
-                  <span>
-                    {crew.detail}
-                    {trip.lastReplyAt && !crew.complete && <> · last reply {ago(trip.lastReplyAt)}</>}
-                  </span>
-                </p>
-              </div>
-            </div>
-          ) : (
-            <p className="border-t border-border pt-4 text-xs text-muted-foreground">
-              Planned {ago(trip.createdAt)}
-            </p>
-          )}
-        </div>
       </div>
 
-      {opening && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center bg-card/60">
-          <Loader2 className="h-5 w-5 animate-spin text-foreground" />
-        </div>
-      )}
-
-      <div className="absolute right-3 top-3 z-10 flex items-center gap-1.5">
-        <CornerButton
-          onClick={onDelete}
-          disabled={busy}
-          label="Delete trip"
-          className="md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 hover:text-destructive"
-        >
-          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-        </CornerButton>
-        <CornerButton
+      <div className={cn("relative z-10 flex shrink-0 items-center", quiet ? "" : "-mt-1")}>
+        <button
           onClick={onToggleSaved}
           disabled={busy}
-          pressed={trip.saved}
-          label={trip.saved ? "Remove from saved" : "Save trip"}
-          className={trip.saved ? "bg-foreground text-background hover:bg-foreground/85" : "hover:text-foreground"}
-        >
-          {trip.saved ? <BookmarkCheck className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
-        </CornerButton>
-      </div>
-    </article>
-  );
-}
-
-/** A round button on the photo: paper, so it reads on any picture. */
-function CornerButton({ onClick, disabled, label, pressed, className, children }: {
-  onClick: () => void;
-  disabled?: boolean;
-  label: string;
-  pressed?: boolean;
-  className?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      aria-label={label}
-      aria-pressed={pressed}
-      title={label}
-      className={cn(
-        "flex h-11 w-11 items-center justify-center rounded-full bg-card/95 text-muted-foreground shadow-sm backdrop-blur-sm transition-all disabled:opacity-60",
-        className,
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
-function HistoryRow({ trip, busy, opening, onOpen, onSave, onDelete }: RowProps & { onSave: () => void }) {
-  const artTitle = trip.themes[0]?.name ?? trip.place;
-  return (
-    <li className="group relative isolate flex items-center gap-4 border-b border-border py-3.5 transition-colors hover:bg-accent/40 has-[:focus-visible]:bg-accent/40">
-      <TripPhoto
-        photo={trip.photo}
-        alt=""
-        width={400}
-        credit={false}
-        className="h-14 w-14 shrink-0 rounded-lg"
-        fallback={<MomentArt title={artTitle} size="sm" className="h-14 w-14 shrink-0 rounded-lg" />}
-      />
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-[15px] font-medium text-foreground">
-          <button onClick={onOpen} disabled={opening} className={cn("text-left", STRETCH)}>
-            {trip.place}
-          </button>
-          {trip.when && <span className="font-normal text-muted-foreground">  ·  {trip.when}</span>}
-        </p>
-        <p className="mt-0.5 truncate text-[13px] text-muted-foreground">
-          Planned {ago(trip.createdAt)}
-          {trip.themes.length > 0 && <>  ·  {plural(trip.themes.length, "option")}</>}
-        </p>
-      </div>
-      {opening && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" />}
-      <div className="relative z-10 flex shrink-0 items-center">
-        <button
-          onClick={onDelete}
-          disabled={busy}
-          aria-label="Delete trip"
-          title="Delete trip"
-          className="flex h-11 w-11 items-center justify-center rounded-lg text-muted-foreground transition-all md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 hover:text-destructive hover:bg-destructive-soft"
-        >
-          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-        </button>
-        <button
-          onClick={onSave}
-          disabled={busy}
-          className="flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent"
-        >
-          <Bookmark className="w-4 h-4" />
-          Save
-        </button>
-      </div>
-    </li>
-  );
-}
-
-/** Who the trip went to: an ink disc for each friend who's weighed in, a pale one for those who haven't yet. */
-function Faces({ people }: { people: TripSummary["people"] }) {
-  const shown = people.slice(0, 4);
-  const extra = people.length - shown.length;
-  return (
-    <div className="flex shrink-0 -space-x-1.5" aria-hidden>
-      {shown.map((p, i) => (
-        <span
-          key={`${p.name}-${i}`}
-          title={`${p.name}${p.weighedIn ? " · weighed in" : " · hasn't replied"}`}
+          aria-pressed={trip.saved}
+          aria-label={trip.saved ? "Remove from saved" : "Save trip"}
+          title={trip.saved ? "Remove from saved" : "Save trip"}
           className={cn(
-            "flex h-7 w-7 items-center justify-center rounded-full border-2 border-card font-display text-sm leading-none",
-            p.weighedIn ? "bg-foreground text-background" : "bg-accent text-muted-foreground",
+            "flex h-11 w-11 items-center justify-center rounded-lg transition-all hover:bg-accent",
+            trip.saved
+              ? "text-foreground"
+              : "text-muted-foreground hover:text-foreground md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100",
           )}
         >
-          {p.name.charAt(0).toUpperCase()}
-        </span>
-      ))}
-      {extra > 0 && (
-        <span className="flex h-7 min-w-7 items-center justify-center rounded-full border-2 border-card bg-accent px-1 text-[11px] font-medium text-muted-foreground">
-          +{extra}
-        </span>
-      )}
-    </div>
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : trip.saved ? <BookmarkCheck className="h-4 w-4" /> : <Bookmark className="h-4 w-4" />}
+        </button>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            aria-label="More"
+            className="flex h-11 w-9 items-center justify-center rounded-lg text-muted-foreground transition-all hover:bg-accent hover:text-foreground md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+          >
+            <MoreHorizontal className="h-4 w-4" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onClick={onDelete} className="cursor-pointer text-destructive">
+              <Trash2 className="mr-2 h-4 w-4" />
+              Delete trip
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </li>
   );
 }

@@ -62,7 +62,7 @@ describe("Your trips", () => {
     expect(screen.queryByRole("button", { name: "Uyuni, Bolivia" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: /All/ }));
-    const history = screen.getByRole("region", { name: "History" });
+    const history = screen.getByRole("region", { name: /History/ });
     expect(within(history).getByRole("button", { name: "Oaxaca, Mexico" })).toBeInTheDocument();
     expect(within(history).queryByRole("button", { name: "Queenstown, New Zealand" })).not.toBeInTheDocument();
   });
@@ -71,11 +71,11 @@ describe("Your trips", () => {
     renderList();
     await screen.findByRole("button", { name: "Queenstown, New Zealand" });
     fireEvent.click(screen.getByRole("tab", { name: /All/ }));
-    const history = screen.getByRole("region", { name: "History" });
-    fireEvent.click(within(history).getByRole("button", { name: "Save" }));
+    const history = screen.getByRole("region", { name: /History/ });
+    fireEvent.click(within(history).getByRole("button", { name: "Save trip" }));
 
     await vi.waitFor(() => expect(update).toHaveBeenCalledWith("oaxaca", { saved: true }));
-    await vi.waitFor(() => expect(screen.queryByRole("region", { name: "History" })).not.toBeInTheDocument());
+    await vi.waitFor(() => expect(screen.queryByRole("region", { name: /History/ })).not.toBeInTheDocument());
     expect(screen.getByRole("tab", { name: /Saved/ })).toHaveTextContent("3");
   });
 });
