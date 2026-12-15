@@ -127,6 +127,11 @@ interface FeedbackState {
   isSubmitting: boolean;
   updatedName?: string;
   updatedDescription?: string;
+  // A swapped stop is a different place: its price and link replace the old
+  // one's. updatedUrl is set whenever updatedName is, so the old place's site
+  // or booking page is never shown under the new name.
+  updatedPrice?: string;
+  updatedUrl?: string;
 }
 
 /** Why locked parts are locked, for viewers who can't unlock them. */
@@ -257,6 +262,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     itemContent: string,
     itemContext: string,
     itemType: 'structured-activity' | 'structured-dining',
+    itemPrice?: string,
   ) => {
     const state = feedbacks[key] ?? { vote: null, comment: '', isSubmitting: false };
     setFeedback(key, { isSubmitting: true });
@@ -271,6 +277,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             itemContent,
             itemContext,
             itemType,
+            ...(itemPrice ? { itemPrice } : {}),
             feedback: { vote: state.vote, comment: state.comment },
             fullItinerary: rawItinerary || JSON.stringify(data),
             tripPreferences: tripPreferences || {},
@@ -284,17 +291,26 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
       setOpenComment(null);
 
       if (result.changed) {
-        // Try to parse structured {name, description} response
+        // Structured response: the new place's name, description, price and link
         let updatedName: string | undefined;
         let updatedDescription: string | undefined;
-        try {
-          const parsed = JSON.parse(result.updatedContent);
-          updatedName = parsed.name?.trim();
-          updatedDescription = parsed.description?.trim();
-        } catch {
-          updatedDescription = stripMarkdown(result.updatedContent);
+        let updatedPrice: string | undefined;
+        let updatedUrl: string | undefined;
+        if (result.replacement?.name) {
+          updatedName = result.replacement.name;
+          updatedDescription = result.replacement.description;
+          updatedPrice = result.replacement.price;
+          updatedUrl = result.replacement.url;
+        } else {
+          try {
+            const parsed = JSON.parse(result.updatedContent);
+            updatedName = parsed.name?.trim();
+            updatedDescription = parsed.description?.trim();
+          } catch {
+            updatedDescription = stripMarkdown(result.updatedContent);
+          }
         }
-        setFeedback(key, { isSubmitting: false, updatedName, updatedDescription });
+        setFeedback(key, { isSubmitting: false, updatedName, updatedDescription, updatedPrice, updatedUrl });
         toast({ title: "Updated!", description: "This recommendation has been refreshed." });
       } else {
         setFeedback(key, { isSubmitting: false });
@@ -318,11 +334,13 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     const period = data.days[dayIdx].periods[periodIdx];
     const currentName = state.updatedName ?? activity.name;
     const currentDescription = state.updatedDescription ?? activity.description;
+    const currentPrice = state.updatedName ? state.updatedPrice : activity.cost;
     return submitItemFeedback(
       key,
       `${currentName}: ${currentDescription}`,
       `Day ${day.dayNumber}: ${day.title} > ${period.label}`,
       'structured-activity',
+      currentPrice,
     );
   }, [data, feedbacks, submitItemFeedback]);
 
@@ -339,11 +357,13 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     const period = data.days[dayIdx].periods[periodIdx];
     const currentName = state.updatedName ?? dining.name;
     const currentDescription = state.updatedDescription ?? dining.description;
+    const currentPrice = state.updatedName ? state.updatedPrice : dining.priceRange;
     return submitItemFeedback(
       key,
       `${currentName}: ${currentDescription}`,
       `Day ${day.dayNumber}: ${day.title} > ${period.label}`,
       'structured-dining',
+      currentPrice,
     );
   }, [data, feedbacks, submitItemFeedback]);
 
@@ -440,11 +460,19 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     const displayName = fb.updatedName ?? activity.name;
     // A note on this stop says its booking or fee caveat once, at the foot
     // of the card; the description and price drop their copy of it.
-    const stopNotes = notes.byStop.get(activityNoteKey(dayIdx, periodIdx, actIdx));
+    // ...unless the stop was swapped: those notes were about the old place.
+    const stopNotes = fb.updatedName ? undefined : notes.byStop.get(activityNoteKey(dayIdx, periodIdx, actIdx));
     const description = fb.updatedDescription
       ? stripMarkdown(fb.updatedDescription)
       : stopNotes ? withoutLogistics(activity.description) : activity.description;
-    const cost = activity.cost && stopNotes ? priceOnly(activity.cost) : activity.cost;
+    // Once swapped, the card is the new place: its price and a link to find
+    // it; the old place's cost and booking page no longer apply.
+    const swapped = !!fb.updatedName;
+    const cost = swapped
+      ? fb.updatedPrice
+      : activity.cost && stopNotes ? priceOnly(activity.cost) : activity.cost;
+    const linkUrl = swapped ? fb.updatedUrl : activity.bookingUrl;
+    const bookingUrl = swapped ? undefined : activity.bookingUrl;
 
     return (
       <div
@@ -510,9 +538,9 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             </button>
             </>)}
             {/* External link */}
-            {activity.bookingUrl && (
+            {linkUrl && (
               <a
-                href={activity.bookingUrl}
+                href={linkUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="p-1.5 rounded-lg bg-accent text-foreground hover:bg-muted transition-colors"
@@ -561,9 +589,9 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
           ))}
         </div>
 
-        {activity.bookingUrl && (
+        {bookingUrl && (
           <a
-            href={activity.bookingUrl}
+            href={bookingUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline mt-2"
@@ -620,11 +648,18 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     const fb = getFeedback(key);
     const isOpen = openComment === key;
     const displayName = fb.updatedName ?? dining.name;
-    const stopNotes = notes.byStop.get(diningNoteKey(dayIdx, periodIdx, i));
+    // Notes on a swapped restaurant were about the old one.
+    const stopNotes = fb.updatedName ? undefined : notes.byStop.get(diningNoteKey(dayIdx, periodIdx, i));
     const description = fb.updatedDescription
       ? stripMarkdown(fb.updatedDescription)
       : stopNotes ? withoutLogistics(dining.description) : dining.description;
-    const priceRange = dining.priceRange && stopNotes ? priceOnly(dining.priceRange) : dining.priceRange;
+    // Once swapped, the card is the new restaurant: its price and a link to
+    // find it, never the old restaurant's.
+    const swapped = !!fb.updatedName;
+    const priceRange = swapped
+      ? fb.updatedPrice
+      : dining.priceRange && stopNotes ? priceOnly(dining.priceRange) : dining.priceRange;
+    const linkUrl = swapped ? fb.updatedUrl : dining.url;
     return (
       <div
         key={key}
@@ -699,9 +734,9 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
               <MessageSquare className="w-3.5 h-3.5" />
             </button>
             </>)}
-            {dining.url && (
+            {linkUrl && (
               <a
-                href={dining.url}
+                href={linkUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="p-1.5 rounded-lg bg-warning-soft text-warning hover:bg-warning-soft transition-colors"
