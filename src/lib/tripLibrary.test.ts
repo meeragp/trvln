@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { crewLine, defaultTab, namesList, normalizeTripRow, sectionsFor, tabCounts, type TripSummary } from "./tripLibrary";
+import { crewLine, defaultTab, namesList, normalizeTripRow, sectionsFor, splitTitle, tabCounts, tripPhoto, type TripSummary } from "./tripLibrary";
+import { coverKey } from "./tripPictures";
 
 const trip = (over: Partial<TripSummary>): TripSummary => ({
   id: over.id ?? "t",
   title: "Oaxaca, Mexico · Dec 2026",
+  place: "Oaxaca, Mexico",
+  when: "Dec 2026",
+  photo: null,
   createdAt: "2026-12-14T00:00:00Z",
   saved: false,
   shareToken: null,
@@ -29,6 +33,9 @@ describe("normalizeTripRow", () => {
     })).toEqual({
       id: "a",
       title: "Uyuni, Bolivia · May",
+      place: "Uyuni, Bolivia",
+      when: "May",
+      photo: null,
       createdAt: "2026-12-14T00:00:00Z",
       saved: false,
       shareToken: null,
@@ -99,5 +106,28 @@ describe("crewLine", () => {
       detail: "Everyone's weighed in", complete: true,
     });
     expect(crewLine({ shareStatus: "off", people })?.detail).toBe("1 of 2 weighed in · link turned off");
+  });
+});
+
+describe("splitTitle", () => {
+  it("takes the dates off the end", () => {
+    expect(splitTitle("Oaxaca, Mexico · Dec 2026 – Jan 2027")).toEqual({ place: "Oaxaca, Mexico", when: "Dec 2026 – Jan 2027" });
+    expect(splitTitle("Bolivia (La Paz · Uyuni) · May")).toEqual({ place: "Bolivia (La Paz · Uyuni)", when: "May" });
+    expect(splitTitle("Lisbon")).toEqual({ place: "Lisbon", when: "" });
+  });
+});
+
+describe("tripPhoto", () => {
+  const photo = (name: string) => ({ name, placeId: "p", attributions: [{ displayName: "Ana" }] });
+
+  it("uses an option's own cover only when it was found for that option", () => {
+    const theme = { name: "Salt & Stars", tagline: "Flats at night" };
+    expect(tripPhoto([{ ...theme, cover: { for: coverKey(theme), photo: photo("own") } }])?.name).toBe("own");
+    expect(tripPhoto([{ ...theme, cover: { for: "[\"Other\",\"\"]", photo: photo("stale") }, photo: photo("moment") }])?.name).toBe("moment");
+  });
+
+  it("falls through to later options, and to nothing", () => {
+    expect(tripPhoto([{ name: "A" }, { name: "B", photo: photo("b") }])?.name).toBe("b");
+    expect(tripPhoto([{ name: "A", photo: { name: "" } }, "junk"])).toBeNull();
   });
 });

@@ -30,9 +30,9 @@ create index if not exists saved_trips_user_created_idx
   on public.saved_trips (user_id, created_at desc);
 
 -- ── list_my_trips ────────────────────────────────────────────────────────────
--- The trips page in one call: each of the caller's trips with the theme names
--- (not the itineraries, which are fetched when a trip is opened) and who it was
--- shared with. Participants and feedback are service-role-only tables, so this
+-- The trips page in one call: each of the caller's trips with its options'
+-- names and photos (not the itineraries, which are fetched when a trip is
+-- opened) and who it was shared with. Participants and feedback are service-role-only tables, so this
 -- reads them as definer, and only for trips the caller owns. Names are the
 -- first names friends gave when they joined; nothing else about them leaves.
 --
@@ -64,7 +64,16 @@ as $$
     t.saved,
     t.share_token,
     coalesce((
-      select jsonb_agg(jsonb_build_object('name', v->>'name', 'emoji', v->>'emoji') order by ord)
+      -- Enough of each option for its card photo: the cover found for the
+      -- option (kept only if it was found for this name and tagline, checked
+      -- in the client) and the first highlight's photo once it is written.
+      select jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+               'name', v->>'name',
+               'emoji', v->>'emoji',
+               'tagline', v->>'tagline',
+               'cover', v->'cover',
+               'photo', v#>'{structuredData,pictures,moments,0,photo}'
+             )) order by ord)
       from jsonb_array_elements(
              case when jsonb_typeof(t.variants) = 'array' then t.variants else '[]'::jsonb end
            ) with ordinality as e(v, ord)

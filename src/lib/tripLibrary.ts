@@ -1,6 +1,8 @@
 // The trips page: every trip the user has generated, sorted into what they
 // kept (saved or shared) and the rest (history), with who each shared trip
 // went to and how many of them have weighed in.
+import { coverKey } from "@/lib/tripPictures";
+import type { PlacePhoto } from "@/types/itinerary";
 
 export type ShareStatus = "live" | "off" | null;
 
@@ -9,14 +11,24 @@ export interface TripPerson {
   weighedIn: boolean;
 }
 
+export interface TripTheme {
+  name: string;
+  emoji: string;
+}
+
 export interface TripSummary {
   id: string;
   title: string;
+  /** The title in two parts: "Oaxaca, Mexico" and "Dec 2026 – Jan 2027". */
+  place: string;
+  when: string;
+  /** The photo that stands for the trip, when one has been found. */
+  photo: PlacePhoto | null;
   createdAt: string;
   /** Bookmarked by the user. Unsaved trips were recorded as they were made. */
   saved: boolean;
   shareToken: string | null;
-  themes: { name: string; emoji: string }[];
+  themes: TripTheme[];
   shareStatus: ShareStatus;
   people: TripPerson[];
   lastReplyAt: string | null;
@@ -31,13 +43,49 @@ const asArray = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const isObject = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v);
 
+const isPhoto = (v: unknown): v is PlacePhoto =>
+  isObject(v) && typeof v.name === "string" && !!v.name && typeof v.placeId === "string" &&
+  (v.attributions === undefined || Array.isArray(v.attributions));
+
+const asPhoto = (v: unknown): PlacePhoto | null =>
+  isPhoto(v) ? { ...v, attributions: Array.isArray(v.attributions) ? v.attributions : [] } : null;
+
+/**
+ * The trip's photo: its first option's, in the order the trip chooser shows
+ * them. An option's own cover counts only if it was found for that option's
+ * name and tagline (ids repeat across trips); else its first highlight's.
+ */
+export function tripPhoto(themes: unknown[]): PlacePhoto | null {
+  for (const t of themes) {
+    if (!isObject(t)) continue;
+    const cover = isObject(t.cover) ? t.cover : null;
+    if (cover && cover.for === coverKey({ name: str(t.name), tagline: str(t.tagline) || undefined })) {
+      const photo = asPhoto(cover.photo);
+      if (photo) return photo;
+    }
+    const photo = asPhoto(t.photo);
+    if (photo) return photo;
+  }
+  return null;
+}
+
+/** "Oaxaca, Mexico · Dec 2026 – Jan 2027" → place and when. A title without dates is all place. */
+export function splitTitle(title: string): { place: string; when: string } {
+  const at = title.lastIndexOf(" · ");
+  if (at <= 0) return { place: title, when: "" };
+  return { place: title.slice(0, at), when: title.slice(at + 3) };
+}
+
 /** A row from list_my_trips, checked field by field: jsonb comes back untyped. */
 export function normalizeTripRow(row: unknown): TripSummary | null {
   if (!isObject(row) || typeof row.id !== "string") return null;
   const status = row.share_status === "live" || row.share_status === "off" ? row.share_status : null;
+  const title = str(row.title) || "Untitled trip";
   return {
     id: row.id,
-    title: str(row.title) || "Untitled trip",
+    title,
+    ...splitTitle(title),
+    photo: tripPhoto(asArray(row.themes)),
     createdAt: str(row.created_at),
     saved: row.saved !== false,
     shareToken: typeof row.share_token === "string" ? row.share_token : null,

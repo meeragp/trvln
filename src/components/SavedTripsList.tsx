@@ -1,12 +1,14 @@
 import { useState, useEffect, useMemo } from "react";
 import { supabase } from "@/lib/supabase";
 import { HomeLink } from "@/components/HomeLink";
-import { ChevronLeft, Trash2, Loader2, Bookmark, BookmarkCheck, BookmarkX, Users, History } from "lucide-react";
+import { ChevronLeft, Trash2, Loader2, Bookmark, BookmarkCheck, Plus, Users } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import type { ItineraryVariant } from "@/pages/Index";
 import type { TripPreferences } from "@/components/TripInputForm";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
+import { TripPhoto } from "@/components/TripPhoto";
+import { MomentArt } from "@/components/MomentArt";
 import {
   crewLine,
   defaultTab,
@@ -30,19 +32,22 @@ const TABS: { id: TripTab; label: string }[] = [
   { id: "all", label: "All" },
 ];
 
+const EMPTY_TITLE: Record<TripTab, string> = {
+  saved: "Nothing saved yet.",
+  shared: "Nothing shared yet.",
+  all: "No trips yet.",
+};
+
 const EMPTY: Record<TripTab, string> = {
-  saved: "Nothing saved yet. Tap Save on a trip to keep it here.",
-  shared: "Nothing shared yet. Share a trip to get your crew's take on it.",
-  all: "Trips you make show up here, saved or not.",
+  saved: "Tap the bookmark on any trip to keep it here.",
+  shared: "Share a trip from its page to get your crew's take on it.",
+  all: "Every trip you plan shows up here, saved or not.",
 };
 
 const ago = (iso: string) => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "" : formatDistanceToNow(d, { addSuffix: true });
 };
-
-const themeLine = (trip: TripSummary) =>
-  trip.themes.map(t => (t.emoji ? `${t.emoji} ${t.name}` : t.name)).join("  ·  ");
 
 // Before the trip-history migration is applied there is no list_my_trips and no
 // saved column: read the table as before, where every row was an explicit save.
@@ -59,7 +64,11 @@ async function loadTrips(): Promise<TripSummary[]> {
     .map(r => normalizeTripRow({
       ...r,
       saved: true,
-      themes: r.variants,
+      // The same shape list_my_trips gives each option.
+      themes: (Array.isArray(r.variants) ? (r.variants as ItineraryVariant[]) : []).map(v => ({
+        name: v?.name, emoji: v?.emoji, tagline: v?.tagline, cover: v?.cover,
+        photo: v?.structuredData?.pictures?.moments?.[0]?.photo,
+      })),
       share_status: r.share_token ? "live" : null,
     }))
     .filter((t): t is TripSummary => t !== null);
@@ -134,10 +143,10 @@ export function SavedTripsList({ onBack, onHome, onOpen }: SavedTripsListProps) 
     <div className="min-h-screen bg-background">
       {/* Nav */}
       <div className="sticky top-0 z-30 bg-background/95 backdrop-blur-sm border-b border-border">
-        <div className="container max-w-4xl mx-auto flex items-center justify-between px-4 py-3">
+        <div className="container max-w-5xl mx-auto flex items-center justify-between px-4 py-3">
           <button
             onClick={onBack}
-            className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
+            className="flex min-h-11 items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
           >
             <ChevronLeft className="w-4 h-4" />
             Back
@@ -150,12 +159,27 @@ export function SavedTripsList({ onBack, onHome, onOpen }: SavedTripsListProps) 
         </div>
       </div>
 
-      <main className="container pb-20">
-        <div className="max-w-4xl mx-auto pt-8 space-y-6">
-          <h1 className="font-display text-5xl leading-none text-foreground md:text-6xl">Your trips</h1>
+      <main className="container pb-24">
+        <div className="max-w-5xl mx-auto">
+          {/* Title, a line on what's here, and the way to the next trip */}
+          <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4 border-b border-foreground pt-10 pb-6 md:pt-14">
+            <div>
+              <h1 className="font-display text-6xl leading-[0.95] text-foreground md:text-7xl">Your trips</h1>
+              {!loading && trips.length > 0 && (
+                <p className="mt-3 text-[15px] text-muted-foreground">{summaryLine(counts)}</p>
+              )}
+            </div>
+            <HomeLink
+              onNavigate={onHome}
+              className="flex min-h-11 items-center gap-1.5 text-[15px] font-medium text-primary underline underline-offset-4 hover:text-foreground transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              Plan a new trip
+            </HomeLink>
+          </header>
 
           {!loading && trips.length > 0 && (
-            <div role="tablist" aria-label="Which trips" className="flex flex-wrap gap-2">
+            <div role="tablist" aria-label="Which trips" className="flex flex-wrap gap-2 pt-6">
               {TABS.map(t => (
                 <button
                   key={t.id}
@@ -179,20 +203,22 @@ export function SavedTripsList({ onBack, onHome, onOpen }: SavedTripsListProps) 
           )}
 
           {loading ? (
-            <div className="flex items-center justify-center py-20">
+            <div className="flex items-center justify-center py-24">
               <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
             </div>
           ) : trips.length === 0 || empty ? (
-            <div className="text-center py-20 space-y-3">
-              <BookmarkX className="w-10 h-10 text-muted-foreground/30 mx-auto" />
-              <p className="text-sm text-muted-foreground">
-                {trips.length === 0 ? "Plan a trip and it shows up here" : EMPTY[tab]}
+            <div className="py-20 max-w-md">
+              <p className="font-display text-3xl leading-tight text-foreground">
+                {trips.length === 0 ? "No trips yet." : EMPTY_TITLE[tab]}
+              </p>
+              <p className="mt-2 text-[15px] text-muted-foreground">
+                {trips.length === 0 ? "Every trip you plan shows up here, saved or not." : EMPTY[tab]}
               </p>
             </div>
           ) : (
-            <>
+            <div className="pt-6">
               {main.length > 0 && (
-                <div className="space-y-3">
+                <div className="grid gap-5 sm:grid-cols-2">
                   {main.map(trip => (
                     <TripCard
                       key={trip.id}
@@ -208,13 +234,10 @@ export function SavedTripsList({ onBack, onHome, onOpen }: SavedTripsListProps) 
               )}
 
               {history.length > 0 && (
-                <section aria-labelledby="trip-history" className={cn(main.length > 0 && "pt-6")}>
-                  <div className="flex items-baseline justify-between gap-4 border-b border-border pb-2">
-                    <h2 id="trip-history" className="flex items-center gap-2 font-body text-sm font-medium text-muted-foreground">
-                      <History className="w-4 h-4" />
-                      History
-                    </h2>
-                    <p className="text-xs text-muted-foreground">Trips you made but didn't save</p>
+                <section aria-labelledby="trip-history" className={cn(main.length > 0 && "mt-14")}>
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-foreground pb-3">
+                    <h2 id="trip-history" className="font-display text-3xl leading-none text-foreground">History</h2>
+                    <p className="text-sm text-muted-foreground">Trips you planned but didn't save</p>
                   </div>
                   <ul>
                     {history.map(trip => (
@@ -231,13 +254,30 @@ export function SavedTripsList({ onBack, onHome, onOpen }: SavedTripsListProps) 
                   </ul>
                 </section>
               )}
-            </>
+            </div>
           )}
         </div>
       </main>
     </div>
   );
 }
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** "6 trips planned · 3 saved · 2 shared with friends" */
+function summaryLine(counts: Record<TripTab, number>): string {
+  const parts = [`${plural(counts.all, "trip")} planned`];
+  if (counts.saved) parts.push(`${counts.saved} saved`);
+  if (counts.shared) parts.push(`${counts.shared} shared with friends`);
+  return parts.join("  ·  ");
+}
+
+const optionsLine = (trip: TripSummary) => {
+  const [first, ...rest] = trip.themes;
+  if (!first) return "";
+  const lead = first.emoji ? `${first.emoji} ${first.name}` : first.name;
+  return rest.length ? `${lead}  +${plural(rest.length, "more option")}` : lead;
+};
 
 interface RowProps {
   trip: TripSummary;
@@ -247,97 +287,167 @@ interface RowProps {
   onDelete: () => void;
 }
 
+// Each card and row opens with one button whose ::after covers the whole of
+// it, so the photo and the text are one target. The bookmark, delete and the
+// photographer's credit sit above that (z-10) and stay their own targets.
+const STRETCH = "after:absolute after:inset-0 after:content-[''] focus-visible:outline-none";
+const ABOVE_LINKS = "[&_a]:relative [&_a]:z-10";
+
 function TripCard({ trip, busy, opening, onOpen, onToggleSaved, onDelete }: RowProps & { onToggleSaved: () => void }) {
   const crew = crewLine(trip);
+  const artTitle = trip.themes[0]?.name ?? trip.place;
   return (
-    <div className="group relative bg-card rounded-2xl border border-border hover:border-foreground focus-within:border-foreground transition-colors">
-      <button onClick={onOpen} disabled={opening} className="w-full text-left p-5 rounded-2xl">
-        {/* Only the title runs under the corner buttons' room; the rest uses the full width. */}
-        <p className="font-display text-2xl text-foreground leading-snug pr-24">{trip.title}</p>
-        {trip.themes.length > 0 && (
-          <p className="text-xs text-muted-foreground mt-1.5 leading-relaxed line-clamp-1">{themeLine(trip)}</p>
-        )}
-        {crew && (
-          <div className="mt-3 flex items-start gap-3">
-            {trip.people.length > 0 ? <Faces people={trip.people} /> : <Users className="w-4 h-4 mt-1 shrink-0 text-muted-foreground" />}
-            <p className="text-sm text-foreground leading-snug min-w-0 pt-1">
-              <span className="font-medium">{crew.headline}</span>
-              <span className={cn("ml-1.5", crew.complete ? "text-success" : "text-muted-foreground")}>· {crew.detail}</span>
-              {trip.lastReplyAt && !crew.complete && (
-                <span className="hidden sm:inline text-muted-foreground"> · last reply {ago(trip.lastReplyAt)}</span>
-              )}
-            </p>
-          </div>
-        )}
-        <p className="text-xs text-muted-foreground/70 mt-3 flex items-center gap-1.5">
-          {opening && <Loader2 className="w-3 h-3 animate-spin" />}
-          Made {ago(trip.createdAt)}
-        </p>
-      </button>
+    <article className="group relative isolate flex flex-col overflow-hidden rounded-2xl border border-border bg-card transition-colors hover:border-foreground has-[:focus-visible]:border-foreground has-[:focus-visible]:ring-1 has-[:focus-visible]:ring-foreground">
+      <div className={ABOVE_LINKS}>
+        <TripPhoto
+          photo={trip.photo}
+          alt={trip.place}
+          width={800}
+          className="aspect-[16/9] w-full"
+          fallback={<MomentArt title={artTitle} place={trip.place} className="aspect-[16/9] w-full" />}
+        />
+      </div>
 
-      <div className="absolute right-3 top-3 flex items-center gap-1">
-        <button
-          onClick={onToggleSaved}
-          disabled={busy}
-          aria-pressed={trip.saved}
-          aria-label={trip.saved ? "Remove from saved" : "Save trip"}
-          title={trip.saved ? "Remove from saved" : "Save trip"}
-          className="p-2.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
-        >
-          {trip.saved ? <BookmarkCheck className="w-4 h-4 text-foreground" /> : <Bookmark className="w-4 h-4" />}
-        </button>
-        <button
+      <div className="flex flex-1 flex-col px-5 pt-4 pb-5">
+        {trip.when && <p className="text-sm text-muted-foreground">{trip.when}</p>}
+        <h3 className="mt-0.5 font-display text-3xl leading-[1.1] text-foreground">
+          <button onClick={onOpen} disabled={opening} className={cn("text-left", STRETCH)}>
+            {trip.place}
+          </button>
+        </h3>
+        {trip.themes.length > 0 && (
+          <p className="mt-2 text-sm text-muted-foreground line-clamp-1">{optionsLine(trip)}</p>
+        )}
+
+        <div className="mt-auto pt-4">
+          {crew ? (
+            <div className="flex items-start gap-3 border-t border-border pt-4">
+              {trip.people.length > 0
+                ? <Faces people={trip.people} />
+                : <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent"><Users className="h-3.5 w-3.5 text-muted-foreground" /></span>}
+              <div className="min-w-0 text-sm leading-snug">
+                <p className="font-medium text-foreground">{crew.headline}</p>
+                <p className={cn("mt-0.5 flex items-center gap-1.5", crew.complete ? "text-success" : "text-muted-foreground")}>
+                  {crew.live && !crew.complete && <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-marigold" />}
+                  <span>
+                    {crew.detail}
+                    {trip.lastReplyAt && !crew.complete && <> · last reply {ago(trip.lastReplyAt)}</>}
+                  </span>
+                </p>
+              </div>
+            </div>
+          ) : (
+            <p className="border-t border-border pt-4 text-xs text-muted-foreground">
+              Planned {ago(trip.createdAt)}
+            </p>
+          )}
+        </div>
+      </div>
+
+      {opening && (
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-card/60">
+          <Loader2 className="h-5 w-5 animate-spin text-foreground" />
+        </div>
+      )}
+
+      <div className="absolute right-3 top-3 z-10 flex items-center gap-1.5">
+        <CornerButton
           onClick={onDelete}
           disabled={busy}
-          aria-label="Delete trip"
-          title="Delete trip"
-          className="p-2.5 rounded-lg text-muted-foreground md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 hover:text-destructive hover:bg-destructive-soft transition-all"
+          label="Delete trip"
+          className="md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 hover:text-destructive"
         >
           {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-        </button>
+        </CornerButton>
+        <CornerButton
+          onClick={onToggleSaved}
+          disabled={busy}
+          pressed={trip.saved}
+          label={trip.saved ? "Remove from saved" : "Save trip"}
+          className={trip.saved ? "bg-foreground text-background hover:bg-foreground/85" : "hover:text-foreground"}
+        >
+          {trip.saved ? <BookmarkCheck className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
+        </CornerButton>
       </div>
-    </div>
+    </article>
+  );
+}
+
+/** A round button on the photo: paper, so it reads on any picture. */
+function CornerButton({ onClick, disabled, label, pressed, className, children }: {
+  onClick: () => void;
+  disabled?: boolean;
+  label: string;
+  pressed?: boolean;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      aria-pressed={pressed}
+      title={label}
+      className={cn(
+        "flex h-11 w-11 items-center justify-center rounded-full bg-card/95 text-muted-foreground shadow-sm backdrop-blur-sm transition-all disabled:opacity-60",
+        className,
+      )}
+    >
+      {children}
+    </button>
   );
 }
 
 function HistoryRow({ trip, busy, opening, onOpen, onSave, onDelete }: RowProps & { onSave: () => void }) {
+  const artTitle = trip.themes[0]?.name ?? trip.place;
   return (
-    <li className="group relative border-b border-border">
-      <button onClick={onOpen} disabled={opening} className="w-full text-left py-3 pr-28 min-h-11">
-        <p className="text-[15px] text-foreground leading-snug flex items-center gap-2">
-          {trip.title}
-          {opening && <Loader2 className="w-3 h-3 animate-spin text-muted-foreground" />}
+    <li className="group relative isolate flex items-center gap-4 border-b border-border py-3.5 transition-colors hover:bg-accent/40 has-[:focus-visible]:bg-accent/40">
+      <TripPhoto
+        photo={trip.photo}
+        alt=""
+        width={400}
+        credit={false}
+        className="h-14 w-14 shrink-0 rounded-lg"
+        fallback={<MomentArt title={artTitle} size="sm" className="h-14 w-14 shrink-0 rounded-lg" />}
+      />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[15px] font-medium text-foreground">
+          <button onClick={onOpen} disabled={opening} className={cn("text-left", STRETCH)}>
+            {trip.place}
+          </button>
+          {trip.when && <span className="font-normal text-muted-foreground">  ·  {trip.when}</span>}
         </p>
-        <p className="text-xs text-muted-foreground mt-0.5 line-clamp-1">
-          {ago(trip.createdAt)}
-          {trip.themes.length > 0 && <>  ·  {themeLine(trip)}</>}
+        <p className="mt-0.5 truncate text-[13px] text-muted-foreground">
+          Planned {ago(trip.createdAt)}
+          {trip.themes.length > 0 && <>  ·  {plural(trip.themes.length, "option")}</>}
         </p>
-      </button>
-      <div className="absolute right-0 top-1/2 -translate-y-1/2 flex items-center gap-1">
-        <button
-          onClick={onSave}
-          disabled={busy}
-          aria-label="Save trip"
-          title="Save trip"
-          className="p-2.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
-        >
-          <Bookmark className="w-4 h-4" />
-        </button>
+      </div>
+      {opening && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" />}
+      <div className="relative z-10 flex shrink-0 items-center">
         <button
           onClick={onDelete}
           disabled={busy}
           aria-label="Delete trip"
           title="Delete trip"
-          className="p-2.5 rounded-lg text-muted-foreground md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 hover:text-destructive hover:bg-destructive-soft transition-all"
+          className="flex h-11 w-11 items-center justify-center rounded-lg text-muted-foreground transition-all md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 hover:text-destructive hover:bg-destructive-soft"
         >
           {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+        </button>
+        <button
+          onClick={onSave}
+          disabled={busy}
+          className="flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+        >
+          <Bookmark className="w-4 h-4" />
+          Save
         </button>
       </div>
     </li>
   );
 }
 
-/** Who the trip went to: an ink disc for each friend who's weighed in, an outline for those who haven't yet. */
+/** Who the trip went to: an ink disc for each friend who's weighed in, a pale one for those who haven't yet. */
 function Faces({ people }: { people: TripSummary["people"] }) {
   const shown = people.slice(0, 4);
   const extra = people.length - shown.length;

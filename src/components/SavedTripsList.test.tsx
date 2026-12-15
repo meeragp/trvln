@@ -45,34 +45,34 @@ describe("Your trips", () => {
 
   it("opens on Saved, with who a shared trip went to and how many replied", async () => {
     renderList();
-    expect(await screen.findByText("Queenstown, New Zealand · Jan 2027")).toBeInTheDocument();
+    expect(await screen.findByText("Queenstown, New Zealand")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Saved/ })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("Uyuni, Bolivia · May")).toBeInTheDocument();
-    expect(screen.queryByText(/Oaxaca/)).not.toBeInTheDocument();
+    expect(screen.getByText("Uyuni, Bolivia")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Oaxaca/ })).not.toBeInTheDocument();
     expect(screen.getByText("Shared with Ana and Ben")).toBeInTheDocument();
     expect(screen.getByText(/1 of 2 weighed in/)).toBeInTheDocument();
   });
 
   it("shows only shared trips under Shared, and unsaved ones as history under All", async () => {
     renderList();
-    await screen.findByText(/Queenstown/);
+    await screen.findByRole("button", { name: "Queenstown, New Zealand" });
 
     fireEvent.click(screen.getByRole("tab", { name: /Shared/ }));
-    expect(screen.getByText(/Queenstown/)).toBeInTheDocument();
-    expect(screen.queryByText(/Uyuni/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Queenstown, New Zealand" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Uyuni, Bolivia" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: /All/ }));
     const history = screen.getByRole("region", { name: "History" });
-    expect(within(history).getByText(/Oaxaca/)).toBeInTheDocument();
-    expect(within(history).queryByText(/Queenstown/)).not.toBeInTheDocument();
+    expect(within(history).getByRole("button", { name: "Oaxaca, Mexico" })).toBeInTheDocument();
+    expect(within(history).queryByRole("button", { name: "Queenstown, New Zealand" })).not.toBeInTheDocument();
   });
 
   it("saves a trip from history, moving it up into Saved", async () => {
     renderList();
-    await screen.findByText(/Queenstown/);
+    await screen.findByRole("button", { name: "Queenstown, New Zealand" });
     fireEvent.click(screen.getByRole("tab", { name: /All/ }));
     const history = screen.getByRole("region", { name: "History" });
-    fireEvent.click(within(history).getByRole("button", { name: "Save trip" }));
+    fireEvent.click(within(history).getByRole("button", { name: "Save" }));
 
     await vi.waitFor(() => expect(update).toHaveBeenCalledWith("oaxaca", { saved: true }));
     await vi.waitFor(() => expect(screen.queryByRole("region", { name: "History" })).not.toBeInTheDocument());
