@@ -1,0 +1,81 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+
+const rows = [
+  {
+    id: "nz", title: "Queenstown, New Zealand · Jan 2027", created_at: "2026-12-14T10:00:00Z",
+    saved: true, share_token: null, share_status: "live", last_reply_at: "2026-12-14T12:00:00Z",
+    themes: [{ name: "Glaciers & Northern Lights", emoji: "🌌" }],
+    people: [{ name: "Ana", weighedIn: true }, { name: "Ben", weighedIn: false }],
+  },
+  {
+    id: "uyuni", title: "Uyuni, Bolivia · May", created_at: "2026-12-13T10:00:00Z",
+    saved: true, share_token: null, share_status: null, last_reply_at: null,
+    themes: [{ name: "Uyuni Salt & Stars", emoji: "✨" }], people: [],
+  },
+  {
+    id: "oaxaca", title: "Oaxaca, Mexico · Dec 2026 – Jan 2027", created_at: "2026-12-12T10:00:00Z",
+    saved: false, share_token: null, share_status: null, last_reply_at: null,
+    themes: [{ name: "Jungle Volcano Trek", emoji: "🌋" }], people: [],
+  },
+];
+
+const update = vi.fn();
+const rpc = vi.fn();
+
+vi.mock("@/lib/supabase", () => ({
+  supabase: {
+    rpc: (...args: unknown[]) => rpc(...args),
+    from: () => ({
+      update: (fields: unknown) => ({ eq: (_col: string, id: string) => { update(id, fields); return Promise.resolve({ error: null }); } }),
+    }),
+  },
+}));
+
+import { SavedTripsList } from "./SavedTripsList";
+
+const renderList = () =>
+  render(<SavedTripsList onBack={() => {}} onHome={() => {}} onOpen={() => {}} />);
+
+describe("Your trips", () => {
+  beforeEach(() => {
+    update.mockReset();
+    rpc.mockReset().mockResolvedValue({ data: rows, error: null });
+  });
+
+  it("opens on Saved, with who a shared trip went to and how many replied", async () => {
+    renderList();
+    expect(await screen.findByText("Queenstown, New Zealand · Jan 2027")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Saved/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Uyuni, Bolivia · May")).toBeInTheDocument();
+    expect(screen.queryByText(/Oaxaca/)).not.toBeInTheDocument();
+    expect(screen.getByText("Shared with Ana and Ben")).toBeInTheDocument();
+    expect(screen.getByText(/1 of 2 weighed in/)).toBeInTheDocument();
+  });
+
+  it("shows only shared trips under Shared, and unsaved ones as history under All", async () => {
+    renderList();
+    await screen.findByText(/Queenstown/);
+
+    fireEvent.click(screen.getByRole("tab", { name: /Shared/ }));
+    expect(screen.getByText(/Queenstown/)).toBeInTheDocument();
+    expect(screen.queryByText(/Uyuni/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /All/ }));
+    const history = screen.getByRole("region", { name: "History" });
+    expect(within(history).getByText(/Oaxaca/)).toBeInTheDocument();
+    expect(within(history).queryByText(/Queenstown/)).not.toBeInTheDocument();
+  });
+
+  it("saves a trip from history, moving it up into Saved", async () => {
+    renderList();
+    await screen.findByText(/Queenstown/);
+    fireEvent.click(screen.getByRole("tab", { name: /All/ }));
+    const history = screen.getByRole("region", { name: "History" });
+    fireEvent.click(within(history).getByRole("button", { name: "Save trip" }));
+
+    await vi.waitFor(() => expect(update).toHaveBeenCalledWith("oaxaca", { saved: true }));
+    await vi.waitFor(() => expect(screen.queryByRole("region", { name: "History" })).not.toBeInTheDocument());
+    expect(screen.getByRole("tab", { name: /Saved/ })).toHaveTextContent("3");
+  });
+});
