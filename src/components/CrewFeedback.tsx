@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  AlertCircle, ArrowRight, ArrowRightLeft, Check, ChevronDown, Clock, Copy, Loader2, Lock, MapPin, MoveRight, Pencil, Plus,
+  AlertCircle, ArrowRight, ArrowRightLeft, Bookmark, Check, ChevronDown, Clock, Copy, Loader2, Lock, MapPin, MoveRight, Pencil, Plus,
   RefreshCw, Scissors, Sparkles, Users, X,
 } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -663,8 +663,8 @@ function Review({ proposal, nextVersion, publishing, publishError, onDecide, onP
   const accepted = changes.filter(c => c.decision === "accepted").length;
   const undecided = changes.filter(c => !c.decision).length;
   return (
-    <section aria-label="Suggested changes" className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+    <section aria-label="Suggested changes" className="space-y-5">
+      <div className="flex items-start justify-between gap-4">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-primary">Draft of version {nextVersion}</p>
           <h3 className="mt-1 font-display text-3xl leading-tight text-foreground">
@@ -673,85 +673,93 @@ function Review({ proposal, nextVersion, publishing, publishError, onDecide, onP
           <p className="mt-1 text-sm text-muted-foreground">Accept the ones you want. Nothing reaches your friends until you publish.</p>
         </div>
         {undecided > 0 && (
-          <button type="button" onClick={() => onDecide({ all: true }, "accepted")} className="min-h-9 text-sm font-semibold text-primary underline-offset-4 hover:underline">
+          <Button variant="outline" size="sm" className="mt-5 shrink-0" onClick={() => onDecide({ all: true }, "accepted")}>
             Accept all
-          </button>
+          </Button>
         )}
       </div>
-      <ul className="space-y-3">
+
+      <ul className="divide-y divide-border/70 overflow-hidden rounded-2xl border border-border bg-card">
         {changes.map(c => (
-          <ChangeCard key={c.id} change={c} onDecide={d => onDecide({ changeId: c.id }, d)} />
+          <ChangeRow key={c.id} change={c} onDecide={d => onDecide({ changeId: c.id }, d)} />
         ))}
       </ul>
 
       <div className="sticky bottom-3 z-10 flex flex-col gap-3 rounded-2xl border border-border bg-card/95 p-3 shadow-medium backdrop-blur sm:flex-row sm:items-center sm:justify-between sm:pl-5">
-        <p className="text-sm text-muted-foreground">
-          <span className="font-semibold text-foreground">{accepted} of {changes.length} accepted</span>
-          {undecided > 0 && <> · {undecided} to decide</>}
-          {" · "}
-          <button type="button" onClick={onStartOver} className="underline underline-offset-4 hover:text-primary">Start over</button>
-        </p>
-        <Button size="lg" disabled={!accepted || publishing} onClick={onPublish} className="gap-2">
-          {publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-          {accepted ? `Publish version ${nextVersion} with ${accepted} ${accepted === 1 ? "change" : "changes"}` : "Accept a change to publish"}
-        </Button>
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-foreground">{accepted} of {changes.length} accepted</p>
+          <p className="text-xs text-muted-foreground">
+            {undecided > 0 ? `${undecided} left to decide. ` : ""}Friends see what changed and why, never names.
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button variant="ghost" onClick={onStartOver} className="text-muted-foreground">Start over</Button>
+          <Button disabled={!accepted || publishing} onClick={onPublish} className="flex-1 gap-2 sm:flex-none">
+            {publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+            {accepted ? `Publish version ${nextVersion} with ${accepted} ${accepted === 1 ? "change" : "changes"}` : "Accept a change to publish"}
+          </Button>
+        </div>
       </div>
       {publishError && <p className="text-sm text-destructive">{publishError}</p>}
-      <p className="text-center text-xs text-muted-foreground">Friends see what changed and why, with counts, never names.</p>
     </section>
   );
 }
 
-function ChangeCard({ change: c, onDecide }: { change: ProposedChange; onDecide: (d: "accepted" | "rejected" | null) => void }) {
+// One change: what it is, why, anything to know about it, and the call.
+// Everything below the title lines up under it.
+function ChangeRow({ change: c, onDecide }: { change: ProposedChange; onDecide: (d: "accepted" | "rejected" | null) => void }) {
+  const notes = [
+    ...c.flags.map(f => ({ icon: f.kind === "travel" ? MapPin : Clock, text: f.text, warn: f.kind !== "unverified" })),
+    ...(c.bookAhead.add.length > 0 || c.bookAhead.remove.length > 0
+      ? [{
+        icon: Bookmark,
+        text: `Book-ahead: ${[...c.bookAhead.add.map(b => `adds ${b.item}`), ...c.bookAhead.remove.map(b => `drops ${b}`)].join("; ")}`,
+        warn: false,
+      }]
+      : []),
+  ];
   return (
-    <li className={cn(
-      "rounded-2xl border p-4 transition-colors sm:p-5",
-      c.decision === "accepted" ? "border-success/60 bg-success/5" : c.decision === "rejected" ? "border-border bg-muted/30 opacity-70" : "border-border bg-card",
-    )}>
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-start gap-2.5">
-            <ChangeChip type={c.type} />
-            <p className={cn("text-base font-semibold text-foreground", c.decision === "rejected" && "line-through decoration-muted-foreground/60")}>{c.summary}</p>
-          </div>
-          <p className="mt-2 text-sm text-foreground/85">{c.reason}</p>
+    <li className={cn("px-5 py-5 transition-colors", c.decision === "accepted" && "bg-success/[0.06]")}>
+      <div className="flex flex-col items-start gap-2 sm:flex-row sm:gap-3">
+        <ChangeChip type={c.type} fixed />
+        <div className={cn("min-w-0 flex-1", c.decision === "rejected" && "opacity-60")}>
+          <p className={cn("text-base font-semibold text-foreground", c.decision === "rejected" && "line-through decoration-muted-foreground/60")}>{c.summary}</p>
+          <p className="mt-1 text-sm text-muted-foreground">{c.reason}</p>
           {c.newStop && <p className="mt-1 text-sm text-muted-foreground">{c.newStop.name}: {c.newStop.description}</p>}
-
-          {c.flags.length > 0 && (
+          {notes.length > 0 && (
             <ul className="mt-3 space-y-1">
-              {c.flags.map((f, i) => (
-                <li key={i} className={cn("flex items-start gap-1.5 text-xs", f.kind === "unverified" ? "text-muted-foreground" : "text-amber-700 dark:text-amber-400")}>
-                  {f.kind === "travel" ? <MapPin aria-hidden className="mt-0.5 h-3 w-3 shrink-0" /> : <Clock aria-hidden className="mt-0.5 h-3 w-3 shrink-0" />}
-                  {f.text}
-                </li>
-              ))}
+              {notes.map((n, i) => {
+                const Icon = n.icon;
+                return (
+                  <li key={i} className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                    <Icon aria-hidden className={cn("mt-0.5 h-3 w-3 shrink-0", n.warn && "text-amber-600 dark:text-amber-400")} />
+                    {n.text}
+                  </li>
+                );
+              })}
             </ul>
           )}
-          {(c.bookAhead.add.length > 0 || c.bookAhead.remove.length > 0) && (
-            <p className="mt-2 text-xs text-muted-foreground">
-              Book-ahead:{" "}
-              {[...c.bookAhead.add.map(b => `adds ${b.item}`), ...c.bookAhead.remove.map(b => `drops ${b}`)].join("; ")}
-            </p>
-          )}
-          <details className="mt-2 text-xs text-muted-foreground">
-            <summary className="cursor-pointer select-none py-1 hover:text-foreground">Based on</summary>
-            <ul className="mt-1 space-y-1">
-              {c.refs.map(r => (
-                <li key={r.key}>
-                  {r.label} <span className="font-semibold text-foreground/80">· {r.names.join(", ")}</span>
-                </li>
-              ))}
-            </ul>
-          </details>
         </div>
-        <div role="group" aria-label={`Decide: ${c.summary}`} className="grid shrink-0 grid-cols-2 gap-2 sm:flex">
+      </div>
+      <div className="mt-4 flex flex-wrap items-start justify-between gap-3 sm:pl-[5rem]">
+        <details className="min-w-0 flex-1 text-xs text-muted-foreground">
+          <summary className="cursor-pointer select-none py-1.5 hover:text-foreground">Based on</summary>
+          <ul className="mt-1 space-y-1">
+            {c.refs.map(r => (
+              <li key={r.key}>
+                {r.label} <span className="font-semibold text-foreground/80">· {r.names.join(", ")}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+        <div role="group" aria-label={`Decide: ${c.summary}`} className="inline-flex shrink-0 rounded-xl bg-muted p-1">
           <button
             type="button"
             aria-pressed={c.decision === "accepted"}
             onClick={() => onDecide(c.decision === "accepted" ? null : "accepted")}
             className={cn(
-              "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold transition-colors",
-              c.decision === "accepted" ? "bg-success text-white" : "bg-muted text-foreground hover:bg-muted/70",
+              "inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-sm font-semibold transition-colors",
+              c.decision === "accepted" ? "bg-success text-white shadow-soft" : "text-foreground hover:bg-background/60",
             )}
           >
             <Check aria-hidden className="h-4 w-4" /> Accept
@@ -761,8 +769,8 @@ function ChangeCard({ change: c, onDecide }: { change: ProposedChange; onDecide:
             aria-pressed={c.decision === "rejected"}
             onClick={() => onDecide(c.decision === "rejected" ? null : "rejected")}
             className={cn(
-              "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold transition-colors",
-              c.decision === "rejected" ? "bg-foreground text-background" : "bg-muted text-foreground hover:bg-muted/70",
+              "inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-sm font-semibold transition-colors",
+              c.decision === "rejected" ? "bg-background text-foreground shadow-soft" : "text-foreground hover:bg-background/60",
             )}
           >
             <X aria-hidden className="h-4 w-4" /> Skip
@@ -850,107 +858,106 @@ function PublishedPanel({ published, linkToken, onClose }: { published: Publishe
 }
 
 // ── All feedback: everything people said ─────────────────────────────────────
+//
+// One pattern throughout: a label, a card, and rows with the thing on the
+// left and what people said on the right. A marigold dot marks a row that
+// asks for a change; everything else stays quiet.
 
 function AllFeedback({ data }: { data: CrewFeedbackData }) {
+  const ideas = data.ideas ?? [];
   return (
-    <div className="grid gap-10 lg:grid-cols-2 lg:gap-12">
-      <div className="min-w-0 space-y-10">
-        <Tallies data={data} />
-        {(data.ideas?.length ?? 0) > 0 && <Ideas ideas={data.ideas!} />}
-      </div>
-      <div className="min-w-0">
-        <People people={data.people} />
-      </div>
+    <div className="mx-auto max-w-3xl space-y-10">
+      <HowItLanded data={data} />
+      {data.tallies.stops.length > 0 && <Stops stops={data.tallies.stops} />}
+      {ideas.length > 0 && <Ideas ideas={ideas} />}
+      <People people={data.people} />
     </div>
   );
+}
+
+const Card = ({ children }: { children: ReactNode }) => (
+  <ul className="divide-y divide-border/70 overflow-hidden rounded-2xl border border-border bg-card">{children}</ul>
+);
+
+const AttentionDot = ({ on }: { on: boolean }) => (
+  <span aria-hidden className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", on ? "bg-marigold" : "bg-transparent")} />
+);
+
+/** "Just right" when one person answered; "2 more · 1 just right" when people split. */
+function tally(entries: { label: string; count: number }[]): string {
+  const given = entries.filter(e => e.count > 0).sort((a, b) => b.count - a.count);
+  const total = given.reduce((n, e) => n + e.count, 0);
+  if (total === 1) return given[0].label;
+  return given.map(e => `${e.count} ${e.label.toLowerCase()}`).join(" · ");
 }
 
 const directionLabel = (key: VibeKey, d: VibeDirection) =>
   VIBE_LABELS[key].scale[d === "less" ? 0 : d === "just_right" ? 1 : 2];
 
-function Tallies({ data }: { data: CrewFeedbackData }) {
-  const { sentiments, vibes, stops } = data.tallies;
+function HowItLanded({ data }: { data: CrewFeedbackData }) {
+  const { sentiments, vibes } = data.tallies;
   const answeredVibes = vibes.filter(v => v.more + v.just_right + v.less > 0);
+  const rows = [
+    {
+      key: "overall",
+      label: "Overall",
+      value: tally(SENTIMENT_OPTIONS.map(o => ({ label: `${o.emoji} ${o.label}`, count: sentiments[o.value] }))),
+      attention: sentiments.needs_changes > 0,
+    },
+    ...answeredVibes.map(v => {
+      const top = Math.max(v.less, v.just_right, v.more);
+      return {
+        key: v.key,
+        label: `${VIBE_LABELS[v.key].emoji} ${VIBE_LABELS[v.key].label}`,
+        value: tally((["less", "just_right", "more"] as const).map(d => ({ label: directionLabel(v.key, d), count: v[d] }))),
+        attention: v.just_right < top,
+      };
+    }),
+  ];
   return (
-    <>
-      <section>
-        <SectionTitle>Overall</SectionTitle>
-        <div className="flex flex-wrap gap-2">
-          {SENTIMENT_OPTIONS.map(o => (
-            <span
-              key={o.value}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-semibold",
-                sentiments[o.value] ? "border-border bg-card text-foreground" : "border-transparent bg-muted/40 text-muted-foreground",
-              )}
-            >
-              <span aria-hidden>{o.emoji}</span>{o.label}
-              <span className="ml-0.5 tabular-nums">{sentiments[o.value]}</span>
-            </span>
-          ))}
-        </div>
-      </section>
+    <section>
+      <SectionTitle>How it landed</SectionTitle>
+      <Card>
+        {rows.map(r => (
+          <li key={r.key} className="flex items-start gap-3 px-5 py-3.5 text-sm">
+            <AttentionDot on={r.attention} />
+            <span className="min-w-0 flex-1 font-medium text-foreground">{r.label}</span>
+            <span className={cn("text-right", r.attention ? "font-semibold text-foreground" : "text-muted-foreground")}>{r.value}</span>
+          </li>
+        ))}
+      </Card>
+    </section>
+  );
+}
 
-      {answeredVibes.length > 0 && (
-        <section>
-          <SectionTitle>Vibe check</SectionTitle>
-          <ul className="divide-y divide-border/60 rounded-2xl border border-border">
-            {answeredVibes.map(v => {
-              const top = Math.max(v.less, v.just_right, v.more);
-              return (
-                <li key={v.key} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-                  <p className="text-sm font-semibold text-foreground">
-                    <span aria-hidden className="mr-1.5">{VIBE_LABELS[v.key].emoji}</span>{VIBE_LABELS[v.key].label}
-                  </p>
-                  <div className="flex flex-wrap gap-1">
-                    {(["less", "just_right", "more"] as const).map(d => (
-                      <span
-                        key={d}
-                        className={cn(
-                          "rounded-full px-2.5 py-1 text-xs",
-                          v[d] === top && v[d] > 0 ? "bg-foreground font-semibold text-background" : v[d] ? "bg-muted text-foreground" : "text-muted-foreground/70",
-                        )}
-                      >
-                        {directionLabel(v.key, d)} <span className="tabular-nums">{v[d]}</span>
-                      </span>
-                    ))}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
-
-      {stops.length > 0 && (
-        <section>
-          <SectionTitle>Stops people reacted to</SectionTitle>
-          <ul className="divide-y divide-border/60 rounded-2xl border border-border">
-            {stops.map(s => (
-              <li key={s.stopId} className="px-4 py-3">
-                <p className="text-sm font-semibold text-foreground">
-                  {s.name} <span className="font-normal text-muted-foreground">· Day {s.dayNumber}</span>
-                </p>
-                <div className="mt-1 space-y-0.5 text-sm text-foreground/85">
+function Stops({ stops }: { stops: CrewFeedbackData["tallies"]["stops"] }) {
+  // The ones someone didn't want come first.
+  const sorted = [...stops].sort((a, b) => b.notForMe.length - a.notForMe.length || a.dayNumber - b.dayNumber);
+  return (
+    <section>
+      <SectionTitle>Stops people reacted to</SectionTitle>
+      <Card>
+        {sorted.map(s => {
+          const reasons = REASON_OPTIONS.filter(r => s.reasons[r.value]).map(r => r.label.toLowerCase());
+          return (
+            <li key={s.stopId} className="flex items-start gap-3 px-5 py-3.5 text-sm">
+              <AttentionDot on={s.notForMe.length > 0} />
+              <div className="min-w-0 flex-1">
+                <p className="font-medium text-foreground">{s.name}</p>
+                <div className="mt-0.5 space-y-0.5 text-muted-foreground">
+                  {s.notForMe.length > 0 && (
+                    <p className="text-foreground">🙅 {s.notForMe.join(", ")}{reasons.length > 0 && <span className="text-muted-foreground"> · {reasons.join(", ")}</span>}</p>
+                  )}
                   {s.love.length > 0 && <p>😍 {s.love.join(", ")}</p>}
                   {s.fine.length > 0 && <p>👌 {s.fine.join(", ")}</p>}
-                  {s.notForMe.length > 0 && <p className="text-destructive">🙅 {s.notForMe.join(", ")}</p>}
                 </div>
-                {Object.keys(s.reasons).length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {REASON_OPTIONS.filter(r => s.reasons[r.value]).map(r => (
-                      <span key={r.value} className="rounded-full bg-destructive-soft px-2.5 py-0.5 text-xs font-medium text-destructive">
-                        {r.label} · {s.reasons[r.value]}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-    </>
+              </div>
+              <span className="shrink-0 text-muted-foreground">Day {s.dayNumber}</span>
+            </li>
+          );
+        })}
+      </Card>
+    </section>
   );
 }
 
@@ -965,7 +972,7 @@ function Ideas({ ideas }: { ideas: CrewIdea[] }) {
   return (
     <section>
       <SectionTitle>Ideas from the group</SectionTitle>
-      <ul className="divide-y divide-border/60 rounded-2xl border border-border">
+      <ul className="divide-y divide-border/70 overflow-hidden rounded-2xl border border-border bg-card">
         {[...groups.values()].map(group => {
           const first = group[0];
           const thumb = group.find(i => i.thumbnailUrl)?.thumbnailUrl ?? null;
@@ -973,27 +980,25 @@ function Ideas({ ideas }: { ideas: CrewIdea[] }) {
             ? `Instead of ${first.stop.name ?? "a stop"}${first.stop.dayNumber ? ` · Day ${first.stop.dayNumber}` : ""}`
             : "For the trip";
           return (
-            <li key={first.id} className="flex gap-3 px-4 py-3">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted text-lg" aria-hidden>
+            <li key={first.id} className="flex items-start gap-3 px-5 py-3.5 text-sm">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted text-base" aria-hidden>
                 {thumb ? <img src={thumb} alt="" className="h-full w-full object-cover" /> : IDEA_SOURCES[first.source].emoji}
               </div>
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold text-foreground">
+                <p className="font-medium text-foreground">
                   {first.status === "pending" && first.source !== "place" ? IDEA_SOURCES[first.source].reading : first.place?.name ?? first.label}
                 </p>
-                <p className="text-xs text-muted-foreground">
-                  {where}{first.summary ? ` · ${first.summary}` : ""}
-                </p>
+                <p className="text-muted-foreground">{where}{first.summary ? ` · ${first.summary}` : ""}</p>
                 <ul className="mt-1.5 space-y-1">
                   {group.map(i => (
-                    <li key={i.id} className="text-xs text-foreground">
-                      <span className="font-semibold">{i.by}</span>
-                      <span className="text-muted-foreground"> · </span>
+                    <li key={i.id} className="text-muted-foreground">
+                      <span className="font-medium text-foreground">{i.by}</span>
+                      <span> · </span>
                       {i.url && /^https?:\/\//.test(i.url)
-                        ? <a href={i.url} target="_blank" rel="noopener noreferrer nofollow" className="underline underline-offset-2">{IDEA_SOURCES[i.source].name}</a>
-                        : <span className="text-muted-foreground">typed it in</span>}
-                      {i.status === "error" && <span className="text-muted-foreground"> (couldn't read it)</span>}
-                      {i.note && <span className="block italic text-muted-foreground">"{i.note}"</span>}
+                        ? <a href={i.url} target="_blank" rel="noopener noreferrer nofollow" className="underline underline-offset-2 hover:text-foreground">{IDEA_SOURCES[i.source].name}</a>
+                        : <span>typed it in</span>}
+                      {i.status === "error" && <span> (couldn't read it)</span>}
+                      {i.note && <span className="block italic">"{i.note}"</span>}
                     </li>
                   ))}
                 </ul>
@@ -1006,55 +1011,61 @@ function Ideas({ ideas }: { ideas: CrewIdea[] }) {
   );
 }
 
+const STATUS_DOT = ["bg-success", "bg-marigold", "bg-border"];
+
 function People({ people }: { people: CrewPerson[] }) {
   return (
     <section>
       <SectionTitle>Everyone</SectionTitle>
-      <ul className="space-y-3">
+      <ul className="divide-y divide-border/70 overflow-hidden rounded-2xl border border-border bg-card">
         {byStatus(people).map((p, i) => {
           const status = statusOf(p);
           const take = SENTIMENT_OPTIONS.find(o => o.value === p.overall?.sentiment);
           const vibes = (Object.entries(p.vibes) as [VibeKey, VibeDirection][]);
+          // Only what they'd change; "just right" goes without saying.
+          const asks = vibes.filter(([, d]) => d !== "just_right")
+            .map(([k, d]) => `${VIBE_LABELS[k].label}: ${directionLabel(k, d)}`);
           const hasDetail = !!take || vibes.length > 0 || p.stops.length > 0;
           return (
-            <li key={i} className={cn("rounded-2xl border border-border p-4", hasDetail ? "bg-card" : "bg-transparent")}>
-              <div className="flex items-center justify-between gap-3">
-                <p className="flex items-center gap-2.5 text-base font-semibold text-foreground">
-                  <Avatar person={p} />
-                  {p.name}
-                </p>
-                <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-semibold", status.tone)}>{status.label}</span>
+            <li key={i} className="px-5 py-4 text-sm">
+              <div className="flex items-center gap-3">
+                <Avatar person={p} />
+                <p className="min-w-0 flex-1 truncate font-semibold text-foreground">{p.name}</p>
+                <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                  <span aria-hidden className={cn("h-1.5 w-1.5 rounded-full", STATUS_DOT[status.rank])} />
+                  {status.label}
+                </span>
               </div>
-              {take && (
-                <p className="mt-3 text-sm text-foreground">
-                  <span aria-hidden className="mr-1">{take.emoji}</span><span className="font-semibold">{take.label}</span>
-                  {p.overall?.note && <span className="mt-1 block rounded-xl bg-muted/40 px-3 py-2 italic">"{p.overall.note}"</span>}
-                </p>
-              )}
-              {vibes.length > 0 && (
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {vibes.map(([k, d]) => (
-                    <span key={k} className="rounded-full bg-accent px-2.5 py-1 text-xs font-medium text-foreground">
-                      {VIBE_LABELS[k].emoji} {VIBE_LABELS[k].label}: {directionLabel(k, d)}
-                    </span>
-                  ))}
+              {hasDetail && (
+                <div className="mt-3 space-y-2 pl-11">
+                  {take && (
+                    <div>
+                      <p className="text-foreground"><span aria-hidden className="mr-1">{take.emoji}</span><span className="font-medium">{take.label}</span></p>
+                      {p.overall?.note && <p className="mt-0.5 italic text-muted-foreground">"{p.overall.note}"</p>}
+                    </div>
+                  )}
+                  {vibes.length > 0 && (
+                    <p className="text-muted-foreground">
+                      {asks.length > 0 ? `${asks.join(" · ")}${asks.length < vibes.length ? " · the rest just right" : ""}` : "Vibes: all just right"}
+                    </p>
+                  )}
+                  {p.stops.length > 0 && (
+                    <ul className="space-y-1">
+                      {p.stops.map(r => {
+                        const reaction = REACTION_OPTIONS.find(o => o.value === r.reaction);
+                        const reasons = REASON_OPTIONS.filter(o => r.reasons.includes(o.value)).map(o => o.label.toLowerCase());
+                        return (
+                          <li key={r.stopId} className="text-muted-foreground">
+                            <span aria-hidden className="mr-1.5">{reaction?.emoji}</span>
+                            <span className="text-foreground">{r.name}</span>
+                            <span> · {reaction?.label}{reasons.length ? `, ${reasons.join(", ")}` : ""}</span>
+                            {r.note && <span className="block pl-6 italic">"{r.note}"</span>}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
                 </div>
-              )}
-              {p.stops.length > 0 && (
-                <ul className="mt-3 space-y-1.5">
-                  {p.stops.map(r => {
-                    const reaction = REACTION_OPTIONS.find(o => o.value === r.reaction);
-                    const reasons = REASON_OPTIONS.filter(o => r.reasons.includes(o.value)).map(o => o.label.toLowerCase());
-                    return (
-                      <li key={r.stopId} className="text-sm text-foreground">
-                        <span aria-hidden className="mr-1">{reaction?.emoji}</span>
-                        <span className="font-medium">{r.name}</span>
-                        <span className="text-muted-foreground"> · Day {r.dayNumber} · {reaction?.label}{reasons.length ? ` (${reasons.join(", ")})` : ""}</span>
-                        {r.note && <span className="block pl-6 italic text-muted-foreground">"{r.note}"</span>}
-                      </li>
-                    );
-                  })}
-                </ul>
               )}
             </li>
           );
