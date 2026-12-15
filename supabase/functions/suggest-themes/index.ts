@@ -7,6 +7,8 @@ import { callGeminiWithFallback, fetchGeminiChat, GEMINI_FAST, GEMINI_GENERAL } 
 import { type DestinationRow, waitForResolvedDestination } from "../_shared/research.ts";
 import { destinationInstructions, finalizeThemes, moreInstructions, passedOnSection, responseFormat, type Theme } from "../_shared/themes.ts";
 import { advisoryCountries } from "../_shared/travelAdvisory.ts";
+import { locatePlace } from "../_shared/geocode.ts";
+import { distanceFrom, farthestAllowed, flightReach, type Placed, placeQueries, reachLine, tooFarNote } from "../_shared/flightReach.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -74,6 +76,9 @@ const RequestSchema = z.object({
     taken: z.array(z.string().max(100)).max(40).default([]),
     // What they want from the new option, in their words.
     ask: z.string().max(300).default(""),
+    // Replacing an option they passed on (the last of passedOptions), rather
+    // than adding one beside the others.
+    swap: z.boolean().default(false),
   }).optional(),
 });
 
@@ -167,6 +172,32 @@ serve(async (req) => {
       : null;
     if (chosenDestination) console.log("First theme set in the batch's destination:", chosenDestination);
 
+    // How far from home a destination may be (see _shared/flightReach.ts).
+    // Only when the app picks the destinations: a place the traveler named is
+    // theirs to choose. Lookups start now, while the model writes.
+    const reach = pickDestinations ? flightReach(preferences) : null;
+    const PLACES_KEY = Deno.env.get("GOOGLE_PLACES_API_KEY")?.trim();
+    const measuring = pickDestinations && !!PLACES_KEY && !noFlight && !!departureCity.trim();
+    let placesRequests = 0;
+    const locate = (q: string) => locatePlace(q, PLACES_KEY!, () => { placesRequests++; });
+    const home = measuring ? locate(departureCity) : Promise.resolve(null);
+    // The first query that finds the place (see placeQueries).
+    const locateDestination = async (destination: string) => {
+      for (const q of placeQueries(destination)) {
+        const found = await locate(q);
+        if (found) return found;
+      }
+      return null;
+    };
+    const kmTo = async (destination?: string[]) =>
+      measuring && destination?.length ? distanceFrom(await home, await locateDestination(destination[0])) : null;
+    const seenPlaced: Promise<Placed[]> = measuring && more
+      ? Promise.all(more.current.map(async c => ({ name: c.name, km: await kmTo(c.destination) })))
+      : Promise.resolve([]);
+    const passedPlaced: Promise<Placed[]> = measuring && more
+      ? Promise.all(passedOptions.map(async p => ({ name: p.name, km: await kmTo(p.destination), reason: p.reason })))
+      : Promise.resolve([]);
+
     // Build budget labels
     const getBudgetLabel = (value: number) => {
       if (value <= 25) return "Budget";
@@ -227,6 +258,7 @@ Budget (Flights): ${getBudgetLabel(budgetFlight || 50)}
 Duration: ${durationContext}
 Dates: ${dateContext}
 ${noFlight ? "No flight needed" : flightContext}
+${reachLine(reach, departureCity)}
 
 ## VIBE
 Traveling as: ${travelersLabelFor(travelers, groupSize)}
@@ -323,6 +355,31 @@ ${responseFormat(pickDestinations, count)}`;
 
     const blockedIn = (themes: Theme[]) => advisoryCountries(themes.flatMap(t => t.destination ?? []));
 
+    // The farthest a new destination may be: the reach, and for more options
+    // also no farther than what they've seen (see farthestAllowed).
+    // In a swap, the option it replaces is the last one they passed on.
+    const limit = measuring
+      ? (more
+        ? await (async () => {
+          const passed = await passedPlaced;
+          return farthestAllowed(reach, await seenPlaced, passed, more.swap ? passed[passed.length - 1] ?? null : null);
+        })()
+        : reach)
+      : null;
+    // Themes set too far from home. The one set where the batch's research
+    // resolved can't move, so it isn't asked about.
+    const tooFarIn = async (themes: Theme[]) => {
+      if (!limit) return [];
+      const measured = await Promise.all(themes.map(async t =>
+        t.sharesResearch || !t.destination?.length ? null : { destination: t.destination[0], km: await kmTo(t.destination) }));
+      return measured.filter((m): m is { destination: string; km: number } => !!m && m.km !== null && m.km > limit.maxKm);
+    };
+    // Lower is better: a do-not-travel theme outweighs everything, then a
+    // missing theme, then how far past the limit the rest land.
+    const badness = (themes: Theme[], far: { km: number }[]) =>
+      blockedIn(themes).length * 1e9 + Math.max(0, count - themes.length) * 1e7 +
+      far.reduce((sum, f) => sum + f.km - (limit?.maxKm ?? 0), 0);
+
     // Exactly 3 themes with every field, falling back to generic ones; more
     // options get no fallback (see finalizeThemes).
     const shape = { pickDestinations, chosen: chosenDestination, count, ...(more ? { taken: new Set(more.taken) } : {}) };
@@ -330,19 +387,26 @@ ${responseFormat(pickDestinations, count)}`;
     if (first instanceof Response) return first;
     let validThemes = finalizeThemes(first, shape);
 
-    // A theme set in a do-not-travel country is refused: ask once more,
-    // naming it, and keep whichever answer has fewer such themes.
+    // A theme set in a do-not-travel country, or too far from home, is asked
+    // about once more, naming it; whichever answer is better is kept.
     const refused = blockedIn(validThemes);
-    if (refused.length > 0) {
-      console.warn("[advisory] themes set in do-not-travel countries:", refused);
-      const second = await askForThemes(`
+    const far = await tooFarIn(validThemes);
+    if (far.length > 0) console.warn("[reach] themes too far from", departureCity, JSON.stringify(far), "limit", JSON.stringify(limit));
+    if (refused.length > 0 || far.length > 0) {
+      if (refused.length > 0) console.warn("[advisory] themes set in do-not-travel countries:", refused);
+      const note = (refused.length > 0 ? `
 
-IMPORTANT: Do not set any theme in ${refused.join(", ")} — under a government do-not-travel advisory.`);
+IMPORTANT: Do not set any theme in ${refused.join(", ")} — under a government do-not-travel advisory.` : "")
+        + (far.length > 0 && limit ? tooFarNote(far, limit, departureCity) : "");
+      const second = await askForThemes(note);
       if (!(second instanceof Response)) {
         const retried = finalizeThemes(second, shape);
-        if (blockedIn(retried).length < refused.length) validThemes = retried;
+        const retriedFar = await tooFarIn(retried);
+        if (badness(retried, retriedFar) < badness(validThemes, far)) validThemes = retried;
+        if (retriedFar.length > 0) console.warn("[reach] still too far after asking again:", JSON.stringify(retriedFar));
       }
     }
+    costs.addGooglePlaces("theme_distance", placesRequests);
     // Whatever is still set in one is dropped rather than offered.
     validThemes = validThemes.filter(t => blockedIn([t]).length === 0);
     if (validThemes.length === 0 && !more) validThemes = finalizeThemes(null, shape);

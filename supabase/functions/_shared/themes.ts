@@ -78,7 +78,8 @@ Each new theme must be clearly different from every one of them: a different ang
 MORE OPTIONS: The traveler wants ${count === 1 ? "one more option" : `${count} more options`} to choose from.
 ${onScreen}
 Everything in their inputs still applies to the new ${count === 1 ? "option" : "options"}: their notes, dates, budget and where they fly from. If they asked for an international trip, it must be international.
-${passed.length > 0 ? `Never suggest an option they passed on (see OPTIONS THEY ALREADY PASSED ON), nor one that the reason they gave would rule out just the same. Read each reason as a preference about the whole trip: it rules out what it names, not everything loosely like the option.` : ""}
+${passed.length > 0 ? `Never suggest an option they passed on (see OPTIONS THEY ALREADY PASSED ON), nor one that the reason they gave would rule out just the same. Read each reason as a preference about the whole trip: it rules out what it names, not everything loosely like the option.
+A reason is never a reason to make the trip farther, longer or pricier to get to: the new option must be no harder to reach from where they fly from than the options they have already seen. If they passed on one as too far, the new one must be closer.` : ""}
 ${ask ? `What they asked for in the new option, in their words: "${ask}". Honour it, within their logistics.` : ""}
 Always answer with exactly ${count === 1 ? "one theme" : `${count} themes`}, never an empty array: if no option fits everything perfectly, suggest the closest fit.
 `.replace(/\n{2,}/g, "\n");

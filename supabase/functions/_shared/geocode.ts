@@ -77,6 +77,33 @@ async function placesLocate(query: string, apiKey: string, timeoutMs: number): P
   }
 }
 
+// Places looked up by name (a city, a region, an airport), kept for the life
+// of the isolate: the same departure city and destinations come up again and
+// again, and a place does not move.
+const placeCache = new Map<string, Promise<Coords | null>>();
+const PLACE_CACHE_MAX = 500;
+
+/** Where a named place is, or null when it can't be found. Never throws. */
+export function locatePlace(
+  query: string,
+  apiKey: string,
+  // Called for each lookup that is actually sent (not served from the cache), to count its cost.
+  onRequest?: () => void,
+  timeoutMs = 4000,
+): Promise<Coords | null> {
+  const key = norm(query);
+  if (!key) return Promise.resolve(null);
+  const cached = placeCache.get(key);
+  if (cached) return cached;
+  onRequest?.();
+  const lookup = placesLocate(query, apiKey, timeoutMs);
+  if (placeCache.size >= PLACE_CACHE_MAX) placeCache.delete(placeCache.keys().next().value!);
+  placeCache.set(key, lookup);
+  // A failed lookup is not remembered: the next request may find it.
+  lookup.then(c => { if (!c) placeCache.delete(key); });
+  return lookup;
+}
+
 const toRad = (d: number) => (d * Math.PI) / 180;
 export function distanceKm(a: Coords, b: Coords): number {
   const dLat = toRad(b.lat - a.lat);
