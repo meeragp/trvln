@@ -123,9 +123,9 @@ describe("trip option covers", () => {
     const looked = { ...variant, cover: { for: coverKey(variant), photo: own } };
     expect(variantCover(looked)).toBe(own);
     expect(needsCover(looked)).toBe(false);
-    // Looked up and nothing fit: not asked again.
+    // Looked up and nothing found: asked again on a later visit.
     const none = { ...variant, cover: { for: coverKey(variant), photo: null } };
-    expect(needsCover(none)).toBe(false);
+    expect(needsCover(none)).toBe(true);
     expect(variantCover(none)).toBeNull();
   });
 
