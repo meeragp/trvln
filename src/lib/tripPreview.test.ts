@@ -32,6 +32,11 @@ describe("previewMeta", () => {
     expect(meta.image).toBe(opts.fallbackImage);
     expect(previewMeta(null, opts).title).toBe("A trip on Travellin'");
   });
+
+  it("on a whole-trip link, says how many options there are to compare", () => {
+    const meta = previewMeta({ title: "Lisbon", dates: null, organizerName: "Maya", hasCover: true, optionCount: 3 }, opts);
+    expect(meta.description).toBe("Maya wants your take on 3 ways to do it. Tap to compare them and pick a favorite. No account needed.");
+  });
 });
 
 describe("previewHtml", () => {

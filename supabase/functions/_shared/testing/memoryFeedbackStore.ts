@@ -24,6 +24,7 @@ export interface MemoryFeedbackStore extends FeedbackStore {
   summaries: { trip_version_id: string; feedback_fingerprint: string; summary: unknown }[];
   proposals: RevisionProposalRow[];
   ideas: InspirationRow[];
+  picks: { participant_id: string; trip_id: string; variant_id: string }[];
 }
 
 export function memoryFeedbackStore(trips: SavedTripRow[] = []): MemoryFeedbackStore {
@@ -40,6 +41,7 @@ export function memoryFeedbackStore(trips: SavedTripRow[] = []): MemoryFeedbackS
     summaries: [],
     proposals: [],
     ideas: [],
+    picks: [],
 
     getSavedTrip: async tripId => structuredClone(s.trips.find(t => t.id === tripId) ?? null),
     async setSavedTripVariants(tripId, variants) {
@@ -171,6 +173,14 @@ export function memoryFeedbackStore(trips: SavedTripRow[] = []): MemoryFeedbackS
       s.ideas.splice(at, 1);
       return true;
     },
+
+    getPick: async pid => s.picks.find(p => p.participant_id === pid)?.variant_id ?? null,
+    async setPick(pid, tripId, variantId) {
+      s.picks = s.picks.filter(p => p.participant_id !== pid);
+      if (variantId !== null) s.picks.push({ participant_id: pid, trip_id: tripId, variant_id: variantId });
+    },
+    listPicks: async tripId =>
+      s.picks.filter(p => p.trip_id === tripId).map(({ participant_id, variant_id }) => ({ participant_id, variant_id })),
 
     async logEvent(event) { s.events.push(structuredClone(event)); },
   };

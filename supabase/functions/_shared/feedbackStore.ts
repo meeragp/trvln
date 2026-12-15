@@ -17,7 +17,8 @@ export interface SavedTripRow {
 export interface ShareLinkRow {
   id: string;
   trip_id: string;
-  variant_id: string;
+  /** The option this link shares; null for a whole-trip link (every option). */
+  variant_id: string | null;
   token: string;
   organizer_name: string | null;
   cover_place_id: string | null;
@@ -132,7 +133,7 @@ export const EVENT_NAMES = [
   "trip_shared", "link_opened", "participant_joined", "overall_submitted",
   "vibe_submitted", "stop_reacted", "summary_viewed", "revision_requested",
   "change_accepted", "change_rejected", "version_published",
-  "inspiration_added",
+  "inspiration_added", "option_picked",
 ] as const;
 export type EventName = typeof EVENT_NAMES[number];
 
@@ -153,7 +154,8 @@ export interface FeedbackStore {
   /** Turns off the trip's old all-themes link (saved_trips.share_token). */
   clearLegacyShareToken(tripId: string): Promise<void>;
 
-  getLiveLink(tripId: string, variantId: string): Promise<ShareLinkRow | null>;
+  /** The live link for one option, or with a null variantId the trip's whole-trip link. */
+  getLiveLink(tripId: string, variantId: string | null): Promise<ShareLinkRow | null>;
   getLiveLinkByToken(token: string): Promise<ShareLinkRow | null>;
   /** Inserts a live link, or returns the one a concurrent call just made. */
   insertLink(row: Omit<ShareLinkRow, "id" | "created_at" | "revoked_at">): Promise<ShareLinkRow>;
@@ -203,6 +205,13 @@ export interface FeedbackStore {
   /** Deletes only if the idea is this participant's; returns whether it did. */
   deleteMyIdea(participantId: string, id: string): Promise<boolean>;
 
+  /** Which option a friend would pick (whole-trip links). Never shown to other friends. */
+  getPick(participantId: string): Promise<string | null>;
+  /** A null variantId takes the pick back. */
+  setPick(participantId: string, tripId: string, variantId: string | null): Promise<void>;
+  /** Every pick on the trip: the organizer's eyes only. */
+  listPicks(tripId: string): Promise<{ participant_id: string; variant_id: string }[]>;
+
   logEvent(event: EventInput): Promise<void>;
 }
 
@@ -237,9 +246,11 @@ export function supabaseFeedbackStore(db: Client): FeedbackStore {
       if (error) throw new Error(error.message);
     },
 
-    getLiveLink: (tripId, variantId) =>
-      one(db.from("share_links").select("*").eq("trip_id", tripId).eq("variant_id", variantId)
-        .is("revoked_at", null).maybeSingle()),
+    getLiveLink: (tripId, variantId) => {
+      const q = db.from("share_links").select("*").eq("trip_id", tripId);
+      return one((variantId === null ? q.is("variant_id", null) : q.eq("variant_id", variantId))
+        .is("revoked_at", null).maybeSingle());
+    },
 
     getLiveLinkByToken: token =>
       one(db.from("share_links").select("*").eq("token", token).is("revoked_at", null).maybeSingle()),
@@ -414,6 +425,24 @@ export function supabaseFeedbackStore(db: Client): FeedbackStore {
     async deleteMyIdea(participantId, id) {
       const rows = await one(db.from("inspiration").delete().eq("id", id).eq("participant_id", participantId).select("id"));
       return ((rows ?? []) as unknown[]).length > 0;
+    },
+    async getPick(participantId) {
+      const row = await one(db.from("trip_picks").select("variant_id").eq("participant_id", participantId).maybeSingle()) as { variant_id: string } | null;
+      return row?.variant_id ?? null;
+    },
+    async setPick(participantId, tripId, variantId) {
+      const { error } = variantId === null
+        ? await db.from("trip_picks").delete().eq("participant_id", participantId)
+        : await db.from("trip_picks").upsert(
+          { participant_id: participantId, trip_id: tripId, variant_id: variantId, updated_at: new Date().toISOString() },
+          { onConflict: "participant_id" },
+        );
+      if (error) throw new Error(error.message);
+    },
+    async listPicks(tripId) {
+      const rows = await one(db.from("trip_picks").select("participant_id, variant_id").eq("trip_id", tripId)
+        .order("updated_at", { ascending: true }));
+      return (rows ?? []) as { participant_id: string; variant_id: string }[];
     },
     // Instrumentation must never break the action it records.
     async logEvent(event) {
