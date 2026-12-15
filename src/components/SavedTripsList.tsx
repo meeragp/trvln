@@ -5,6 +5,8 @@ import { ChevronLeft, Trash2, Loader2, BookmarkX } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import type { ItineraryVariant } from "@/pages/Index";
 import type { TripPreferences } from "@/components/TripInputForm";
+import { InspirationStack } from "@/components/TripWish";
+import { inspirationThumbs, tripWish } from "@/lib/tripPrompt";
 
 interface SavedTrip {
   id: string;
@@ -90,19 +92,28 @@ export function SavedTripsList({ onBack, onHome, onOpen }: SavedTripsListProps) 
           ) : (
             <div className="space-y-3">
               {trips.map((trip) => {
-                const subtitle = trip.variants.map((v) => `${v.emoji} ${v.name}`).join("  ·  ");
+                // Their own words tell one saved trip from another; the option
+                // names are much alike from trip to trip, so they are the fallback.
+                const wish = tripWish(trip.preferences);
+                const subtitle = wish
+                  ? `“${wish}”`
+                  : trip.variants.map((v) => `${v.emoji} ${v.name}`).join("  ·  ");
+                const thumbs = inspirationThumbs(trip.preferences);
                 return (
                   <button
                     key={trip.id}
                     onClick={() => onOpen(trip.variants, trip.preferences, trip.id, trip.share_token)}
                     className="w-full text-left bg-card rounded-2xl border border-border p-5 hover:border-foreground transition-colors group relative"
                   >
-                    <div className="pr-10">
-                      <p className="font-display text-2xl text-foreground leading-snug">{trip.title}</p>
-                      <p className="text-xs text-muted-foreground mt-1.5 leading-relaxed line-clamp-1">{subtitle}</p>
-                      <p className="text-xs text-muted-foreground/50 mt-2">
-                        {formatDistanceToNow(new Date(trip.created_at), { addSuffix: true })}
-                      </p>
+                    <div className="pr-10 flex items-start gap-4">
+                      <InspirationStack thumbs={thumbs} className="mt-1" />
+                      <div className="min-w-0">
+                        <p className="font-display text-2xl text-foreground leading-snug">{trip.title}</p>
+                        <p className={`mt-1.5 leading-relaxed ${wish ? "text-sm text-foreground/80 line-clamp-2" : "text-xs text-muted-foreground line-clamp-1"}`}>{subtitle}</p>
+                        <p className="text-xs text-muted-foreground/50 mt-2">
+                          {formatDistanceToNow(new Date(trip.created_at), { addSuffix: true })}
+                        </p>
+                      </div>
                     </div>
                     {/* Delete */}
                     <button

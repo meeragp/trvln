@@ -29,6 +29,8 @@ import { parseStructuredItinerary, stripPlanningSection, buildEditableItinerary,
 import { applyStayPages, fetchStayPages, staysToLookUp, type FoundStayPages } from "@/lib/stayPagesLookup";
 import { applyTripPictures, buildPicturesRequest, coverKey, coverOption, fetchTripCovers, fetchTripPictures, needsCover, needsPictures } from "@/lib/tripPictures";
 import type { Json } from "@/integrations/supabase/types";
+import { tripWish, inspirationThumbs } from "@/lib/tripPrompt";
+import { TripWish } from "@/components/TripWish";
 import {
   changedFields, fillFromReading, mergeReadings, readingTargets, syncNotePlaces,
   type DestinationHints, type InferredFields, type TripReading,
@@ -1980,6 +1982,10 @@ const Index = () => {
             {/* The trip options: say plainly that these are alternatives to pick between */}
             {itineraries.length > 0 && (
               <div className="space-y-3">
+                {/* What they asked for, in their words and pictures, so the
+                    options read as answers to it and one trip looks unlike
+                    another */}
+                <TripWish wish={tripWish(preferences)} thumbs={inspirationThumbs(preferences)} />
                 {itineraries.length > 1 && (
                   <div className="flex items-start justify-between gap-4">
                     <div>
