@@ -99,7 +99,7 @@ function InlineNotes({ items }: { items?: string[] }) {
   return (
     <div className="space-y-1.5">
       {items.map((text, i) => (
-        <p key={i} className="flex gap-2 rounded-lg bg-warning-soft px-3 py-2 text-xs leading-relaxed text-warning">
+        <p key={i} className="flex gap-2 rounded-lg bg-warning-soft px-3 py-2 text-sm leading-relaxed text-warning">
           <Info className="w-3.5 h-3.5 shrink-0 mt-px" aria-hidden="true" />
           <span>{withoutDayLabel(text)}</span>
         </p>
@@ -117,11 +117,11 @@ function StopNotes({ items, size }: { items?: string[]; size: 'card' | 'option' 
     <div
       className={cn(
         "border-t border-warning/20 bg-warning-soft/50 space-y-1",
-        size === 'card' ? "-mx-4 -mb-4 mt-3 rounded-b-2xl px-4 py-2.5" : "-mx-3 -mb-3 mt-2.5 rounded-b-xl px-3 py-2",
+        size === 'card' ? "-mx-4 -mb-4 mt-3 rounded-b-2xl px-4 py-2.5" : "-mx-4 -mb-4 mt-3 rounded-b-xl px-4 py-2.5",
       )}
     >
       {items.map((text, i) => (
-        <p key={i} className="flex gap-1.5 text-xs leading-relaxed text-warning">
+        <p key={i} className="flex gap-1.5 text-sm leading-relaxed text-warning">
           <Info className="w-3 h-3 shrink-0 mt-[3px]" aria-hidden="true" />
           <span>{withoutDayLabel(text)}</span>
         </p>
@@ -455,7 +455,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     if (!from?.coords || !to.coords) return null;
     const leg = describeLeg(from.coords, to.coords);
     return (
-      <div className="flex items-center gap-2 pl-[11px] -my-1 text-xs text-muted-foreground">
+      <div className="flex items-center gap-2 pl-[11px] -my-1 text-sm text-muted-foreground">
         <span aria-hidden="true" className="h-6 border-l-2 border-dotted border-primary/50 mr-2" />
         {leg.walkable
           ? <Footprints aria-hidden="true" className="w-3.5 h-3.5" />
@@ -581,7 +581,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
         </p>
 
         {(activity.duration || cost || bookingUrl) && (
-          <p className="mt-2 text-xs text-muted-foreground">
+          <p className="mt-2 text-sm text-muted-foreground">
             {[activity.duration, cost].filter(Boolean).join(' · ')}
             {bookingUrl && (
               <>
@@ -658,7 +658,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
       <div
         key={key}
         className={cn(
-          "group relative p-3 rounded-xl border transition-colors hover:bg-muted/30",
+          "group relative p-4 rounded-xl border transition-colors hover:bg-muted/30",
           stop?.key === key && activeStopKey === key && "ring-2 ring-primary/40",
           dining.isPrimary !== false ? "border-border" : "border-transparent bg-muted/20"
         )}
@@ -667,10 +667,10 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
         <div className="flex items-start gap-3">
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              {dining.isPrimary === false && <span className="text-xs text-muted-foreground">Or</span>}
-              <p className="text-sm font-medium text-foreground">
+              {dining.isPrimary === false && <span className="text-sm text-muted-foreground">Or</span>}
+              <p className="font-semibold text-foreground leading-snug">
                 {displayName}
-                <ExternalLink aria-hidden="true" className="inline-block ml-1.5 w-3 h-3 align-[-1px] text-muted-foreground group-hover:text-foreground transition-colors" />
+                <ExternalLink aria-hidden="true" className="inline-block ml-1.5 w-3.5 h-3.5 align-[-2px] text-muted-foreground group-hover:text-foreground transition-colors" />
               </p>
               {fb.updatedDescription && (
                 <span className="text-[10px] bg-success-soft text-success px-1.5 py-0.5 rounded-full font-medium">
@@ -678,9 +678,9 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                 </span>
               )}
             </div>
-            <p className="text-xs text-muted-foreground mt-0.5 leading-snug">{description}</p>
+            <p className="text-sm text-muted-foreground mt-1 leading-relaxed">{description}</p>
             {priceRange && (
-              <p className="text-xs text-muted-foreground mt-0.5">{priceRange}</p>
+              <p className="text-sm text-muted-foreground mt-2">{priceRange}</p>
             )}
           </div>
           <div className={cn(
@@ -784,7 +784,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
       <div id={stop ? stopDomId(stop.key) : undefined} className="scroll-mt-24">
         <div className="flex items-center gap-2.5 mb-2 px-1">
           {stop ? renderStopBadge(stop) : <Utensils className="w-3.5 h-3.5 text-warning" />}
-          <span className="text-xs font-semibold text-foreground">{MEAL_LABELS[period.label] ?? 'Dining'}</span>
+          <span className="text-sm font-semibold text-foreground">{MEAL_LABELS[period.label] ?? 'Dining'}</span>
         </div>
         <div className="space-y-2">
           {period.dining.map((_, i) => renderDiningOption(dayIdx, periodIdx, i, stop))}
