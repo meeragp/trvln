@@ -1434,8 +1434,8 @@ const Index = () => {
 
   // A photo for each option's card as soon as the option exists, without
   // waiting for its itinerary: one lookup for every option still without one.
-  // An option is asked about once per session; a failed lookup is tried again
-  // on the next visit.
+  // An option is asked about once per visit; a failed lookup, or one that
+  // found no photo, is tried again on the next visit.
   // Asked-about options are remembered by id and what the cover is found
   // from, since ids repeat across trips, and an answer lands only on the
   // option it was asked for: another trip opened meanwhile keeps its own.
@@ -1455,6 +1455,8 @@ const Index = () => {
       setItineraries(prev => prev.map(it => {
         const key = keyById.get(it.id);
         if (!found.has(it.id) || key !== coverKey(it) || !needsCover(it)) return it;
+        // A miss is not saved: the next visit asks again.
+        if (!found.get(it.id)) return it;
         stayPagesUnsavedRef.current = true;
         return { ...it, cover: { for: key, photo: found.get(it.id) ?? null } };
       }));
