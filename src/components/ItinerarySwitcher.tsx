@@ -1,10 +1,10 @@
 import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
-import { Loader2, MessageSquare } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import type { ItineraryVariant } from "@/pages/Index";
 import { TripPhoto } from "@/components/TripPhoto";
 import { momentsFor, variantCover, variantPlace } from "@/lib/tripPictures";
-import { AddOptionCard, FindingOptionCard, PassOptionButton, type PassAction } from "@/components/TripOptionControls";
+import { FindingOptionCard, PassOptionButton, type PassAction } from "@/components/TripOptionControls";
 
 interface ItinerarySwitcherProps {
   variants: ItineraryVariant[];
@@ -17,8 +17,6 @@ interface ItinerarySwitcherProps {
   // viewer gets neither). Passing on one: swap it, remove it, or keep it
   // with a note for when it is written.
   onPass?: (index: number, action: PassAction, reason: string) => void;
-  // Ask for one more option; absent when there is no room for another.
-  onAdd?: (ask: string) => void;
   // Options being swapped for new ones, by id: their card holds the place.
   replacing?: Record<string, boolean>;
   // New options being found, each shown as a placeholder card.
@@ -35,7 +33,6 @@ export function ItinerarySwitcher({
   loadingVariants,
   noneActive,
   onPass,
-  onAdd,
   replacing = {},
   adding = 0,
 }: ItinerarySwitcherProps) {
@@ -60,7 +57,7 @@ export function ItinerarySwitcher({
         const coverAlt = momentsFor(variant.structuredData)?.find(m => m.photo === cover)?.title ?? place;
 
         return (
-          <div key={variant.id} className="relative flex w-[72%] shrink-0 snap-start md:w-auto">
+          <div key={variant.id} className="group/option relative flex w-[72%] shrink-0 snap-start md:w-auto">
           <button
             onClick={() => onSelect(index)}
             aria-pressed={isActive}
@@ -95,9 +92,8 @@ export function ItinerarySwitcher({
               </span>
               {place && <span className="truncate text-[13px] text-muted-foreground">{place}</span>}
               {variant.note && !hasContent && (
-                <span className="mt-1 flex items-start gap-1.5 text-[13px] leading-snug text-foreground">
-                  <MessageSquare className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
-                  <span className="line-clamp-2"><span className="sr-only">Your note: </span>{variant.note}</span>
+                <span className="line-clamp-2 text-[13px] leading-snug text-foreground">
+                  <span className="sr-only">Your note: </span>“{variant.note}”
                 </span>
               )}
             </div>
@@ -115,7 +111,6 @@ export function ItinerarySwitcher({
         );
       })}
       {Array.from({ length: adding }, (_, i) => <FindingOptionCard key={`adding-${i}`} />)}
-      {onAdd && <AddOptionCard onAdd={onAdd} />}
     </div>
   );
 }

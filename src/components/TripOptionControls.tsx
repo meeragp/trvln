@@ -1,12 +1,23 @@
-import { useState } from "react";
-import { Loader2, Plus, X } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Loader2, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { composeReason, PASS_REASONS } from "@/lib/tripOptions";
 
 export type PassAction = "replace" | "remove" | "note";
+
+const POPOVER = "w-80 max-w-[calc(100vw-2rem)] rounded-2xl border-input bg-card p-4";
+
+// The form's option style (see TripInputForm's optionClass), a size down.
+const reasonClass = (on: boolean) => cn(
+  "min-h-9 rounded-xl border px-3 text-[13px] transition-colors",
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+  on ? "border-foreground bg-foreground text-background font-medium" : "border-input text-foreground hover:border-foreground",
+);
+
+const linkClass = "min-h-11 text-sm font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground";
 
 interface PassOptionButtonProps {
   name: string;
@@ -19,16 +30,18 @@ interface PassOptionButtonProps {
 }
 
 /**
- * The ✕ on a trip option's card. Opens a short "why not?" (optional), then
- * swaps the option for a new one steered by the answer, removes it, or, for
- * an option not written yet, keeps it and plans it with the answer in mind.
+ * The ✕ on a trip option's card. Asks why not, in one tap if they like (or
+ * in their words, behind "Something else"), then swaps the option for a new
+ * one steered by the answer, or removes it. What they type about an option
+ * not written yet can instead be kept as a note for when it is.
  */
 export function PassOptionButton({ name, unbuilt, canRemove, onPass, className }: PassOptionButtonProps) {
   const [open, setOpen] = useState(false);
   const [chips, setChips] = useState<string[]>([]);
+  const [writing, setWriting] = useState(false);
   const [text, setText] = useState("");
 
-  const reset = () => { setChips([]); setText(""); };
+  const reset = () => { setChips([]); setWriting(false); setText(""); };
   const finish = (action: PassAction) => {
     onPass(action, action === "note" ? text.trim() : composeReason(chips, text));
     setOpen(false);
@@ -43,87 +56,72 @@ export function PassOptionButton({ name, unbuilt, canRemove, onPass, className }
         <button
           type="button"
           aria-label={`Not feeling ${name}?`}
-          title="Not feeling this one?"
-          className={cn("flex h-11 w-11 items-center justify-center", className)}
+          className={cn(
+            "flex h-11 w-11 items-center justify-center transition-opacity",
+            // With a mouse, only on the card being looked at.
+            "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/option:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100",
+            className,
+          )}
         >
-          <span className="flex h-7 w-7 items-center justify-center rounded-full border border-input bg-card/95 text-foreground shadow-sm transition-colors hover:border-foreground">
+          <span className="flex h-7 w-7 items-center justify-center rounded-full border border-input bg-card text-foreground transition-colors hover:border-foreground">
             <X className="h-3.5 w-3.5" />
           </span>
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" collisionPadding={16} className="w-80 max-w-[calc(100vw-2rem)] space-y-3 rounded-2xl border-input bg-card p-4">
-        <div className="space-y-0.5">
-          <p className="text-[15px] font-medium text-foreground">Not feeling {name}?</p>
-          <p className="text-[13px] leading-snug text-muted-foreground">
-            Say why, if you like, and the next idea will steer clear of it.
-          </p>
+      <PopoverContent align="end" collisionPadding={16} className={cn(POPOVER, "space-y-3")}>
+        <p className="text-[15px] font-medium text-foreground">Not feeling {name}?</p>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Why not? (optional)">
+          {PASS_REASONS.map(chip => (
+            <button key={chip} type="button" aria-pressed={chips.includes(chip)} onClick={() => toggle(chip)} className={reasonClass(chips.includes(chip))}>
+              {chip}
+            </button>
+          ))}
+          <button type="button" aria-pressed={writing} onClick={() => setWriting(w => !w)} className={reasonClass(writing)}>
+            Something else
+          </button>
         </div>
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Reasons">
-          {PASS_REASONS.map(chip => {
-            const on = chips.includes(chip);
-            return (
-              <button
-                key={chip}
-                type="button"
-                aria-pressed={on}
-                onClick={() => toggle(chip)}
-                className={cn(
-                  "min-h-9 rounded-full border px-3 text-[13px] transition-colors",
-                  on ? "border-foreground bg-foreground text-background" : "border-input text-foreground hover:border-foreground",
-                )}
-              >
-                {chip}
-              </button>
-            );
-          })}
-        </div>
-        <Textarea
-          value={text}
-          onChange={e => setText(e.target.value)}
-          maxLength={300}
-          rows={2}
-          aria-label="What's not right about it?"
-          placeholder={unbuilt ? "e.g. too cold that time of year, or less driving please" : "e.g. too cold that time of year"}
-          className="min-h-[64px] resize-none rounded-xl bg-card text-sm"
-        />
-        <div className="space-y-1.5">
-          <Button type="button" className="h-11 w-full" onClick={() => finish("replace")}>
-            Swap for a new option
-          </Button>
-          <div className="flex flex-wrap items-center justify-between gap-x-3">
-            {canRemove && (
-              <button
-                type="button"
-                onClick={() => finish("remove")}
-                className="min-h-11 text-sm font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground"
-              >
-                Just remove it
-              </button>
-            )}
-            {unbuilt && (
-              <button
-                type="button"
-                disabled={!text.trim()}
-                onClick={() => finish("note")}
-                title={text.trim() ? undefined : "Write what to change first"}
-                className="min-h-11 text-sm font-medium text-primary underline underline-offset-4 hover:text-foreground disabled:text-muted-foreground disabled:no-underline disabled:opacity-60"
-              >
-                Keep it, with that change
+        {writing && (
+          <div>
+            <Input
+              autoFocus
+              value={text}
+              onChange={e => setText(e.target.value)}
+              maxLength={300}
+              aria-label="In your words"
+              placeholder="In your words"
+              className="h-11 rounded-xl bg-card"
+              onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); finish("replace"); } }}
+            />
+            {unbuilt && text.trim() && (
+              <button type="button" onClick={() => finish("note")} className={cn(linkClass, "-mb-2 text-primary hover:text-foreground")}>
+                Keep it, with this change
               </button>
             )}
           </div>
+        )}
+        <div className="flex items-center gap-4">
+          <Button type="button" className="h-11 px-5" onClick={() => finish("replace")}>
+            Swap for another
+          </Button>
+          {canRemove && (
+            <button type="button" onClick={() => finish("remove")} className={linkClass}>
+              Remove
+            </button>
+          )}
         </div>
       </PopoverContent>
     </Popover>
   );
 }
 
-interface AddOptionCardProps {
+interface AddOptionProps {
   onAdd: (ask: string) => void;
+  // What opens it: a link in the sentence above the options.
+  children: ReactNode;
 }
 
-/** The last card in the row: asks for one more option, optionally saying what kind. */
-export function AddOptionCard({ onAdd }: AddOptionCardProps) {
+/** Asks for one more option, optionally saying what kind. */
+export function AddOption({ onAdd, children }: AddOptionProps) {
   const [open, setOpen] = useState(false);
   const [ask, setAsk] = useState("");
   const submit = () => {
@@ -133,35 +131,19 @@ export function AddOptionCard({ onAdd }: AddOptionCardProps) {
   };
   return (
     <Popover open={open} onOpenChange={o => { setOpen(o); if (!o) setAsk(""); }}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className="flex min-h-[10rem] w-[72%] shrink-0 snap-start flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-input px-4 py-4 text-center text-muted-foreground transition-colors hover:border-foreground hover:text-foreground md:min-h-[4.5rem] md:w-auto"
-        >
-          <Plus className="h-4 w-4" />
-          <span className="text-[15px] font-medium text-foreground">Add an option</span>
-          <span className="text-[13px]">Another way to do this trip</span>
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align="center" collisionPadding={16} className="w-80 max-w-[calc(100vw-2rem)] space-y-3 rounded-2xl border-input bg-card p-4">
-        <form className="space-y-3" onSubmit={e => { e.preventDefault(); submit(); }}>
-          <div className="space-y-0.5">
-            <p className="text-[15px] font-medium text-foreground">Add an option</p>
-            <p className="text-[13px] leading-snug text-muted-foreground">
-              Anything in particular? Leave it blank for a surprise.
-            </p>
-          </div>
-          <Textarea
+      <PopoverTrigger asChild>{children}</PopoverTrigger>
+      <PopoverContent align="start" collisionPadding={16} className={POPOVER}>
+        <form className="flex gap-2" onSubmit={e => { e.preventDefault(); submit(); }}>
+          <Input
+            autoFocus
             value={ask}
             onChange={e => setAsk(e.target.value)}
             maxLength={300}
-            rows={2}
-            aria-label="What should the new option be?"
-            placeholder="e.g. somewhere warm with beaches, or a shorter flight"
-            className="min-h-[64px] resize-none rounded-xl bg-card text-sm"
-            onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); } }}
+            aria-label="Anything in particular?"
+            placeholder="Anything in particular?"
+            className="h-11 min-w-0 flex-1 rounded-xl bg-card"
           />
-          <Button type="submit" className="h-11 w-full">Suggest one</Button>
+          <Button type="submit" className="h-11 px-5">Add</Button>
         </form>
       </PopoverContent>
     </Popover>

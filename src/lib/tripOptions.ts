@@ -17,8 +17,8 @@ export type PassedOption = {
 // Quick reasons offered beside the free text. Each reads as a preference
 // about the whole trip, which is how suggest-themes is told to read them.
 export const PASS_REASONS = [
-  "Wrong time of year",
-  "Too far to fly",
+  "Wrong season",
+  "Too far",
   "Over budget",
   "Been there",
   "Not our vibe",

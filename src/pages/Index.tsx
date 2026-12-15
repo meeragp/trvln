@@ -32,7 +32,7 @@ import { applyTripPictures, buildPicturesRequest, coverKey, coverOption, fetchTr
 import type { Json } from "@/integrations/supabase/types";
 import { tripWish, inspirationThumbs } from "@/lib/tripPrompt";
 import { TripWish } from "@/components/TripWish";
-import type { PassAction } from "@/components/TripOptionControls";
+import { AddOption, type PassAction } from "@/components/TripOptionControls";
 import { addPassed, currentOptions, MAX_OPTIONS, passedFrom, uniqueOptionId, withoutOption } from "@/lib/tripOptions";
 import {
   changedFields, fillFromReading, mergeReadings, readingTargets, syncNotePlaces,
@@ -1680,7 +1680,7 @@ const Index = () => {
     ...(preferencesRef.current.passedOptions ?? []).flatMap(p => (p.id ? [p.id] : [])),
   ]), []);
 
-  const suggestMoreOptions = useCallback(async (prefs: TripPreferences, ask: string): Promise<ItineraryVariant> => {
+  const suggestMoreOptions = useCallback(async (prefs: TripPreferences, ask: string, swap = false): Promise<ItineraryVariant> => {
     // The options they are keeping: not the ones they passed on, including
     // any other swap still in flight.
     const keep = itinerariesRef.current.filter(o => !discardedRef.current.has(o.id));
@@ -1688,7 +1688,7 @@ const Index = () => {
       method: "POST", headers: await getHeaders(),
       body: JSON.stringify({
         preferences: prefs,
-        more: { count: 1, current: currentOptions(keep), taken: [...usedOptionIds()].slice(-40), ask },
+        more: { count: 1, current: currentOptions(keep), taken: [...usedOptionIds()].slice(-40), ask, swap },
       }),
     });
     const data = await response.json().catch(() => ({}));
@@ -1749,7 +1749,7 @@ const Index = () => {
     const runId = runIdRef.current;
     setReplacingOptions(prev => ({ ...prev, [option.id]: true }));
     try {
-      const suggested = await suggestMoreOptions(prefs, "");
+      const suggested = await suggestMoreOptions(prefs, "", true);
       if (runIdRef.current !== runId) return;
       const at = itinerariesRef.current.findIndex(it => it.id === option.id);
       if (at < 0) return;
@@ -2025,6 +2025,15 @@ const Index = () => {
 
   const currentItinerary = itineraries[activeVariant];
 
+  // Asking for another option, from the sentence above the options.
+  const canAddOption = itineraries.length + addingOptions < MAX_OPTIONS;
+  const inlineLink = "font-medium text-primary underline underline-offset-4 hover:text-foreground transition-colors";
+  const addOptionLink = (label: string) => (
+    <AddOption onAdd={ask => { void handleAddOption(ask); }}>
+      <button type="button" className={inlineLink}>{label}</button>
+    </AddOption>
+  );
+
   // First name for the personalized greeting
   const firstName = firstNameOf(user);
 
@@ -2153,14 +2162,15 @@ const Index = () => {
                         {itineraries.length} ways to do this trip
                       </h1>
                       <p className="mt-0.5 text-sm text-muted-foreground">
-                        Pick one to see its plan, or{" "}
+                        Pick one to see its plan,{canAddOption ? " " : " or "}
                         <button
                           onClick={() => setComparing(c => !c)}
                           aria-pressed={comparing}
-                          className="font-medium text-primary underline underline-offset-4 hover:text-foreground transition-colors"
+                          className={inlineLink}
                         >
                           {comparing ? "go back to one trip" : "compare them side by side"}
                         </button>
+                        {canAddOption && <>, or {addOptionLink("add another")}</>}
                       </p>
                     </div>
                     {comparing && tripActions}
@@ -2173,10 +2183,12 @@ const Index = () => {
                   loadingVariants={loadingVariants}
                   noneActive={comparing && itineraries.length > 1}
                   onPass={(i, action, reason) => { void handlePassOption(i, action, reason); }}
-                  onAdd={itineraries.length + addingOptions < MAX_OPTIONS ? (ask) => { void handleAddOption(ask); } : undefined}
                   replacing={replacingOptions}
                   adding={addingOptions}
                 />
+                {itineraries.length === 1 && canAddOption && (
+                  <p className="text-sm">{addOptionLink("Add another option")}</p>
+                )}
               </div>
             )}
 
