@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import { supabase } from "@/lib/supabase";
+import { functionHeaders, supabase } from "@/lib/supabase";
 import { HomeLink } from "@/components/HomeLink";
 import { ChevronLeft, Trash2, Loader2, Bookmark, BookmarkCheck, MoreHorizontal } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
@@ -9,6 +9,7 @@ import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { TripPhoto } from "@/components/TripPhoto";
 import { MomentArt } from "@/components/MomentArt";
+import { cachedListCover, lookUpListCovers, readListCovers } from "@/lib/listCovers";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -87,9 +88,19 @@ export function SavedTripsList({ onBack, onHome, onOpen }: SavedTripsListProps) 
     let cancelled = false;
     void loadTrips().then(list => {
       if (cancelled) return;
-      setTrips(list);
-      setTab(defaultTab(list));
+      // A trip with no photo saved shows one found for it earlier in this
+      // browser, and the rest are looked up (see lib/listCovers.ts).
+      const cached = readListCovers();
+      const withCached = list.map(t => (t.photo ? t : { ...t, photo: cachedListCover(cached, t) }));
+      setTrips(withCached);
+      setTab(defaultTab(withCached));
       setLoading(false);
+      const missing = withCached.filter(t => !t.photo);
+      if (missing.length === 0) return;
+      void functionHeaders().then(headers => lookUpListCovers(missing, headers, photos => {
+        if (cancelled) return;
+        setTrips(prev => prev.map(t => (!t.photo && photos.has(t.id) ? { ...t, photo: photos.get(t.id)! } : t)));
+      }));
     });
     return () => { cancelled = true; };
   }, []);
