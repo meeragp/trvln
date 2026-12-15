@@ -9,7 +9,7 @@ const rows = [
     people: [{ name: "Ana", weighedIn: true }, { name: "Ben", weighedIn: false }],
   },
   {
-    id: "uyuni", title: "Uyuni, Bolivia · May", created_at: "2026-12-13T10:00:00Z",
+    id: "uyuni", title: "Uyuni, Bolivia · May", created_at: "2026-12-13T10:00:00Z", opened_at: "2026-12-15T09:00:00Z",
     saved: true, share_token: null, share_status: null, last_reply_at: null,
     themes: [{ name: "Uyuni Salt & Stars", emoji: "✨" }], people: [],
   },
@@ -53,7 +53,7 @@ describe("Your trips", () => {
     expect(screen.getByText(/1 of 2 weighed in/)).toBeInTheDocument();
   });
 
-  it("shows only shared trips under Shared, and unsaved ones as history under All", async () => {
+  it("shows only shared trips under Shared, and every trip under History, last opened first", async () => {
     renderList();
     await screen.findByRole("button", { name: "Queenstown, New Zealand" });
 
@@ -61,21 +61,20 @@ describe("Your trips", () => {
     expect(screen.getByRole("button", { name: "Queenstown, New Zealand" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Uyuni, Bolivia" })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: /All/ }));
-    const history = screen.getByRole("region", { name: /History/ });
-    expect(within(history).getByRole("button", { name: "Oaxaca, Mexico" })).toBeInTheDocument();
-    expect(within(history).queryByRole("button", { name: "Queenstown, New Zealand" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /History/ }));
+    const places = screen.getAllByRole("listitem").map(li => within(li).getAllByRole("button")[0].textContent);
+    expect(places).toEqual(["Uyuni, Bolivia", "Queenstown, New Zealand", "Oaxaca, Mexico"]);
   });
 
-  it("saves a trip from history, moving it up into Saved", async () => {
+  it("saves a trip from History, adding it to Saved", async () => {
     renderList();
     await screen.findByRole("button", { name: "Queenstown, New Zealand" });
-    fireEvent.click(screen.getByRole("tab", { name: /All/ }));
-    const history = screen.getByRole("region", { name: /History/ });
-    fireEvent.click(within(history).getByRole("button", { name: "Save trip" }));
+    fireEvent.click(screen.getByRole("tab", { name: /History/ }));
+    const oaxaca = screen.getByRole("button", { name: "Oaxaca, Mexico" }).closest("li")!;
+    fireEvent.click(within(oaxaca).getByRole("button", { name: "Save trip" }));
 
     await vi.waitFor(() => expect(update).toHaveBeenCalledWith("oaxaca", { saved: true }));
-    await vi.waitFor(() => expect(screen.queryByRole("region", { name: /History/ })).not.toBeInTheDocument());
-    expect(screen.getByRole("tab", { name: /Saved/ })).toHaveTextContent("3");
+    await vi.waitFor(() => expect(screen.getByRole("tab", { name: /Saved/ })).toHaveTextContent("3"));
+    expect(within(oaxaca).getByRole("button", { name: "Remove from saved" })).toBeInTheDocument();
   });
 });

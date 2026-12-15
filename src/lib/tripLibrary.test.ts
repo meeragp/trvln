@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { crewLine, defaultTab, lastOpened, namesList, normalizeTripRow, sectionsFor, splitTitle, tabCounts, tripPhoto, type TripSummary } from "./tripLibrary";
+import { crewLine, defaultTab, lastOpened, namesList, normalizeTripRow, tripsFor, splitTitle, tabCounts, tripPhoto, type TripSummary } from "./tripLibrary";
 import { coverKey } from "./tripPictures";
 
 const trip = (over: Partial<TripSummary>): TripSummary => ({
@@ -56,25 +56,26 @@ describe("normalizeTripRow", () => {
   });
 });
 
-describe("sectionsFor", () => {
-  const saved = trip({ id: "saved", saved: true });
-  const shared = trip({ id: "shared", shareStatus: "live" });
-  const both = trip({ id: "both", saved: true, shareStatus: "off" });
-  const history = trip({ id: "history" });
-  const all = [saved, shared, both, history];
+describe("tripsFor", () => {
+  const saved = trip({ id: "saved", saved: true, createdAt: "2026-12-01T00:00:00Z" });
+  const shared = trip({ id: "shared", shareStatus: "live", createdAt: "2026-12-02T00:00:00Z" });
+  const both = trip({ id: "both", saved: true, shareStatus: "off", createdAt: "2026-12-03T00:00:00Z", openedAt: "2026-12-14T00:00:00Z" });
+  const unkept = trip({ id: "unkept", createdAt: "2026-12-10T00:00:00Z" });
+  const all = [unkept, both, shared, saved];
 
-  it("splits each tab", () => {
-    expect(sectionsFor(all, "saved").main.map(t => t.id)).toEqual(["saved", "both"]);
-    expect(sectionsFor(all, "shared").main.map(t => t.id)).toEqual(["shared", "both"]);
-    const everything = sectionsFor(all, "all");
-    expect(everything.main.map(t => t.id)).toEqual(["saved", "shared", "both"]);
-    expect(everything.history.map(t => t.id)).toEqual(["history"]);
+  it("filters Saved and Shared", () => {
+    expect(tripsFor(all, "saved").map(t => t.id)).toEqual(["both", "saved"]);
+    expect(tripsFor(all, "shared").map(t => t.id)).toEqual(["both", "shared"]);
+  });
+
+  it("lists every trip in History, most recently opened first", () => {
+    expect(tripsFor(all, "history").map(t => t.id)).toEqual(["both", "unkept", "shared", "saved"]);
   });
 
   it("counts and picks a starting tab", () => {
-    expect(tabCounts(all)).toEqual({ saved: 2, shared: 2, all: 4 });
+    expect(tabCounts(all)).toEqual({ saved: 2, shared: 2, history: 4 });
     expect(defaultTab(all)).toBe("saved");
-    expect(defaultTab([history, shared])).toBe("all");
+    expect(defaultTab([unkept, shared])).toBe("history");
   });
 });
 
