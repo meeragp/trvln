@@ -23,6 +23,9 @@ export type Database = {
           preferences: Json
           created_at: string
           share_token: string | null
+          saved: boolean
+          batch_id: string | null
+          opened_at: string | null
         }
         Insert: {
           id?: string
@@ -32,6 +35,9 @@ export type Database = {
           preferences: Json
           created_at?: string
           share_token?: string | null
+          saved?: boolean
+          batch_id?: string | null
+          opened_at?: string | null
         }
         Update: {
           id?: string
@@ -41,6 +47,9 @@ export type Database = {
           preferences?: Json
           created_at?: string
           share_token?: string | null
+          saved?: boolean
+          batch_id?: string | null
+          opened_at?: string | null
         }
         Relationships: []
       }
@@ -192,6 +201,21 @@ export type Database = {
       get_shared_trip: {
         Args: { p_token: string }
         Returns: Json
+      }
+      list_my_trips: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          id: string
+          title: string
+          created_at: string
+          opened_at: string | null
+          saved: boolean
+          share_token: string | null
+          themes: Json
+          share_status: string | null
+          people: Json
+          last_reply_at: string | null
+        }[]
       }
     }
     Enums: {
