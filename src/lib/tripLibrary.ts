@@ -14,6 +14,7 @@ export interface TripPerson {
 export interface TripTheme {
   name: string;
   emoji: string;
+  tagline?: string;
 }
 
 export interface TripSummary {
@@ -94,7 +95,7 @@ export function normalizeTripRow(row: unknown): TripSummary | null {
     shareToken: typeof row.share_token === "string" ? row.share_token : null,
     themes: asArray(row.themes)
       .filter(isObject)
-      .map(t => ({ name: str(t.name), emoji: str(t.emoji) }))
+      .map(t => ({ name: str(t.name), emoji: str(t.emoji), ...(str(t.tagline) ? { tagline: str(t.tagline) } : {}) }))
       .filter(t => t.name),
     shareStatus: status,
     people: asArray(row.people)
