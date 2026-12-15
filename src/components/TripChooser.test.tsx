@@ -53,15 +53,15 @@ describe("trip chooser", () => {
     expect(screen.getByText("Backcountry trails in Canyonlands")).toBeInTheDocument();
   });
 
-  it("draws a travel day as its journey, and puts each day's effort in its header", () => {
+  it("draws a travel day as its journey, with its effort on its card", () => {
     render(<StructuredItinerary data={pictured()} />);
     fireEvent.click(screen.getByRole("button", { name: "Days (2)" }));
     const strip = screen.getByRole("button", { name: /^Day\s?1(?!\d)/ });
     expect(within(strip).getByText("Flights + 2h drive")).toBeInTheDocument();
     expect(within(strip).getByText("from Home")).toBeInTheDocument();
     expect(within(strip).getByText("Moab")).toBeInTheDocument();
-    // The open day's header says what the day asks.
-    expect(screen.getAllByText("Flights + 2h drive")).toHaveLength(2);
+    // Said once, on the card, not again in the open day's header.
+    expect(screen.getAllByText("Flights + 2h drive")).toHaveLength(1);
   });
 
   it("puts each trip's cover photo and place on its card", () => {

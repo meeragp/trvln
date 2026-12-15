@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import { StructuredItinerary } from "./StructuredItinerary";
 import { makeItinerary } from "@/test/fixtures/itinerary";
@@ -16,6 +16,8 @@ vi.mock("./DayMap", () => ({
     </div>
   ),
 }));
+
+afterEach(() => window.localStorage.clear());
 
 const openDays = () => fireEvent.click(screen.getByRole("button", { name: /^Days \(/ }));
 
@@ -65,15 +67,40 @@ describe("one-page day", () => {
     expect(screen.queryByText("Directions")).not.toBeInTheDocument();
   });
 
-  it("maps the pinned stops and says how many could not be placed", async () => {
+  it("maps the pinned stops, and marks a stop the map could not place", async () => {
     render(<StructuredItinerary data={withCoords()} />);
     openDays();
 
     const map = await screen.findByRole("region", { name: "Map of day 1: 5 stops in visit order" });
     expect(within(map).getAllByRole("button").map(b => b.textContent))
       .toEqual(["pin 1", "pin 2", "pin 3", "pin 4", "pin 5"]);
-    expect(screen.getByText("1 of 6 stops aren't on the map")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Stop 6, not on the map" })).toBeDisabled();
+  });
+
+  it("folds the map away, remembers it, and opens it again from a stop's number", async () => {
+    const { unmount } = render(<StructuredItinerary data={withCoords()} />);
+    openDays();
+    await screen.findByRole("region", { name: /^Map of day 1/ });
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide map" }));
+    expect(screen.queryByRole("region", { name: /^Map of day/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Map of 5 stops")).toBeInTheDocument();
+    // The day's stops are all still listed.
+    expect(screen.getByText("Arches scenic drive")).toBeInTheDocument();
+
+    // Hidden on the next day, and on the next visit.
+    fireEvent.click(screen.getByRole("button", { name: /^Day\s?2(?!\d)/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Day\s?1(?!\d)/ }));
+    expect(screen.queryByRole("region", { name: /^Map of day/ })).not.toBeInTheDocument();
+    unmount();
+    render(<StructuredItinerary data={withCoords()} />);
+    openDays();
+    expect(screen.queryByRole("region", { name: /^Map of day/ })).not.toBeInTheDocument();
+
+    // Asking to see a stop on the map opens it.
+    fireEvent.click(screen.getByRole("button", { name: "Stop 2, show on map" }));
+    expect(await screen.findByRole("region", { name: /^Map of day 1/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Hide map" })).toHaveAttribute("aria-expanded", "true");
   });
 
   it("links each pinned leg to directions, as a walk when it is short", async () => {
