@@ -34,6 +34,11 @@ type Tab = 'overview' | 'days' | 'bookings';
 const PERIOD_ICONS = { Morning: Sunrise, Afternoon: Sun, Evening: Moon };
 const MEAL_LABELS: Record<string, string> = { Morning: 'Breakfast', Afternoon: 'Lunch', Evening: 'Dinner' };
 
+const MAP_OPEN_KEY = 'trvln:day-map-open';
+const readMapOpen = (): boolean => {
+  try { return typeof window === 'undefined' || window.localStorage.getItem(MAP_OPEN_KEY) !== '0'; } catch { return true; }
+};
+
 const stopDomId = (key: string) => `stop-${key}`;
 const periodDomId = (dayIdx: number, periodIdx: number) => `day-${dayIdx}-period-${periodIdx}`;
 // How far down the page's own sticky bars reach (set by the results page).
@@ -164,6 +169,12 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
   const [activeTab, setActiveTab] = useState<Tab>('overview');
   const [activeDayIdx, setActiveDayIdx] = useState(0);
   const [activeStopKey, setActiveStopKey] = useState<ActivityKey | null>(null);
+  // The day map can be folded away; the choice holds across days and visits.
+  const [mapOpen, setMapOpen] = useState(readMapOpen);
+  const toggleMap = (open: boolean) => {
+    setMapOpen(open);
+    try { window.localStorage.setItem(MAP_OPEN_KEY, open ? '1' : '0'); } catch { /* private mode */ }
+  };
   const [currentPeriodIdx, setCurrentPeriodIdx] = useState(0);
   const [feedbacks, setFeedbacks] = useState<Record<ActivityKey, FeedbackState>>({});
   const [openComment, setOpenComment] = useState<ActivityKey | null>(null);
@@ -202,9 +213,9 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
 
   // Flights and stays have their own sections on the Bookings tab; the
   // checklist keeps only what they don't cover.
-  const flightsShown = !data.flights.skip && data.flights.options.length > 0;
+  const flightsShown = !!data.flights && !data.flights.skip && (data.flights.options?.length ?? 0) > 0;
   const reservations = useMemo(
-    () => reservationsToShow(data.bookingChecklist, data.accommodation, flightsShown),
+    () => reservationsToShow(data.bookingChecklist ?? [], data.accommodation ?? [], flightsShown),
     [data.bookingChecklist, data.accommodation, flightsShown],
   );
   const lockedCounts = data.access?.lockedBookingCounts;
@@ -383,7 +394,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
   const renderStopBadge = (stop: DayStop) => (
     <button
       type="button"
-      onClick={() => setActiveStopKey(stop.key)}
+      onClick={() => { setActiveStopKey(stop.key); if (!mapOpen) toggleMap(true); }}
       disabled={!stop.coords}
       title={stop.coords ? `Stop ${stop.number}: show on map` : `Stop ${stop.number}: not on the map`}
       aria-label={stop.coords ? `Stop ${stop.number}, show on map` : `Stop ${stop.number}, not on the map`}
@@ -976,23 +987,39 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
               time, shows the list alone rather than an empty map. */}
           {activeDay && !activeDay.locked && pinnedCount > 0 && (
             <div className="space-y-2">
-              <Suspense fallback={<div className="h-64 sm:h-80 w-full rounded-2xl bg-muted/30" />}>
-                <DayMap
-                  key={activeDayIdx}
-                  stops={dayStops}
-                  activeKey={activeStopKey}
-                  onSelect={handleSelectStop}
-                  label={`Map of day ${activeDay.dayNumber}: ${pinnedCount} stops in visit order`}
-                />
-              </Suspense>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-xs text-muted-foreground">
-                {activeDay.periods.map(period => (
-                  <span key={period.label} className="inline-flex items-center gap-1.5">
-                    <span aria-hidden="true" className={cn("w-2.5 h-2.5 rounded-full", `trv-stop-badge--${periodTone(period.label)}`)} />
-                    {period.label}
-                  </span>
-                ))}
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-1 text-xs text-muted-foreground">
+                {mapOpen ? (
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                    {activeDay.periods.map(period => (
+                      <span key={period.label} className="inline-flex items-center gap-1.5">
+                        <span aria-hidden="true" className={cn("w-2.5 h-2.5 rounded-full", `trv-stop-badge--${periodTone(period.label)}`)} />
+                        {period.label}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <span>Map of {pinnedCount} stop{pinnedCount === 1 ? '' : 's'}</span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => toggleMap(!mapOpen)}
+                  aria-expanded={mapOpen}
+                  className="inline-flex min-h-11 items-center text-sm font-medium text-primary underline underline-offset-4 hover:text-foreground"
+                >
+                  {mapOpen ? 'Hide map' : 'Show map'}
+                </button>
               </div>
+              {mapOpen && (
+                <Suspense fallback={<div className="h-64 sm:h-80 w-full rounded-2xl bg-muted/30" />}>
+                  <DayMap
+                    key={activeDayIdx}
+                    stops={dayStops}
+                    activeKey={activeStopKey}
+                    onSelect={handleSelectStop}
+                    label={`Map of day ${activeDay.dayNumber}: ${pinnedCount} stops in visit order`}
+                  />
+                </Suspense>
+              )}
             </div>
           )}
 
@@ -1075,8 +1102,11 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
       {/* ── Bookings: flights, stays, then everything else to reserve ── */}
       {activeTab === 'bookings' && (
         <div className="space-y-8">
+          {!flightsShown && data.accommodation.length === 0 && reservations.length === 0 && lockedReservations === 0 && (
+            <p className="text-sm text-muted-foreground text-center py-6">Nothing to book ahead for this trip.</p>
+          )}
           {/* Flights */}
-          {!data.flights.skip && data.flights.options.length > 0 && (
+          {flightsShown && (
             <div>
               <h4 className="text-base font-bold text-foreground mb-1">Flights</h4>
               {data.flights.context && (
