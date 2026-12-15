@@ -26,27 +26,30 @@ type SummaryState =
   | { status: "error" }
   | { status: "ready"; summary: CrewSummary };
 
-export function CrewFeedbackSheet({ open, onOpenChange, tripId, variantId, themeLabel, onPublished }: {
+export function CrewFeedbackSheet({ open, onOpenChange, tripId, variantId, themeLabel, themeLabels, onPublished }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   tripId: string;
   variantId: string;
   themeLabel: string;
+  /** Every theme of the trip by id ("🌿 Slow Lisbon"), for the crew's picks. */
+  themeLabels?: Record<string, string>;
   onPublished?: (published: Published) => void;
 }) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right" className="w-full overflow-y-auto p-0 sm:max-w-xl">
-        {open && <CrewFeedbackBody tripId={tripId} variantId={variantId} themeLabel={themeLabel} onPublished={onPublished} />}
+        {open && <CrewFeedbackBody tripId={tripId} variantId={variantId} themeLabel={themeLabel} themeLabels={themeLabels} onPublished={onPublished} />}
       </SheetContent>
     </Sheet>
   );
 }
 
-export function CrewFeedbackBody({ tripId, variantId, themeLabel, onPublished }: {
+export function CrewFeedbackBody({ tripId, variantId, themeLabel, themeLabels, onPublished }: {
   tripId: string;
   variantId: string;
   themeLabel: string;
+  themeLabels?: Record<string, string>;
   onPublished?: (published: Published) => void;
 }) {
   const [load, setLoad] = useState<Load>({ status: "loading" });
@@ -101,6 +104,9 @@ export function CrewFeedbackBody({ tripId, variantId, themeLabel, onPublished }:
           <VersionPicker data={load.data} onPick={v => { setJustPublished(null); setVersion(v); }} />
           {justPublished && <PublishedNote published={justPublished} />}
           <Counts counts={load.data.counts} />
+          {(load.data.picks?.length ?? 0) > 0 && (
+            <Picks picks={load.data.picks!} current={variantId} labels={themeLabels ?? {}} />
+          )}
           {!load.data.hasFeedback ? (
             <p className="rounded-2xl bg-accent px-5 py-4 text-base text-foreground">
               {justPublished
@@ -151,6 +157,42 @@ function Counts({ counts }: { counts: CrewFeedbackData["counts"] }) {
         </div>
       ))}
     </dl>
+  );
+}
+
+// Whole-trip links: which option each friend would pick, across every option,
+// most picked first, with the one this page is about marked.
+function Picks({ picks, current, labels }: {
+  picks: { variantId: string; names: string[] }[];
+  current: string;
+  labels: Record<string, string>;
+}) {
+  const sorted = [...picks].sort((a, b) => b.names.length - a.names.length);
+  const total = picks.reduce((n, p) => n + p.names.length, 0);
+  return (
+    <section aria-label="The crew's pick">
+      <SectionTitle>The crew's pick</SectionTitle>
+      <ul className="space-y-2">
+        {sorted.map(p => (
+          <li
+            key={p.variantId}
+            className={cn(
+              "rounded-2xl border px-4 py-3",
+              p.variantId === current ? "border-foreground bg-card" : "border-border",
+            )}
+          >
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="truncate text-sm font-semibold text-foreground">
+                {labels[p.variantId] ?? "An option no longer in this trip"}
+                {p.variantId === current && <span className="ml-1.5 font-normal text-muted-foreground">(this one)</span>}
+              </span>
+              <span className="shrink-0 text-sm font-semibold text-foreground">{p.names.length} of {total}</span>
+            </div>
+            <p className="mt-0.5 text-xs text-muted-foreground">{p.names.join(", ")}</p>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

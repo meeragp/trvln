@@ -25,24 +25,30 @@ const supabaseAdmin = createClient(
 
 const Token = z.string().regex(/^[0-9a-f]{32}$/);
 
+// Which option a call is about: whole-trip links carry several (see tripLink.ts).
+const VariantId = z.string().min(1).max(100);
+const On = { token: Token, variantId: VariantId.optional() };
+
 const RequestSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("view"), token: Token, version: z.number().int().min(1).max(10_000).optional() }),
-  z.object({ action: z.literal("join"), token: Token, name: z.string().max(200) }),
+  z.object({ action: z.literal("view"), ...On, version: z.number().int().min(1).max(10_000).optional() }),
+  z.object({ action: z.literal("join"), ...On, name: z.string().max(200) }),
   z.object({ action: z.literal("preview"), token: Token }),
   // Feedback: values are checked against the plan in the handler; here only shape and size.
-  z.object({ action: z.literal("overall"), token: Token, sentiment: z.string().max(40), note: z.string().max(2000).nullable().optional() }),
-  z.object({ action: z.literal("vibes"), token: Token, vibes: z.record(z.string().max(40), z.string().max(40)) }),
+  z.object({ action: z.literal("overall"), ...On, sentiment: z.string().max(40), note: z.string().max(2000).nullable().optional() }),
+  z.object({ action: z.literal("vibes"), ...On, vibes: z.record(z.string().max(40), z.string().max(40)) }),
   z.object({
-    action: z.literal("react"), token: Token, stopId: z.string().max(40), reaction: z.string().max(40).nullable(),
+    action: z.literal("react"), ...On, stopId: z.string().max(40), reaction: z.string().max(40).nullable(),
     reasons: z.array(z.string().max(40)).max(10).optional(), note: z.string().max(2000).nullable().optional(),
   }),
   // Ideas: anything pasted (a link, a sentence with a link, a place's name); read in the handler.
   z.object({
-    action: z.literal("idea"), token: Token, text: z.string().max(IDEA_TEXT_MAX * 4),
+    action: z.literal("idea"), ...On, text: z.string().max(IDEA_TEXT_MAX * 4),
     note: z.string().max(IDEA_NOTE_MAX * 4).nullable().optional(), stopId: z.string().max(40).nullable().optional(),
   }),
-  z.object({ action: z.literal("idea_remove"), token: Token, ideaId: z.string().uuid() }),
-  z.object({ action: z.literal("ideas"), token: Token }),
+  z.object({ action: z.literal("idea_remove"), ...On, ideaId: z.string().uuid() }),
+  z.object({ action: z.literal("ideas"), ...On }),
+  // Which option this friend would pick (whole-trip links); null takes it back.
+  z.object({ action: z.literal("pick"), token: Token, variantId: VariantId.nullable() }),
 ]);
 
 // Reading an idea (a video, a page, a model call) outlives the response: the

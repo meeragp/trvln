@@ -61,13 +61,17 @@ async function load(deps: OrganizerFeedbackDeps, userId: string | null, input: O
   const shown = version === undefined ? current : versions.find(v => v.version_number === version);
   if (!shown) return { error: fail(404, "version_not_found") };
 
-  const [participants, feedback, opens, link, ideaRows] = await Promise.all([
+  const [participants, feedback, opens, themeLink, tripLink, ideaRows, pickRows] = await Promise.all([
     deps.store.listParticipants(trip.id),
     deps.store.listVersionFeedback(shown.id),
     deps.store.listLinkOpens(trip.id),
     deps.store.getLiveLink(trip.id, input.variantId),
+    deps.store.getLiveLink(trip.id, null),
     deps.store.listVersionIdeas(shown.id),
+    deps.store.listPicks(trip.id),
   ]);
+  // The theme may have been shared on its own, as part of the whole trip, or both.
+  const link = themeLink ?? tripLink;
   const stops = listStops(shown.itinerary);
 
   // Everyone with something on this version, then everyone else who joined,
@@ -87,7 +91,18 @@ async function load(deps: OrganizerFeedbackDeps, userId: string | null, input: O
   const openedDevices = new Set(themeOpens.map(o => o.properties?.device).filter(d => typeof d === "string"));
   const openedBy = new Set(themeOpens.map(o => o.participant_id).filter((x): x is string => !!x));
 
-  return { trip, versions, current, shown, people, stops, link, openedDevices, openedBy, ideaRows };
+  // Which option each friend would pick (whole-trip links), by name, for
+  // every option of the trip: the organizer weighs this theme against the rest.
+  const nameOf = new Map(participants.map(p => [p.id, p.display_name]));
+  const picks: { variantId: string; names: string[] }[] = [];
+  for (const r of pickRows) {
+    const name = nameOf.get(r.participant_id);
+    if (!name) continue;
+    const entry = picks.find(p => p.variantId === r.variant_id) ?? picks[picks.push({ variantId: r.variant_id, names: [] }) - 1];
+    entry.names.push(name);
+  }
+
+  return { trip, versions, current, shown, people, stops, link, openedDevices, openedBy, ideaRows, picks };
 }
 
 type Loaded = Exclude<Awaited<ReturnType<typeof load>>, { error: HandlerResult }>;
@@ -214,7 +229,7 @@ export async function handleOrganizerFeedback(
     if ("error" in again) return again.error!;
     loaded = again;
   }
-  const { trip, versions, current, shown, people, stops, link, openedDevices, openedBy, ideaRows } = loaded;
+  const { trip, versions, current, shown, people, stops, link, openedDevices, openedBy, ideaRows, picks } = loaded;
   const withFeedback = people.filter(hasAnything);
   const fingerprint = await feedbackFingerprint(withFeedback);
 
@@ -287,6 +302,8 @@ export async function handleOrganizerFeedback(
       })),
       tallies: tallies(loaded),
       ideas: ideaRows.map(r => ideaView(r, people, stops)),
+      // Who would pick which option, when friends compared the whole trip.
+      picks,
       summary: cached ?? null,
       hasFeedback: withFeedback.length > 0,
       proposal: pending?.status === "pending" ? proposalView(pending, withFeedback, stops) : null,

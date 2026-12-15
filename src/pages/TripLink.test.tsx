@@ -298,3 +298,100 @@ describe("feedback link page", () => {
     expect((await screen.findAllByText("LX Factory")).length).toBeGreaterThan(0);
   });
 });
+
+describe("whole-trip link page", () => {
+  const tripHeader = { ...header, optionCount: 3 };
+  const opts = (active: string, myPick: string | null = null) => ({
+    active,
+    myPick,
+    list: [
+      { id: "slow", name: "Slow Lisbon", emoji: "🌿", tagline: "Long lunches", versionNumber: 1, itinerary: withIds(), weighedIn: false },
+      { id: "night", name: "Lisbon After Dark", emoji: "🌙", tagline: null, versionNumber: 1, itinerary: withIds(), weighedIn: true },
+      { id: "sea", name: "Coast & Sintra", emoji: "🌊", tagline: null, versionNumber: 1, itinerary: withIds(), weighedIn: false },
+    ],
+  });
+  const tripView = (active = "slow", myPick: string | null = null) => ({
+    ...view({ name: "Sam" }),
+    trip: { ...tripHeader, preferences: {} },
+    options: opts(active, myPick),
+  });
+
+  it("before joining, says how many options there are and how comparing works", async () => {
+    respond = () => ({ status: 200, body: { ...gated(), trip: tripHeader } });
+    renderAt(`/t/${TOKEN}`);
+    expect(await screen.findByText("Mar 3 – 9, 2027 · 3 ways to do it")).toBeInTheDocument();
+    expect(screen.getByText("Compare the options")).toBeInTheDocument();
+    expect(screen.getByText("Pick your favorite")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /See the options/ })).toBeInTheDocument();
+  });
+
+  it("shows every option, which you've weighed in on, and asks about the open one by name", async () => {
+    respond = () => ({ status: 200, body: tripView() });
+    renderAt(`/t/${TOKEN}`);
+    expect(await screen.findByRole("heading", { name: "3 ways to do this trip" })).toBeInTheDocument();
+    for (const name of ["Slow Lisbon", "Lisbon After Dark", "Coast & Sintra"]) {
+      expect(screen.getAllByText(name).length).toBeGreaterThan(0);
+    }
+    expect(screen.getByText("✓ Take sent")).toBeInTheDocument();
+    expect(screen.getByText("Option 1 of 3")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "How's 🌿 Slow Lisbon looking?" })).toBeInTheDocument();
+  });
+
+  it("feedback names the open option", async () => {
+    respond = call => call.body.action === "overall"
+      ? { status: 200, body: noFeedback() }
+      : { status: 200, body: tripView() };
+    renderAt(`/t/${TOKEN}`);
+    await screen.findByRole("heading", { name: "How's 🌿 Slow Lisbon looking?" });
+    fireEvent.click(screen.getAllByRole("radio")[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Send my take" }));
+    await waitFor(() => expect(calls.some(c => c.body.action === "overall")).toBe(true));
+    expect(calls.find(c => c.body.action === "overall")!.body).toMatchObject({ token: TOKEN, variantId: "slow" });
+  });
+
+  it("opens another option from its card, or with Next at the end of the plan", async () => {
+    respond = call => ({ status: 200, body: tripView((call.body.variantId as string) ?? "slow") });
+    renderAt(`/t/${TOKEN}`);
+    await screen.findByText("Option 1 of 3");
+    fireEvent.click(screen.getByRole("button", { name: /Coast & Sintra/ }));
+    expect(await screen.findByText("Option 3 of 3")).toBeInTheDocument();
+    expect(calls.at(-1)!.body).toEqual({ action: "view", token: TOKEN, variantId: "sea" });
+
+    fireEvent.click(screen.getByRole("button", { name: /Next: 🌿 Slow Lisbon/ }));
+    expect(await screen.findByText("Option 1 of 3")).toBeInTheDocument();
+  });
+
+  it("picks the open option, and takes the pick back", async () => {
+    respond = call => call.body.action === "pick"
+      ? { status: 200, body: { myPick: call.body.variantId } }
+      : { status: 200, body: tripView() };
+    renderAt(`/t/${TOKEN}`);
+    fireEvent.click(await screen.findByRole("button", { name: "I'd pick this one" }));
+    expect(await screen.findByRole("button", { name: "Your pick" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText(/★ Your pick/)).toBeInTheDocument();
+    expect(calls.at(-1)!.body).toEqual({ action: "pick", token: TOKEN, variantId: "slow" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Your pick" }));
+    expect(await screen.findByRole("button", { name: "I'd pick this one" })).toBeInTheDocument();
+    expect(calls.at(-1)!.body).toEqual({ action: "pick", token: TOKEN, variantId: null });
+  });
+
+  it("puts a failed pick back", async () => {
+    respond = call => call.body.action === "pick" ? { status: 500, body: {} } : { status: 200, body: tripView("slow", "night") };
+    renderAt(`/t/${TOKEN}`);
+    fireEvent.click(await screen.findByRole("button", { name: "Pick this one instead" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("That didn't save");
+    expect(screen.getByRole("button", { name: "Pick this one instead" })).toBeInTheDocument();
+  });
+
+  it("compares the options side by side and opens one from there", async () => {
+    respond = call => ({ status: 200, body: tripView((call.body.variantId as string) ?? "slow") });
+    renderAt(`/t/${TOKEN}`);
+    fireEvent.click(await screen.findByRole("button", { name: "Compare side by side" }));
+    const opens = screen.getAllByRole("button", { name: "Open this trip" });
+    expect(opens).toHaveLength(3);
+    fireEvent.click(opens[1]);
+    expect(await screen.findByText("Option 2 of 3")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open this trip" })).not.toBeInTheDocument();
+  });
+});
