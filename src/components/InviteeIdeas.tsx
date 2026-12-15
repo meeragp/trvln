@@ -34,7 +34,7 @@ export function useIdeaPolling(link: LinkTarget, ideas: MyIdea[], onIdeas: (idea
     const timer = window.setTimeout(async () => {
       polls.current++;
       try {
-        latest.current((await myIdeas(link)).ideas);
+        latest.current((await myIdeas(target.current)).ideas);
       } catch {
         /* try again on the next tick */
       }

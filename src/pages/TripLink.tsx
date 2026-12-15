@@ -160,7 +160,8 @@ export default function TripLink() {
     setComparing(false);
     setVersion(undefined);
     setOptionId(id);
-    optionTop.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    // After the side-by-side view (if open) has collapsed, or the header moves.
+    requestAnimationFrame(() => optionTop.current?.scrollIntoView?.({ behavior: "smooth", block: "start" }));
   };
   const setOptions = (update: (o: LinkOptions) => LinkOptions) =>
     setState(s => (s.status === "ready" && s.view.options ? { ...s, view: { ...s.view, options: update(s.view.options) } } : s));

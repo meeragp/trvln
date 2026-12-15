@@ -20,6 +20,8 @@ export type PreviewHeader = {
   dates: string | null;
   organizerName: string | null;
   hasCover: boolean;
+  /** A whole-trip link: how many options it carries. */
+  optionCount?: number;
 };
 
 export type PreviewMeta = {
@@ -35,10 +37,14 @@ export function previewMeta(
   opts: { pageUrl: string; coverUrl: string; fallbackImage: string },
 ): PreviewMeta {
   const title = header ? (header.dates ? `${header.title} · ${header.dates}` : header.title) : "A trip on Travellin'";
-  const ask = header?.organizerName ? `${header.organizerName} wants your take.` : "Your crew wants your take.";
+  const who = header?.organizerName ?? "Your crew";
+  const options = header?.optionCount && header.optionCount > 1 ? header.optionCount : 0;
+  const description = options
+    ? `${who} wants your take on ${options} ways to do it. Tap to compare them and pick a favorite. No account needed.`
+    : `${who} wants your take. Tap to see the plan and weigh in. No account needed.`;
   return {
     title,
-    description: `${ask} Tap to see the plan and weigh in. No account needed.`,
+    description,
     url: opts.pageUrl,
     image: header?.hasCover ? opts.coverUrl : opts.fallbackImage,
     largeImage: !!header?.hasCover,

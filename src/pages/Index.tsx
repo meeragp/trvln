@@ -11,10 +11,10 @@ import { AuthModal } from "@/components/AuthModal";
 import { UserMenu } from "@/components/UserMenu";
 import { HomeLink } from "@/components/HomeLink";
 import { SavedTripsList } from "@/components/SavedTripsList";
-import { ShareDialog } from "@/components/ShareDialog";
+import { ShareDialog, type ShareScope } from "@/components/ShareDialog";
 import { shareableVariants } from "@/lib/share";
 import { recordTripRow, saveTripRow, setTripSaved, syncTripRow } from "@/lib/tripRows";
-import { crewFeedback, feedbackUrlFor, shareTheme, unshareTheme } from "@/lib/groupFeedback";
+import { crewFeedback, feedbackUrlFor, shareTheme, shareWholeTrip, unshareTheme, unshareWholeTrip } from "@/lib/groupFeedback";
 import { CrewFeedbackSheet } from "@/components/CrewFeedback";
 import { ensureStopIds } from "@/lib/stopIds";
 import { supabase, functionHeaders } from "@/lib/supabase";
@@ -427,10 +427,13 @@ const Index = () => {
     savedTripIdRef.current = id;
     setTripRowId(id);
   }, []);
-  // The theme on screen's feedback link (/t/<token>), once Share has made or
-  // fetched it. One link per theme; switching themes drops it until the next
-  // Share.
-  const [share, setShare] = useState<{ variantId: string; token: string; organizerName: string | null } | null>(null);
+  // The feedback link (/t/<token>) Share made or fetched: the theme on
+  // screen's own (switching themes drops it until the next Share), or the
+  // whole trip's, which carries every written-out theme.
+  const [share, setShare] = useState<{ scope: ShareScope; variantId: string | null; token: string; organizerName: string | null } | null>(null);
+  // What the dialog shares, and whether it's still asking.
+  const [shareScope, setShareScope] = useState<ShareScope>("theme");
+  const [shareStep, setShareStep] = useState<"choose" | "link">("link");
   // A link made by the old Share (/trip/<token>: every theme, live). It still
   // works for whoever has it, so the sync below keeps its saved row current.
   const [shareToken, setShareToken] = useState<string | null>(null);
@@ -863,41 +866,63 @@ const Index = () => {
   }, [setTripRow]);
 
   // ── Share trip ─────────────────────────────────────────────────────────────
-  // Share gets the crew's take on the theme on screen: share-trip snapshots it
-  // as v1 (first time only) and returns its own link. The snapshot is taken
-  // from the saved row, so sharing saves first — always, so the row holds
-  // what's on screen now. Every stop gets a stable id before that save, since
-  // friends' reactions and later revisions point at them.
+  // Share gets the crew's take on the theme on screen, or on every written-out
+  // theme at once (scope "trip"): share-trip snapshots each as v1 (first time
+  // only) and returns the link. The snapshot is taken from the saved row, so
+  // sharing saves first — always, so the row holds what's on screen now. Every
+  // stop gets a stable id before that save, since friends' reactions and later
+  // revisions point at them.
   const startShare = useCallback(async (
     currentUser: User,
     currentItineraries: ItineraryVariant[],
     currentPrefs: TripPreferences,
     loading: Record<string, boolean> = {},
     variantId?: string,
+    scope: ShareScope = "theme",
   ) => {
-    const target = currentItineraries.find(v => v.id === variantId) ?? currentItineraries[0];
-    if (!target?.structuredData || loading[target.id]) {
-      toast({ title: "Not ready to share yet", description: "This theme is still being written" });
+    const ready = (v: ItineraryVariant | undefined): v is ItineraryVariant & { structuredData: ItineraryData } =>
+      !!v?.structuredData && !loading[v.id];
+    const targets = scope === "trip"
+      ? currentItineraries.filter(ready)
+      : [currentItineraries.find(v => v.id === variantId) ?? currentItineraries[0]].filter(ready);
+    if (!targets.length) {
+      toast({ title: "Not ready to share yet", description: scope === "trip" ? "No trip option is written yet" : "This theme is still being written" });
       return;
     }
     setShare(null);
+    setShareScope(scope);
+    setShareStep("link");
     setShowShareDialog(true);
 
-    const { data: withIds, minted } = ensureStopIds(target.structuredData);
-    const adopt = (from: ItineraryData, to: ItineraryData) => setItineraries(prev =>
-      prev.map(v => (v.id === target.id && v.structuredData === from ? { ...v, structuredData: to } : v)));
-    const itins = minted
-      ? currentItineraries.map(v => (v.id === target.id ? { ...v, structuredData: withIds } : v))
-      : currentItineraries;
-    if (minted) adopt(target.structuredData, withIds);
+    // Adopt ids into the screen's copy, only where the theme hasn't moved on.
+    const adopt = (id: string, from: ItineraryData, to: ItineraryData) => setItineraries(prev =>
+      prev.map(v => (v.id === id && v.structuredData === from ? { ...v, structuredData: to } : v)));
+    const withIds = new Map(targets.map(t => [t.id, { from: t.structuredData, ...ensureStopIds(t.structuredData) }]));
+    const itins = currentItineraries.map(v => {
+      const w = withIds.get(v.id);
+      return w?.minted ? { ...v, structuredData: w.data } : v;
+    });
+    for (const [id, w] of withIds) if (w.minted) adopt(id, w.from, w.data);
 
     const variants = shareableVariants(itins, loading, lastSharedRef.current?.variants);
     const tripId = await performSave(currentUser, variants, currentPrefs, { quiet: true });
     if (!tripId) { setShowShareDialog(false); return; }
+    const sent = (id: string) => withIds.get(id)?.data;
     try {
-      const result = await shareTheme(tripId, target.id, firstNameOf(currentUser) || null);
-      if (result.itinerary) adopt(withIds, result.itinerary);
-      setShare({ variantId: target.id, token: result.token, organizerName: result.organizerName });
+      if (scope === "trip") {
+        const result = await shareWholeTrip(tripId, firstNameOf(currentUser) || null);
+        for (const [id, data] of Object.entries(result.itineraries ?? {})) {
+          const before = sent(id);
+          if (before) adopt(id, before, data);
+        }
+        setShare({ scope, variantId: null, token: result.token, organizerName: result.organizerName });
+      } else {
+        const target = targets[0];
+        const result = await shareTheme(tripId, target.id, firstNameOf(currentUser) || null);
+        const before = sent(target.id);
+        if (result.itinerary && before) adopt(target.id, before, result.itinerary);
+        setShare({ scope, variantId: target.id, token: result.token, organizerName: result.organizerName });
+      }
     } catch {
       setShowShareDialog(false);
       toast({ title: "Couldn't create a link", description: "Please try again", variant: "destructive" });
@@ -907,15 +932,19 @@ const Index = () => {
   const handleOrganizerNameChange = useCallback(async (name: string) => {
     const tripId = savedTripIdRef.current;
     if (!tripId || !share) return;
-    const result = await shareTheme(tripId, share.variantId, name);
-    setShare({ variantId: share.variantId, token: result.token, organizerName: result.organizerName });
+    const result = share.variantId === null
+      ? await shareWholeTrip(tripId, name)
+      : await shareTheme(tripId, share.variantId, name);
+    setShare({ ...share, token: result.token, organizerName: result.organizerName });
   }, [share]);
 
   const handleStopSharing = useCallback(async () => {
     const tripId = savedTripIdRef.current;
     if (!tripId || !share) return;
-    // Also turns off the old all-themes link, if the trip had one.
-    await unshareTheme(tripId, share.variantId);
+    // Also turns off the old all-themes link, if the trip had one. A theme's
+    // link and the whole trip's are separate: stopping one leaves the other.
+    if (share.variantId === null) await unshareWholeTrip(tripId);
+    else await unshareTheme(tripId, share.variantId);
     setShare(null);
     lastSharedRef.current = null;
     setShareToken(null);
@@ -956,7 +985,7 @@ const Index = () => {
 
     if (raw) {
       try {
-        const { itineraries: savedItins, preferences: savedPrefs, share, shareVariantId } = JSON.parse(raw);
+        const { itineraries: savedItins, preferences: savedPrefs, share, shareVariantId, shareScope: queuedScope } = JSON.parse(raw);
         if (Array.isArray(savedItins) && savedItins.length > 0) {
           setItineraries(savedItins);
           if (savedPrefs) setPreferences(savedPrefs);
@@ -966,7 +995,10 @@ const Index = () => {
           setActiveVariant(Math.max(sharedIdx, 0));
           setView('results');
           // A queued share saves on its own way through.
-          if (share) void startShare(user, savedItins, savedPrefs, {}, typeof shareVariantId === "string" ? shareVariantId : undefined);
+          if (share) {
+            void startShare(user, savedItins, savedPrefs, {}, typeof shareVariantId === "string" ? shareVariantId : undefined,
+              queuedScope === "trip" ? "trip" : "theme");
+          }
           else performSave(user, savedItins, savedPrefs);
           return;
         }
@@ -1009,16 +1041,17 @@ const Index = () => {
     performSave(user, itineraries, preferences);
   }, [user, itineraries, preferences, isSaved, isSaving, performSave]);
 
-  const handleShareTrip = useCallback(() => {
+  const beginShare = useCallback((scope: ShareScope) => {
     if (isSaving) return;
     if (!user) {
+      setShowShareDialog(false);
       // Sharing needs a saved trip, and saving needs an account: queue the
       // share like a save, flagged so the link opens once sign-in returns.
       try {
         // A style mid-stream won't survive the sign-in redirect; queue only finished ones.
         const finished = shareableVariants(itineraries, loadingVariants, null);
         localStorage.setItem(PENDING_SAVE_KEY, JSON.stringify({
-          itineraries: finished, preferences, share: true, shareVariantId: itineraries[activeVariant]?.id,
+          itineraries: finished, preferences, share: true, shareVariantId: itineraries[activeVariant]?.id, shareScope: scope,
         }));
         localStorage.removeItem(PENDING_SIGNIN_DEST_KEY);
         clearPendingCheckout();
@@ -1028,8 +1061,22 @@ const Index = () => {
       setShowAuthModal(true);
       return;
     }
-    void startShare(user, itineraries, preferences, loadingVariants, itineraries[activeVariant]?.id);
+    void startShare(user, itineraries, preferences, loadingVariants, itineraries[activeVariant]?.id, scope);
   }, [user, itineraries, preferences, loadingVariants, isSaving, startShare, activeVariant]);
+
+  // Share from the options side by side shares them all. From one open theme
+  // of several it asks first: all of them, or just this one.
+  const handleShareTrip = useCallback(() => {
+    if (isSaving) return;
+    if (comparing && itineraries.length > 1) { beginShare("trip"); return; }
+    if (itineraries.length > 1) {
+      setShare(null);
+      setShareStep("choose");
+      setShowShareDialog(true);
+      return;
+    }
+    beginShare("theme");
+  }, [isSaving, comparing, itineraries.length, beginShare]);
 
   // Open the saved-trips list, prompting sign-in first when logged out. Signing
   // in from here should land on the list — never trigger a save the user may
@@ -1450,14 +1497,20 @@ const Index = () => {
     })();
   }, [itineraries, preferences.cities, getHeaders]);
 
-  // The theme on screen is ready to share: written out, and not still going.
+  // What can be shared: the theme on screen once it's written out and not
+  // still going, and the whole trip once any theme is.
   const shareCandidate = itineraries[activeVariant];
-  const canShare = !!shareCandidate?.structuredData && !loadingVariants[shareCandidate.id];
+  const isReady = (v: ItineraryVariant | undefined) => !!v?.structuredData && !loadingVariants[v.id];
+  const themeReady = isReady(shareCandidate);
+  const readyCount = itineraries.filter(isReady).length;
+  const canShare = comparing && itineraries.length > 1 ? readyCount > 0
+    : itineraries.length > 1 ? themeReady || readyCount > 0
+    : themeReady;
 
-  // A link belongs to one theme: on switching themes, the next Share fetches
-  // (or makes) that theme's link instead.
+  // A theme's link belongs to that theme: on switching themes, the next Share
+  // fetches (or makes) that theme's link instead.
   useEffect(() => {
-    if (share && itineraries[activeVariant]?.id !== share.variantId) setShare(null);
+    if (share?.scope === "theme" && itineraries[activeVariant]?.id !== share.variantId) setShare(null);
   }, [share, itineraries, activeVariant]);
 
   // Whether the theme on screen has been shared, and how many have weighed
@@ -2072,6 +2125,7 @@ const Index = () => {
             tripId={crew.tripId}
             variantId={crew.variantId}
             themeLabel={(() => { const v = itineraries.find(it => it.id === crew.variantId); return v ? `${v.emoji} ${v.name}` : ""; })()}
+            themeLabels={Object.fromEntries(itineraries.map(it => [it.id, `${it.emoji} ${it.name}`.trim()]))}
             // The server already saved the new version as this theme's plan;
             // show it here too, so a later save doesn't put the old one back.
             onPublished={p => setItineraries(prev => prev.map(it =>
@@ -2081,11 +2135,19 @@ const Index = () => {
         <ShareDialog
           open={showShareDialog}
           onOpenChange={setShowShareDialog}
+          step={shareStep}
+          scope={shareScope}
+          onChoose={beginShare}
           url={share ? feedbackUrlFor(share.token) : null}
           themeLabel={shareCandidate ? `${shareCandidate.emoji} ${shareCandidate.name}`.trim() : "this trip"}
+          themeReady={themeReady}
+          themeCount={itineraries.length}
+          readyCount={readyCount}
           organizerName={share?.organizerName ?? firstName}
           onOrganizerNameChange={handleOrganizerNameChange}
-          hasLockedContent={!!shareCandidate?.structuredData?.access}
+          hasLockedContent={shareScope === "trip"
+            ? itineraries.some(v => isReady(v) && !!v.structuredData?.access)
+            : !!shareCandidate?.structuredData?.access}
           onStopSharing={handleStopSharing}
         />
         <UnlockDialog
