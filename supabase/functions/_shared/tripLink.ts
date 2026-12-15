@@ -80,7 +80,7 @@ const published = (versions: TripVersionRow[]) =>
   versions.filter(v => v.status === "published" || v.status === "locked");
 
 /** What a published changelog may show: the change and its count-based reason, nothing else. */
-const publicChangelog = (changelog: unknown) =>
+export const publicChangelog = (changelog: unknown) =>
   Array.isArray(changelog)
     ? changelog
       .filter((c): c is Record<string, unknown> => typeof c === "object" && c !== null)

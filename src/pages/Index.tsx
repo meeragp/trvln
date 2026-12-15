@@ -15,7 +15,7 @@ import { ShareDialog, type ShareScope } from "@/components/ShareDialog";
 import { shareableVariants } from "@/lib/share";
 import { recordTripRow, saveTripRow, setTripSaved, syncTripRow } from "@/lib/tripRows";
 import { crewFeedback, feedbackUrlFor, shareTheme, shareWholeTrip, unshareTheme, unshareWholeTrip } from "@/lib/groupFeedback";
-import { CrewFeedbackSheet } from "@/components/CrewFeedback";
+import { CrewFeedbackDialog } from "@/components/CrewFeedback";
 import { ensureStopIds } from "@/lib/stopIds";
 import { supabase, functionHeaders } from "@/lib/supabase";
 import { startCheckout, savePendingCheckout, consumePendingCheckout, clearPendingCheckout, waitForPurchase, type CreditPack } from "@/lib/checkout";
@@ -2123,7 +2123,7 @@ const Index = () => {
           purpose={authPurpose}
         />
         {crew && (
-          <CrewFeedbackSheet
+          <CrewFeedbackDialog
             open={showCrew}
             onOpenChange={setShowCrew}
             tripId={crew.tripId}

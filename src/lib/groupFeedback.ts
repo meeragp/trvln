@@ -102,7 +102,8 @@ export type CrewIdea = {
 };
 
 export type CrewFeedback = {
-  version: { number: number; isCurrent: boolean; publishedAt: string | null };
+  /** changelog: what this version changed from the one before (empty for the first). */
+  version: { number: number; isCurrent: boolean; publishedAt: string | null; changelog?: ChangelogEntry[] };
   versions: { number: number; publishedAt: string | null }[];
   linkToken: string | null;
   counts: { opened: number; joined: number; weighedIn: number };
