@@ -21,7 +21,7 @@ import {
   defaultTab,
   lastOpened,
   normalizeTripRow,
-  sectionsFor,
+  tripsFor,
   tabCounts,
   type TripSummary,
   type TripTab,
@@ -37,13 +37,13 @@ interface SavedTripsListProps {
 const TABS: { id: TripTab; label: string }[] = [
   { id: "saved", label: "Saved" },
   { id: "shared", label: "Shared" },
-  { id: "all", label: "All" },
+  { id: "history", label: "History" },
 ];
 
 const EMPTY: Record<TripTab, string> = {
   saved: "Tap the bookmark on any trip to keep it here.",
   shared: "Share a trip from its page to get your crew's take on it.",
-  all: "Every trip you plan shows up here, saved or not.",
+  history: "Every trip you plan shows up here, saved or not.",
 };
 
 const ago = (iso: string) => {
@@ -106,7 +106,7 @@ export function SavedTripsList({ onBack, onHome, onOpen }: SavedTripsListProps) 
   }, []);
 
   const counts = useMemo(() => tabCounts(trips), [trips]);
-  const { main, history } = useMemo(() => sectionsFor(trips, tab), [trips, tab]);
+  const list = useMemo(() => tripsFor(trips, tab), [trips, tab]);
 
   const handleOpen = async (trip: TripSummary) => {
     if (opening) return;
@@ -153,7 +153,7 @@ export function SavedTripsList({ onBack, onHome, onOpen }: SavedTripsListProps) 
     setTrips(prev => prev.filter(t => t.id !== trip.id));
   };
 
-  const empty = main.length === 0 && history.length === 0;
+  const empty = list.length === 0;
 
   return (
     <div className="min-h-screen bg-background">
@@ -219,45 +219,19 @@ export function SavedTripsList({ onBack, onHome, onOpen }: SavedTripsListProps) 
               {trips.length === 0 ? "Every trip you plan shows up here, saved or not." : EMPTY[tab]}
             </p>
           ) : (
-            <>
-              {main.length > 0 && (
-                <ul>
-                  {main.map(trip => (
-                    <TripRow
-                      key={trip.id}
-                      trip={trip}
-                      busy={busy === trip.id}
-                      opening={opening === trip.id}
-                      onOpen={() => handleOpen(trip)}
-                      onToggleSaved={() => handleToggleSaved(trip)}
-                      onDelete={() => handleDelete(trip)}
-                    />
-                  ))}
-                </ul>
-              )}
-
-              {history.length > 0 && (
-                <section aria-labelledby="trip-history" className="mt-14">
-                  <h2 id="trip-history" className="font-body text-sm text-muted-foreground">
-                    History <span className="text-muted-foreground/70">· planned, not saved</span>
-                  </h2>
-                  <ul className="mt-2 border-t border-border">
-                    {history.map(trip => (
-                      <TripRow
-                        key={trip.id}
-                        trip={trip}
-                        quiet
-                        busy={busy === trip.id}
-                        opening={opening === trip.id}
-                        onOpen={() => handleOpen(trip)}
-                        onToggleSaved={() => handleToggleSaved(trip)}
-                        onDelete={() => handleDelete(trip)}
-                      />
-                    ))}
-                  </ul>
-                </section>
-              )}
-            </>
+              <ul>
+                {list.map(trip => (
+                  <TripRow
+                    key={trip.id}
+                    trip={trip}
+                    busy={busy === trip.id}
+                    opening={opening === trip.id}
+                    onOpen={() => handleOpen(trip)}
+                    onToggleSaved={() => handleToggleSaved(trip)}
+                    onDelete={() => handleDelete(trip)}
+                  />
+                ))}
+              </ul>
           )}
         </div>
       </main>
@@ -273,8 +247,6 @@ const STRETCH = "after:absolute after:inset-0 after:content-[''] focus-visible:o
 
 interface TripRowProps {
   trip: TripSummary;
-  /** A history row: smaller, in the body face. */
-  quiet?: boolean;
   busy: boolean;
   opening: boolean;
   onOpen: () => void;
@@ -287,28 +259,25 @@ interface TripRowProps {
  * a shared trip who it went to and how it's going. The bookmark shows when the
  * trip is saved (or on hover, to save it); delete waits in the menu.
  */
-function TripRow({ trip, quiet, busy, opening, onOpen, onToggleSaved, onDelete }: TripRowProps) {
+function TripRow({ trip, busy, opening, onOpen, onToggleSaved, onDelete }: TripRowProps) {
   const crew = crewLine(trip);
   const opened = ago(lastOpened(trip));
   const meta = [trip.when, trip.themes.length ? plural(trip.themes.length, "option") : "", opened ? `last opened ${opened}` : ""]
     .filter(Boolean)
     .join("  ·  ");
-  const thumb = quiet ? "h-11 w-11 rounded-md" : "h-12 w-12 rounded-lg sm:h-16 sm:w-16";
+  const thumb = "mt-1 h-12 w-12 rounded-lg sm:h-16 sm:w-16";
   return (
-    <li className={cn(
-      "group relative isolate flex gap-3 sm:gap-4 border-b border-border transition-colors has-[:focus-visible]:bg-accent/40",
-      quiet ? "items-center py-3" : "items-start py-5",
-    )}>
+    <li className="group relative isolate flex items-start gap-3 border-b border-border py-5 transition-colors has-[:focus-visible]:bg-accent/40 sm:gap-4">
       <TripPhoto
         photo={trip.photo}
         alt=""
         width={400}
         credit={false}
-        className={cn("shrink-0", thumb, !quiet && "mt-1")}
-        fallback={<MomentArt title={trip.themes[0]?.name ?? trip.place} size="sm" className={cn("shrink-0", thumb, !quiet && "mt-1")} />}
+        className={cn("shrink-0", thumb)}
+        fallback={<MomentArt title={trip.themes[0]?.name ?? trip.place} size="sm" className={cn("shrink-0", thumb)} />}
       />
       <div className="min-w-0 flex-1">
-        <p className={cn(quiet ? "text-[15px] text-foreground" : "font-display text-[28px] leading-tight text-foreground")}>
+        <p className="font-display text-[28px] leading-tight text-foreground">
           <button
             onClick={onOpen}
             disabled={opening}
@@ -318,7 +287,7 @@ function TripRow({ trip, quiet, busy, opening, onOpen, onToggleSaved, onDelete }
           </button>
           {opening && <Loader2 className="ml-2 inline h-3.5 w-3.5 animate-spin text-muted-foreground" />}
         </p>
-        {meta && <p className={cn("text-muted-foreground", quiet ? "mt-0.5 text-[13px]" : "mt-1 text-sm")}>{meta}</p>}
+        {meta && <p className="mt-1 text-sm text-muted-foreground">{meta}</p>}
         {crew && (
           <p className="mt-1.5 flex items-start gap-2 text-sm leading-snug">
             <span

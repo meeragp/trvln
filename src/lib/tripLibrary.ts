@@ -1,6 +1,6 @@
-// The trips page: every trip the user has generated, sorted into what they
-// kept (saved or shared) and the rest (history), with who each shared trip
-// went to and how many of them have weighed in.
+// The trips page: every trip the user has generated (History), the ones they
+// saved, and the ones they shared, with who each shared trip went to and how
+// many of them have weighed in.
 import { coverKey } from "@/lib/tripPictures";
 import type { PlacePhoto } from "@/types/itinerary";
 
@@ -37,7 +37,7 @@ export interface TripSummary {
   lastReplyAt: string | null;
 }
 
-export type TripTab = "saved" | "shared" | "all";
+export type TripTab = "saved" | "shared" | "history";
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
@@ -106,33 +106,24 @@ export function normalizeTripRow(row: unknown): TripSummary | null {
   };
 }
 
-/** A trip the user meant to keep: bookmarked, or sent to friends. */
-export const isKept = (t: TripSummary) => t.saved || t.shareStatus !== null;
-
-export interface TripSections {
-  /** Cards at the top of the tab. */
-  main: TripSummary[];
-  /** The quieter list under it (All only): trips made but never kept. */
-  history: TripSummary[];
-}
-
-export function sectionsFor(trips: TripSummary[], tab: TripTab): TripSections {
-  if (tab === "saved") return { main: trips.filter(t => t.saved), history: [] };
-  if (tab === "shared") return { main: trips.filter(t => t.shareStatus !== null), history: [] };
-  return { main: trips.filter(isKept), history: trips.filter(t => !isKept(t)) };
+/** The trips on a tab. History is every trip, most recently opened first. */
+export function tripsFor(trips: TripSummary[], tab: TripTab): TripSummary[] {
+  if (tab === "saved") return trips.filter(t => t.saved);
+  if (tab === "shared") return trips.filter(t => t.shareStatus !== null);
+  return [...trips].sort((a, b) => lastOpened(b).localeCompare(lastOpened(a)));
 }
 
 export function tabCounts(trips: TripSummary[]): Record<TripTab, number> {
   return {
     saved: trips.filter(t => t.saved).length,
     shared: trips.filter(t => t.shareStatus !== null).length,
-    all: trips.length,
+    history: trips.length,
   };
 }
 
-/** Saved when there is anything saved; otherwise everything, so history shows. */
+/** Saved when there is anything saved; otherwise History. */
 export const defaultTab = (trips: TripSummary[]): TripTab =>
-  trips.some(t => t.saved) ? "saved" : "all";
+  trips.some(t => t.saved) ? "saved" : "history";
 
 /** "Ana", "Ana and Ben", "Ana, Ben and Cy", "Ana, Ben and 3 others". */
 export function namesList(names: string[], max = 3): string {
