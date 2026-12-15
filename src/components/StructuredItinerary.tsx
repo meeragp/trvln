@@ -23,7 +23,7 @@ import {
 import {
   ExternalLink, Sunrise, Sun, Moon, Utensils, ChevronRight, Info,
   Heart, Frown, MessageSquare, Loader2, Send, X, AlertCircle, Lock,
-  Footprints, Navigation, Square
+  Footprints, Navigation, Square, CloudSun
 } from "lucide-react";
 
 // Leaflet is ~150 kB and only needed once a day has something to pin.
@@ -811,6 +811,12 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             <p className="text-sm text-muted-foreground">
               {[data.summary.duration, data.summary.recommendedDates, data.summary.totalBudget].filter(Boolean).join(' · ')}
             </p>
+            {data.summary.weather && (
+              <p className="flex items-start gap-2 pt-2 text-sm text-foreground/80 leading-relaxed">
+                <CloudSun className="w-4 h-4 shrink-0 mt-0.5 text-muted-foreground" aria-hidden="true" />
+                <span><span className="sr-only">Weather: </span>{data.summary.weather}</span>
+              </p>
+            )}
           </div>
 
           {/* The trip's signature moments: photos once they have been looked

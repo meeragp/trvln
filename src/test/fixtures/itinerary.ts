@@ -16,6 +16,7 @@ export const makeItinerary = (): ItineraryData => ({
     ],
     assumptions: ["Traveling as a pair"],
     bestTimeNote: "Spring keeps the heat manageable.",
+    weather: "Warm, dry days around 75°F (24°C) and cool nights near 45°F (7°C), so bring a warm layer for sunrise starts.",
     vibeSummary: "Red rock labyrinths and desert silence.",
   },
   budget: {

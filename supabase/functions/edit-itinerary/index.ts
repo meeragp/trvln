@@ -203,7 +203,7 @@ ${tripPreferences.additionalNotes || 'None provided'}
 The itinerary you receive is a single JSON object. Your output MUST be the complete updated itinerary as a single valid JSON object in EXACTLY the same schema — same field names, same nesting, same value formats. No markdown, no prose, no code fences: ${PLAN_IN_WRITING ? 'after your </edit_planning> section, ' : ''}output raw JSON starting with { and ending with }.
 
 The schema, for reference (every field you receive must survive the edit unless the edit changes it):
-- "summary": { destination, duration, recommendedDates, totalBudget, highlights[], assumptions[]?, bestTimeNote?, vibeSummary? }
+- "summary": { destination, duration, recommendedDates, totalBudget, highlights[], assumptions[]?, bestTimeNote?, weather?, vibeSummary? }
 - "budget": { items: [{ category, range, description? }], total }
 - "flights": { skip?, context?, options: [{ description, price, url, airlineCode?, route?, viaCity?, airline?, stops?, duration?, departureTime?, badge? }] }
 - "accommodation": [{ location, nights, options: [{ name, type?, area?, pricePerNight, why?, url, isPrimary }] }]
@@ -212,6 +212,7 @@ The schema, for reference (every field you receive must survive the edit unless 
 - "id" identifies a stop that friends have reacted to. Copy it EXACTLY onto the same stop wherever that stop ends up (moved to another day or period included). Never put an existing id on a different place, and give new stops no id.
 - "mapQuery" pins an activity on the day's map: the place it happens at, as a Google Maps search would find it, plus its town. Keep it on unchanged activities, and give EVERY new activity one: a wander gets its neighborhood, a drive its destination, downtime the stay's name.
 - "overview" is the 1–2 sentence explanation of how the day fits together, shown to the traveler above the day's plan. If your edit changes a day's shape, rewrite its overview to match; if a day you touch has none, add one.
+- "weather" is one sentence on the typical weather for the trip's dates. If your edit moves the trip to a different month or adds a place with different weather, rewrite it to match; otherwise copy it unchanged.
 - "alternatives"?: [{ title, description, url? }]
 
 Rules for the JSON output:
