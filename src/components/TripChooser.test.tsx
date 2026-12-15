@@ -101,4 +101,102 @@ describe("trip chooser", () => {
     fireEvent.click(within(coast).getByRole("button", { name: "Plan this trip" }));
     expect(onOpen).toHaveBeenCalledWith(1);
   });
+
+  it("passes on an option not written yet, saying why, and swaps it", () => {
+    const onPass = vi.fn();
+    render(
+      <ItinerarySwitcher
+        variants={[variant("a", "Desert", pictured()), variant("b", "Glaciers")]}
+        activeIndex={0}
+        onSelect={vi.fn()}
+        loadingVariants={{}}
+        onPass={onPass}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Not feeling Glaciers?" }));
+    fireEvent.click(screen.getByRole("button", { name: "Wrong time of year" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "What's not right about it?" }), {
+      target: { value: "too cold in winter" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Swap for a new option" }));
+    expect(onPass).toHaveBeenCalledWith(1, "replace", "Wrong time of year. too cold in winter");
+  });
+
+  it("keeps an option not written yet with a note, once there is one to keep", () => {
+    const onPass = vi.fn();
+    render(
+      <ItinerarySwitcher
+        variants={[variant("a", "Desert", pictured()), variant("b", "Volcano")]}
+        activeIndex={0}
+        onSelect={vi.fn()}
+        loadingVariants={{}}
+        onPass={onPass}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Not feeling Volcano?" }));
+    const keep = screen.getByRole("button", { name: "Keep it, with that change" });
+    expect(keep).toBeDisabled();
+    fireEvent.change(screen.getByRole("textbox", { name: "What's not right about it?" }), {
+      target: { value: "less driving" },
+    });
+    fireEvent.click(keep);
+    expect(onPass).toHaveBeenCalledWith(1, "note", "less driving");
+  });
+
+  it("offers no note for a written option, and no removing the last one", () => {
+    render(
+      <ItinerarySwitcher
+        variants={[variant("a", "Desert", pictured())]}
+        activeIndex={0}
+        onSelect={vi.fn()}
+        loadingVariants={{}}
+        onPass={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Not feeling Desert?" }));
+    expect(screen.getByRole("button", { name: "Swap for a new option" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Just remove it" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Keep it, with that change" })).not.toBeInTheDocument();
+  });
+
+  it("shows a note on its card, and holds the place of an option being swapped", () => {
+    render(
+      <ItinerarySwitcher
+        variants={[
+          variant("a", "Desert", pictured()),
+          { ...variant("b", "Volcano"), note: "less driving" },
+          variant("c", "Glaciers"),
+        ]}
+        activeIndex={0}
+        onSelect={vi.fn()}
+        loadingVariants={{}}
+        onPass={vi.fn()}
+        replacing={{ c: true }}
+      />,
+    );
+    expect(screen.getByText("less driving")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Glaciers/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Finding a new option…");
+  });
+
+  it("adds an option, with what they'd like in it", () => {
+    const onAdd = vi.fn();
+    render(
+      <ItinerarySwitcher
+        variants={[variant("a", "Desert", pictured())]}
+        activeIndex={0}
+        onSelect={vi.fn()}
+        loadingVariants={{}}
+        onAdd={onAdd}
+        adding={1}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Finding another option…");
+    fireEvent.click(screen.getByRole("button", { name: /Add an option/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: "What should the new option be?" }), {
+      target: { value: "somewhere warm " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Suggest one" }));
+    expect(onAdd).toHaveBeenCalledWith("somewhere warm");
+  });
 });

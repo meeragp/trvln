@@ -5,7 +5,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { callGeminiWithFallback, fetchGeminiChat, GEMINI_FAST, GEMINI_GENERAL } from "../_shared/gemini.ts";
 import { type DestinationRow, waitForResolvedDestination } from "../_shared/research.ts";
-import { destinationInstructions, finalizeThemes, responseFormat, type Theme } from "../_shared/themes.ts";
+import { destinationInstructions, finalizeThemes, moreInstructions, passedOnSection, responseFormat, type Theme } from "../_shared/themes.ts";
 import { advisoryCountries } from "../_shared/travelAdvisory.ts";
 
 const corsHeaders = {
@@ -18,6 +18,13 @@ const corsHeaders = {
 // step working when the first is out of quota, rate limited or down. Low
 // effort: three short themes need little reasoning, and the traveler waits.
 const THEME_MODELS = [GEMINI_GENERAL, GEMINI_FAST];
+
+// An option as the traveler saw it: its name, where, and its tagline.
+const OptionSchema = z.object({
+  name: z.string().max(200),
+  destination: z.array(z.string().max(200)).max(3).optional(),
+  tagline: z.string().max(400).optional(),
+});
 
 // Input validation schema
 const PreferencesSchema = z.object({
@@ -49,6 +56,9 @@ const PreferencesSchema = z.object({
   travelers: z.string().max(50).default(''),
   // Head count for friends and family; ignored for solo and couple
   groupSize: z.number().int().min(1).max(GROUP_SIZE_MAX).optional(),
+  // Options the traveler set aside on the results screen, and why when they
+  // said: every later suggestion for this trip steers away from them.
+  passedOptions: z.array(OptionSchema.extend({ reason: z.string().max(500).optional() })).max(20).default([]),
 });
 
 const RequestSchema = z.object({
@@ -56,6 +66,15 @@ const RequestSchema = z.object({
   // The batch's research-trip pass. With no destination in the preferences,
   // the themes wait for the one it picks so they describe the same trip.
   researchId: z.string().uuid().optional(),
+  // More options for a trip already on screen: to add one, or to replace one
+  // the traveler passed on. `taken` are the ids already in use.
+  more: z.object({
+    count: z.number().int().min(1).max(3).default(1),
+    current: z.array(OptionSchema).max(12).default([]),
+    taken: z.array(z.string().max(100)).max(40).default([]),
+    // What they want from the new option, in their words.
+    ask: z.string().max(300).default(""),
+  }).optional(),
 });
 
 const supabaseAdmin = createClient(
@@ -103,7 +122,7 @@ serve(async (req) => {
       );
     }
 
-    const { preferences, researchId } = validationResult.data;
+    const { preferences, researchId, more } = validationResult.data;
     console.log("Suggesting themes for preferences:", JSON.stringify(preferences, null, 2));
 
     const GOOGLE_API_KEY = Deno.env.get("GOOGLE_API_KEY");
@@ -133,6 +152,7 @@ serve(async (req) => {
       additionalNotes,
       travelers,
       groupSize,
+      passedOptions,
     } = preferences;
 
     // With no destination from the traveler, each theme is its own trip to
@@ -140,7 +160,9 @@ serve(async (req) => {
     // where research-trip resolved, so the variant generated up front keeps
     // reusing the batch's research; waiting for that is one Haiku call.
     const pickDestinations = cities.length === 0;
-    const chosenDestination = pickDestinations && researchId
+    // More options are a different place from the batch's by design, so they
+    // don't wait for it.
+    const chosenDestination = pickDestinations && researchId && !more
       ? await waitForResolvedDestination(() => lookupDestination(researchId))
       : null;
     if (chosenDestination) console.log("First theme set in the batch's destination:", chosenDestination);
@@ -216,12 +238,18 @@ Interests (ranked): ${interests?.length > 0 ? interests.join(" > ") : "Not speci
 
 ## ADDITIONAL NOTES
 ${additionalNotes || "None provided"}
+
+${passedOnSection(passedOptions)}
 `.trim();
 
-    const systemPrompt = `You are a travel expert. Based on the traveler's inputs, suggest 3 DISTINCT itinerary themes that would appeal to them.
+    const count = more?.count ?? 3;
+    const intro = more
+      ? `You are a travel expert. The traveler is choosing between itinerary themes for this trip. Based on their inputs, suggest ${count === 1 ? "1 NEW itinerary theme" : `${count} NEW, DISTINCT itinerary themes`} that would appeal to them.`
+      : `You are a travel expert. Based on the traveler's inputs, suggest 3 DISTINCT itinerary themes that would appeal to them.`;
+    const systemPrompt = `${intro}
 
 Each theme should:
-1. Be meaningfully different from the others (not just variations of the same thing)
+1. Be meaningfully different from the other options (not just variations of the same thing)
 2. Be relevant to what they've expressed interest in
 3. Have a clear, evocative name (2-4 words max)
 4. Include an appropriate emoji
@@ -234,9 +262,11 @@ Examples of good theme variety:
 
 Example tagline: "Water, walls, and waterfront villages — the classic Boka Bay loop at an easy pace."
 
-The themes should feel tailored to THIS specific traveler, not generic.
-${destinationInstructions(pickDestinations, chosenDestination)}
-${responseFormat(pickDestinations)}`;
+The themes should feel tailored to THIS specific traveler, not generic.${passedOptions.length > 0 && !more ? `
+Never suggest an option they already passed on (see OPTIONS THEY ALREADY PASSED ON), nor one that the reason they gave would rule out just the same.` : ""}
+${more ? moreInstructions(count, more.current, passedOptions, more.ask.trim()) : ""}
+${destinationInstructions(pickDestinations, chosenDestination, count)}
+${responseFormat(pickDestinations, count)}`;
 
     const costs = new CostTracker();
     // One ask of the model, parsed. A Response is an error to return as is.
@@ -293,10 +323,12 @@ ${responseFormat(pickDestinations)}`;
 
     const blockedIn = (themes: Theme[]) => advisoryCountries(themes.flatMap(t => t.destination ?? []));
 
-    // Exactly 3 themes with every field, falling back to generic ones.
+    // Exactly 3 themes with every field, falling back to generic ones; more
+    // options get no fallback (see finalizeThemes).
+    const shape = { pickDestinations, chosen: chosenDestination, count, ...(more ? { taken: new Set(more.taken) } : {}) };
     const first = await askForThemes("");
     if (first instanceof Response) return first;
-    let validThemes = finalizeThemes(first, { pickDestinations, chosen: chosenDestination });
+    let validThemes = finalizeThemes(first, shape);
 
     // A theme set in a do-not-travel country is refused: ask once more,
     // naming it, and keep whichever answer has fewer such themes.
@@ -307,13 +339,19 @@ ${responseFormat(pickDestinations)}`;
 
 IMPORTANT: Do not set any theme in ${refused.join(", ")} — under a government do-not-travel advisory.`);
       if (!(second instanceof Response)) {
-        const retried = finalizeThemes(second, { pickDestinations, chosen: chosenDestination });
+        const retried = finalizeThemes(second, shape);
         if (blockedIn(retried).length < refused.length) validThemes = retried;
       }
     }
     // Whatever is still set in one is dropped rather than offered.
     validThemes = validThemes.filter(t => blockedIn([t]).length === 0);
-    if (validThemes.length === 0) validThemes = finalizeThemes(null, { pickDestinations, chosen: chosenDestination });
+    if (validThemes.length === 0 && !more) validThemes = finalizeThemes(null, shape);
+    if (validThemes.length === 0) {
+      return new Response(
+        JSON.stringify({ error: "Couldn't come up with another option. Please try again." }),
+        { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
 
     console.log("[cost] summary " + JSON.stringify(costs.summary()));
     void persistCost(costs, { function_name: "suggest-themes" });

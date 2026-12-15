@@ -64,6 +64,9 @@ const ThemeVariantSchema = z.object({
   // Set by suggest-themes when the traveler named no destination: each theme
   // is its own trip somewhere, and this is where.
   destination: z.array(z.string().max(200)).max(3).optional(),
+  // What the traveler asked of this option before it was written, from the
+  // results screen ("less driving", "skip the volcano hike").
+  note: z.string().max(500).optional(),
 }).optional();
 
 const RequestSchema = z.object({
@@ -1600,6 +1603,13 @@ This itinerary MUST embody the "${themeVariant.name}" theme throughout.
 - Make bold choices that fit this specific angle on the trip
 - This theme should make this itinerary feel DISTINCTLY different from other possible versions
 - The theme should influence: which neighborhoods to visit, which activities to prioritize, dining choices, timing of activities, and overall vibe`;
+      const note = themeVariant.note?.trim();
+      if (note) {
+        themeContext += `
+
+The traveler saw this theme before it was planned and asked, in their words: "${note}"
+Plan this version of the trip with that in mind. Where it conflicts with the theme, their ask wins.`;
+      }
     }
 
     // ============================================
