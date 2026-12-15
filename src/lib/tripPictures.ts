@@ -216,9 +216,12 @@ export function variantCover(variant: CoverVariant): PlacePhoto | null {
   return ownCover(variant)?.photo ?? coverPhoto(variant.structuredData);
 }
 
-/** True when an option has no card photo and has not been looked up. */
+/** True when an option has no card photo. One looked up without finding a
+ *  photo is asked about again (once a visit: the page remembers what it
+ *  asked), since a miss is often the model or Google failing for a moment,
+ *  and a saved miss would leave the card without a photo for good. */
 export function needsCover(variant: CoverVariant): boolean {
-  return !ownCover(variant) && !coverPhoto(variant.structuredData) && !!variant.name;
+  return !ownCover(variant)?.photo && !coverPhoto(variant.structuredData) && !!variant.name;
 }
 
 export type CoverOption = { id: string; name: string; tagline?: string; place: string };

@@ -40,12 +40,14 @@ type ReviseState =
 
 type Tab = "overview" | "all";
 
-export function CrewFeedbackDialog({ open, onOpenChange, tripId, variantId, themeLabel, onPublished }: {
+export function CrewFeedbackDialog({ open, onOpenChange, tripId, variantId, themeLabel, themeLabels, onPublished }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   tripId: string;
   variantId: string;
   themeLabel: string;
+  /** Every theme of the trip by id ("🌿 Slow Lisbon"), for the crew's picks. */
+  themeLabels?: Record<string, string>;
   onPublished?: (published: Published) => void;
 }) {
   return (
@@ -56,6 +58,7 @@ export function CrewFeedbackDialog({ open, onOpenChange, tripId, variantId, them
             tripId={tripId}
             variantId={variantId}
             themeLabel={themeLabel}
+            themeLabels={themeLabels}
             onPublished={onPublished}
             onClose={() => onOpenChange(false)}
           />
@@ -65,10 +68,11 @@ export function CrewFeedbackDialog({ open, onOpenChange, tripId, variantId, them
   );
 }
 
-export function CrewFeedbackBody({ tripId, variantId, themeLabel, onPublished, onClose }: {
+export function CrewFeedbackBody({ tripId, variantId, themeLabel, themeLabels, onPublished, onClose }: {
   tripId: string;
   variantId: string;
   themeLabel: string;
+  themeLabels?: Record<string, string>;
   onPublished?: (published: Published) => void;
   onClose?: () => void;
 }) {
@@ -207,6 +211,9 @@ export function CrewFeedbackBody({ tripId, variantId, themeLabel, onPublished, o
             ) : (
               <Overview
                 data={data}
+                picks={(data.picks?.length ?? 0) > 0
+                  ? <Picks picks={data.picks!} current={variantId} labels={themeLabels ?? {}} />
+                  : undefined}
                 summary={summary}
                 revise={revise}
                 publishing={publishing}
@@ -322,9 +329,11 @@ function Participation({ data }: { data: CrewFeedbackData }) {
 // ── Overview: the next step ──────────────────────────────────────────────────
 
 function Overview({
-  data, summary, revise, publishing, publishError, onRetrySummary, onPickVersion, onSeeAll, onStart, onDecide, onPublish,
+  data, picks, summary, revise, publishing, publishError, onRetrySummary, onPickVersion, onSeeAll, onStart, onDecide, onPublish,
 }: {
   data: CrewFeedbackData;
+  /** The crew's pick across a whole-trip link's options, when there is one. */
+  picks?: ReactNode;
   summary: SummaryState;
   revise: ReviseState;
   publishing: boolean;
@@ -378,6 +387,7 @@ function Overview({
       </div>
 
       <aside className="min-w-0 space-y-8">
+        {picks}
         <CrewList people={data.people} linkToken={data.linkToken} onSeeAll={data.hasFeedback ? onSeeAll : undefined} />
         {data.hasFeedback && changelog.length > 0 && <WhatChanged number={version.number} changelog={changelog} compact />}
       </aside>
@@ -414,6 +424,43 @@ function Waiting({ data }: { data: CrewFeedbackData }) {
         )}
       </div>
     </div>
+  );
+}
+
+// Whole-trip links: which option each friend would pick, across every option,
+// most picked first, with the one this page is about marked. In the crew
+// list's style, with a thin bar to compare them at a glance.
+function Picks({ picks, current, labels }: {
+  picks: { variantId: string; names: string[] }[];
+  current: string;
+  labels: Record<string, string>;
+}) {
+  const sorted = [...picks].sort((a, b) => b.names.length - a.names.length);
+  const total = picks.reduce((n, p) => n + p.names.length, 0);
+  return (
+    <section aria-label="The crew's pick">
+      <SectionTitle>The crew's pick</SectionTitle>
+      <ul className="space-y-3">
+        {sorted.map(p => (
+          <li key={p.variantId} className="text-sm">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="min-w-0 truncate font-semibold text-foreground">{labels[p.variantId] ?? "An option no longer in this trip"}</span>
+              <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{p.names.length} of {total}</span>
+            </div>
+            <div aria-hidden className="mt-1.5 h-1 overflow-hidden rounded-full bg-muted">
+              <div
+                className={cn("h-full rounded-full", p.variantId === current ? "bg-foreground" : "bg-foreground/30")}
+                style={{ width: `${total ? (p.names.length / total) * 100 : 0}%` }}
+              />
+            </div>
+            <p className="mt-1 truncate text-xs text-muted-foreground">
+              {p.variantId === current && <span className="font-medium text-foreground">This option · </span>}
+              {p.names.join(", ")}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

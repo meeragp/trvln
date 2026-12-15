@@ -133,6 +133,21 @@ describe("crew's take (organizer)", () => {
     expect(within(groups[1]).getByText("(couldn't read it)")).toBeInTheDocument();
   });
 
+  it("a whole-trip link: the crew's pick across options, most picked first, this one marked", async () => {
+    const picks = [{ variantId: "fast", names: ["Leo"] }, { variantId: "slow", names: ["Sam", "Priya"] }];
+    respond = c => ({ status: 200, body: c.body.action === "get" ? { ...data(3, 3), picks } : { summary: SUMMARY } });
+    render(
+      <CrewFeedbackDialog
+        open onOpenChange={() => {}} tripId="trip-1" variantId="slow" themeLabel="🌿 Slow Lisbon"
+        themeLabels={{ slow: "🌿 Slow Lisbon", fast: "⚡ Fast Lisbon" }}
+      />,
+    );
+    const section = await screen.findByRole("region", { name: "The crew's pick" });
+    const rows = within(section).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("🌿 Slow Lisbon2 of 3This option · Sam, Priya");
+    expect(rows[1]).toHaveTextContent("⚡ Fast Lisbon1 of 3Leo");
+  });
+
   it("a cached summary shows at once", async () => {
     respond = c => (c.body.action === "get"
       ? { status: 200, body: { ...data(1, 1), summary: SUMMARY } }

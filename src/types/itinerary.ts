@@ -125,6 +125,10 @@ export interface ItineraryData {
     highlights: string[];
     assumptions?: string[];
     bestTimeNote?: string;
+    // What the weather is typically like on this trip's dates (or its
+    // recommended dates), in one sentence, shown at the top of the overview.
+    // Absent on trips generated before the field existed.
+    weather?: string;
     vibeSummary?: string;
   };
   budget: {

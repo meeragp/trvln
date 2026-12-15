@@ -11,9 +11,10 @@ import { AuthModal } from "@/components/AuthModal";
 import { UserMenu } from "@/components/UserMenu";
 import { HomeLink } from "@/components/HomeLink";
 import { SavedTripsList } from "@/components/SavedTripsList";
-import { ShareDialog } from "@/components/ShareDialog";
+import { ShareDialog, type ShareScope } from "@/components/ShareDialog";
 import { shareableVariants } from "@/lib/share";
-import { crewFeedback, feedbackUrlFor, shareTheme, unshareTheme } from "@/lib/groupFeedback";
+import { recordTripRow, saveTripRow, setTripSaved, syncTripRow } from "@/lib/tripRows";
+import { crewFeedback, feedbackUrlFor, shareTheme, shareWholeTrip, unshareTheme, unshareWholeTrip } from "@/lib/groupFeedback";
 import { CrewFeedbackDialog } from "@/components/CrewFeedback";
 import { ensureStopIds } from "@/lib/stopIds";
 import { supabase, functionHeaders } from "@/lib/supabase";
@@ -29,6 +30,8 @@ import { parseStructuredItinerary, stripPlanningSection, buildEditableItinerary,
 import { applyStayPages, fetchStayPages, staysToLookUp, type FoundStayPages } from "@/lib/stayPagesLookup";
 import { applyTripPictures, buildPicturesRequest, coverKey, coverOption, fetchTripCovers, fetchTripPictures, needsCover, needsPictures } from "@/lib/tripPictures";
 import type { Json } from "@/integrations/supabase/types";
+import { tripWish, inspirationItems, withItemPlaces } from "@/lib/tripPrompt";
+import { TripWish } from "@/components/TripWish";
 import {
   changedFields, fillFromReading, mergeReadings, readingTargets, syncNotePlaces,
   type DestinationHints, type InferredFields, type TripReading,
@@ -417,10 +420,20 @@ const Index = () => {
   // The saved_trips row backing the trip on screen, when there is one — set on
   // save and on opening a saved trip, so re-saves update in place.
   const savedTripIdRef = useRef<string | null>(null);
-  // The theme on screen's feedback link (/t/<token>), once Share has made or
-  // fetched it. One link per theme; switching themes drops it until the next
-  // Share.
-  const [share, setShare] = useState<{ variantId: string; token: string; organizerName: string | null } | null>(null);
+  // The same id as state, for effects that follow the row (keeping it in step
+  // with the screen, the crew's take). Set both through setTripRow.
+  const [tripRowId, setTripRowId] = useState<string | null>(null);
+  const setTripRow = useCallback((id: string | null) => {
+    savedTripIdRef.current = id;
+    setTripRowId(id);
+  }, []);
+  // The feedback link (/t/<token>) Share made or fetched: the theme on
+  // screen's own (switching themes drops it until the next Share), or the
+  // whole trip's, which carries every written-out theme.
+  const [share, setShare] = useState<{ scope: ShareScope; variantId: string | null; token: string; organizerName: string | null } | null>(null);
+  // What the dialog shares, and whether it's still asking.
+  const [shareScope, setShareScope] = useState<ShareScope>("theme");
+  const [shareStep, setShareStep] = useState<"choose" | "link">("link");
   // A link made by the old Share (/trip/<token>: every theme, live). It still
   // works for whoever has it, so the sync below keeps its saved row current.
   const [shareToken, setShareToken] = useState<string | null>(null);
@@ -828,7 +841,9 @@ const Index = () => {
   }, [getHeaders]);
 
   // ── Save trip ──────────────────────────────────────────────────────────────
-  // Resolves to the saved_trips row id, or null when the save failed.
+  // Save bookmarks the trip. A signed-in user's trip already has a row by then
+  // (recorded as it was made, under History), so this usually just marks it
+  // saved; see lib/tripRows.ts. Resolves to the row id, or null when it failed.
   const performSave = useCallback(async (
     currentUser: User,
     currentItineraries: ItineraryVariant[],
@@ -837,95 +852,77 @@ const Index = () => {
   ): Promise<string | null> => {
     setIsSaving(true);
     try {
-      const destination =
-        currentItineraries.find(v => v.structuredData?.summary?.destination)?.structuredData?.summary?.destination
-        ?? currentPrefs.cities[0]
-        ?? "My Trip";
-
-      let dateStr = "";
-      if (currentPrefs.startDate) {
-        const start = new Date(currentPrefs.startDate);
-        dateStr = format(start, "MMM yyyy");
-        if (currentPrefs.endDate) {
-          const end = new Date(currentPrefs.endDate);
-          const sameYear = format(end, "yyyy") === format(start, "yyyy");
-          const sameMonth = format(end, "M") === format(start, "M");
-          if (!sameYear) dateStr += ` – ${format(end, "MMM yyyy")}`;
-          else if (!sameMonth) dateStr += ` – ${format(end, "MMM")}`;
-        }
-      } else if (currentPrefs.targetMonth) {
-        dateStr = currentPrefs.targetMonth;
-      }
-
-      const title = dateStr ? `${destination} · ${dateStr}` : destination;
-
-      // Re-saving a trip that already has a row (e.g. after an unlock filled
-      // its content in) updates in place rather than duplicating it.
-      if (savedTripIdRef.current) {
-        const { error } = await supabase.from("saved_trips").update({
-          title,
-          variants: currentItineraries as unknown as Json,
-          preferences: currentPrefs as unknown as Json,
-        }).eq("id", savedTripIdRef.current);
-        if (error) throw error;
-      } else {
-        const { data, error } = await supabase.from("saved_trips").insert({
-          user_id: currentUser.id,
-          title,
-          // Stored as jsonb — cast our typed objects to the Json column type.
-          variants: currentItineraries as unknown as Json,
-          preferences: currentPrefs as unknown as Json,
-        }).select("id").single();
-        if (error) throw error;
-        savedTripIdRef.current = data?.id ?? null;
-      }
+      const id = await saveTripRow(currentUser.id, savedTripIdRef.current, currentItineraries, currentPrefs);
+      setTripRow(id);
       setIsSaved(true);
-      if (!opts?.quiet) toast({ title: "Trip saved!", description: "Find it in Saved trips" });
-      return savedTripIdRef.current;
+      if (!opts?.quiet) toast({ title: "Trip saved!", description: "Find it in Your trips" });
+      return id;
     } catch {
       toast({ title: "Couldn't save", description: "Please try again", variant: "destructive" });
       return null;
     } finally {
       setIsSaving(false);
     }
-  }, []);
+  }, [setTripRow]);
 
   // ── Share trip ─────────────────────────────────────────────────────────────
-  // Share gets the crew's take on the theme on screen: share-trip snapshots it
-  // as v1 (first time only) and returns its own link. The snapshot is taken
-  // from the saved row, so sharing saves first — always, so the row holds
-  // what's on screen now. Every stop gets a stable id before that save, since
-  // friends' reactions and later revisions point at them.
+  // Share gets the crew's take on the theme on screen, or on every written-out
+  // theme at once (scope "trip"): share-trip snapshots each as v1 (first time
+  // only) and returns the link. The snapshot is taken from the saved row, so
+  // sharing saves first — always, so the row holds what's on screen now. Every
+  // stop gets a stable id before that save, since friends' reactions and later
+  // revisions point at them.
   const startShare = useCallback(async (
     currentUser: User,
     currentItineraries: ItineraryVariant[],
     currentPrefs: TripPreferences,
     loading: Record<string, boolean> = {},
     variantId?: string,
+    scope: ShareScope = "theme",
   ) => {
-    const target = currentItineraries.find(v => v.id === variantId) ?? currentItineraries[0];
-    if (!target?.structuredData || loading[target.id]) {
-      toast({ title: "Not ready to share yet", description: "This theme is still being written" });
+    const ready = (v: ItineraryVariant | undefined): v is ItineraryVariant & { structuredData: ItineraryData } =>
+      !!v?.structuredData && !loading[v.id];
+    const targets = scope === "trip"
+      ? currentItineraries.filter(ready)
+      : [currentItineraries.find(v => v.id === variantId) ?? currentItineraries[0]].filter(ready);
+    if (!targets.length) {
+      toast({ title: "Not ready to share yet", description: scope === "trip" ? "No trip option is written yet" : "This theme is still being written" });
       return;
     }
     setShare(null);
+    setShareScope(scope);
+    setShareStep("link");
     setShowShareDialog(true);
 
-    const { data: withIds, minted } = ensureStopIds(target.structuredData);
-    const adopt = (from: ItineraryData, to: ItineraryData) => setItineraries(prev =>
-      prev.map(v => (v.id === target.id && v.structuredData === from ? { ...v, structuredData: to } : v)));
-    const itins = minted
-      ? currentItineraries.map(v => (v.id === target.id ? { ...v, structuredData: withIds } : v))
-      : currentItineraries;
-    if (minted) adopt(target.structuredData, withIds);
+    // Adopt ids into the screen's copy, only where the theme hasn't moved on.
+    const adopt = (id: string, from: ItineraryData, to: ItineraryData) => setItineraries(prev =>
+      prev.map(v => (v.id === id && v.structuredData === from ? { ...v, structuredData: to } : v)));
+    const withIds = new Map(targets.map(t => [t.id, { from: t.structuredData, ...ensureStopIds(t.structuredData) }]));
+    const itins = currentItineraries.map(v => {
+      const w = withIds.get(v.id);
+      return w?.minted ? { ...v, structuredData: w.data } : v;
+    });
+    for (const [id, w] of withIds) if (w.minted) adopt(id, w.from, w.data);
 
     const variants = shareableVariants(itins, loading, lastSharedRef.current?.variants);
     const tripId = await performSave(currentUser, variants, currentPrefs, { quiet: true });
     if (!tripId) { setShowShareDialog(false); return; }
+    const sent = (id: string) => withIds.get(id)?.data;
     try {
-      const result = await shareTheme(tripId, target.id, firstNameOf(currentUser) || null);
-      if (result.itinerary) adopt(withIds, result.itinerary);
-      setShare({ variantId: target.id, token: result.token, organizerName: result.organizerName });
+      if (scope === "trip") {
+        const result = await shareWholeTrip(tripId, firstNameOf(currentUser) || null);
+        for (const [id, data] of Object.entries(result.itineraries ?? {})) {
+          const before = sent(id);
+          if (before) adopt(id, before, data);
+        }
+        setShare({ scope, variantId: null, token: result.token, organizerName: result.organizerName });
+      } else {
+        const target = targets[0];
+        const result = await shareTheme(tripId, target.id, firstNameOf(currentUser) || null);
+        const before = sent(target.id);
+        if (result.itinerary && before) adopt(target.id, before, result.itinerary);
+        setShare({ scope, variantId: target.id, token: result.token, organizerName: result.organizerName });
+      }
     } catch {
       setShowShareDialog(false);
       toast({ title: "Couldn't create a link", description: "Please try again", variant: "destructive" });
@@ -935,15 +932,19 @@ const Index = () => {
   const handleOrganizerNameChange = useCallback(async (name: string) => {
     const tripId = savedTripIdRef.current;
     if (!tripId || !share) return;
-    const result = await shareTheme(tripId, share.variantId, name);
-    setShare({ variantId: share.variantId, token: result.token, organizerName: result.organizerName });
+    const result = share.variantId === null
+      ? await shareWholeTrip(tripId, name)
+      : await shareTheme(tripId, share.variantId, name);
+    setShare({ ...share, token: result.token, organizerName: result.organizerName });
   }, [share]);
 
   const handleStopSharing = useCallback(async () => {
     const tripId = savedTripIdRef.current;
     if (!tripId || !share) return;
-    // Also turns off the old all-themes link, if the trip had one.
-    await unshareTheme(tripId, share.variantId);
+    // Also turns off the old all-themes link, if the trip had one. A theme's
+    // link and the whole trip's are separate: stopping one leaves the other.
+    if (share.variantId === null) await unshareWholeTrip(tripId);
+    else await unshareTheme(tripId, share.variantId);
     setShare(null);
     lastSharedRef.current = null;
     setShareToken(null);
@@ -984,7 +985,7 @@ const Index = () => {
 
     if (raw) {
       try {
-        const { itineraries: savedItins, preferences: savedPrefs, share, shareVariantId } = JSON.parse(raw);
+        const { itineraries: savedItins, preferences: savedPrefs, share, shareVariantId, shareScope: queuedScope } = JSON.parse(raw);
         if (Array.isArray(savedItins) && savedItins.length > 0) {
           setItineraries(savedItins);
           if (savedPrefs) setPreferences(savedPrefs);
@@ -994,7 +995,10 @@ const Index = () => {
           setActiveVariant(Math.max(sharedIdx, 0));
           setView('results');
           // A queued share saves on its own way through.
-          if (share) void startShare(user, savedItins, savedPrefs, {}, typeof shareVariantId === "string" ? shareVariantId : undefined);
+          if (share) {
+            void startShare(user, savedItins, savedPrefs, {}, typeof shareVariantId === "string" ? shareVariantId : undefined,
+              queuedScope === "trip" ? "trip" : "theme");
+          }
           else performSave(user, savedItins, savedPrefs);
           return;
         }
@@ -1005,7 +1009,22 @@ const Index = () => {
   }, [user, performSave, startShare]);
 
   const handleSaveTrip = useCallback(() => {
-    if (isSaved || isSaving) return;
+    if (isSaving) return;
+    // Saved already: tapping again takes it out of Saved. The trip stays in
+    // the user's history, so nothing is lost.
+    if (isSaved) {
+      const rowId = savedTripIdRef.current;
+      if (!rowId) return;
+      setIsSaving(true);
+      setTripSaved(rowId, false)
+        .then(() => {
+          setIsSaved(false);
+          toast({ title: "Removed from saved", description: "It's still in Your trips, under History" });
+        })
+        .catch(() => toast({ title: "Couldn't update", description: "Please try again", variant: "destructive" }))
+        .finally(() => setIsSaving(false));
+      return;
+    }
     if (!user) {
       // Stash the trip so we can finish the save after the auth redirect returns,
       // and drop any competing redirect intent so this is the only queued action.
@@ -1022,16 +1041,17 @@ const Index = () => {
     performSave(user, itineraries, preferences);
   }, [user, itineraries, preferences, isSaved, isSaving, performSave]);
 
-  const handleShareTrip = useCallback(() => {
+  const beginShare = useCallback((scope: ShareScope) => {
     if (isSaving) return;
     if (!user) {
+      setShowShareDialog(false);
       // Sharing needs a saved trip, and saving needs an account: queue the
       // share like a save, flagged so the link opens once sign-in returns.
       try {
         // A style mid-stream won't survive the sign-in redirect; queue only finished ones.
         const finished = shareableVariants(itineraries, loadingVariants, null);
         localStorage.setItem(PENDING_SAVE_KEY, JSON.stringify({
-          itineraries: finished, preferences, share: true, shareVariantId: itineraries[activeVariant]?.id,
+          itineraries: finished, preferences, share: true, shareVariantId: itineraries[activeVariant]?.id, shareScope: scope,
         }));
         localStorage.removeItem(PENDING_SIGNIN_DEST_KEY);
         clearPendingCheckout();
@@ -1041,8 +1061,22 @@ const Index = () => {
       setShowAuthModal(true);
       return;
     }
-    void startShare(user, itineraries, preferences, loadingVariants, itineraries[activeVariant]?.id);
+    void startShare(user, itineraries, preferences, loadingVariants, itineraries[activeVariant]?.id, scope);
   }, [user, itineraries, preferences, loadingVariants, isSaving, startShare, activeVariant]);
+
+  // Share from the options side by side shares them all. From one open theme
+  // of several it asks first: all of them, or just this one.
+  const handleShareTrip = useCallback(() => {
+    if (isSaving) return;
+    if (comparing && itineraries.length > 1) { beginShare("trip"); return; }
+    if (itineraries.length > 1) {
+      setShare(null);
+      setShareStep("choose");
+      setShowShareDialog(true);
+      return;
+    }
+    beginShare("theme");
+  }, [isSaving, comparing, itineraries.length, beginShare]);
 
   // Open the saved-trips list, prompting sign-in first when logged out. Signing
   // in from here should land on the list — never trigger a save the user may
@@ -1065,7 +1099,7 @@ const Index = () => {
   }, []);
 
   // ── Open a saved trip ──────────────────────────────────────────────────────
-  const handleOpenSavedTrip = useCallback((variants: ItineraryVariant[], savedPrefs: TripPreferences | null, tripId?: string, savedShareToken?: string | null) => {
+  const handleOpenSavedTrip = useCallback((variants: ItineraryVariant[], savedPrefs: TripPreferences | null, tripId?: string, savedShareToken?: string | null, saved = true) => {
     // This trip replaces whatever was on screen: supersede any in-flight
     // generation and drop the old trip's context so a later rebuild (retry,
     // variant click, unlock resume) derives from THESE variants — reusing the
@@ -1076,16 +1110,16 @@ const Index = () => {
     setLoadingVariants({});
     setIsGenerating(false);
     setIsReconnecting(false);
-    savedTripIdRef.current = tripId ?? null;
+    setTripRow(tripId ?? null);
     lastSharedRef.current = null;
     setShareToken(savedShareToken ?? null);
     setShare(null);
     setItineraries(variants);
     setActiveVariant(0);
     if (savedPrefs) { setPreferences(savedPrefs); resetReadings(); }
-    setIsSaved(true);
+    setIsSaved(saved);
     setView('results');
-  }, [resetReadings]);
+  }, [resetReadings, setTripRow]);
 
   // Start the next trip from a blank form. Supersede any generation still in
   // flight first: it would otherwise finish by writing the previous trip's
@@ -1108,14 +1142,14 @@ const Index = () => {
     setActiveVariant(0);
     setLoadingVariants({});
     setIsSaved(false);
-    savedTripIdRef.current = null;
+    setTripRow(null);
     lastSharedRef.current = null;
     setShareToken(null);
     setShare(null);
     setView('input');
     // The itinerary that a pending save referred to is gone — drop the queued save.
     clearPendingAuthAction();
-  }, [resetReadings]);
+  }, [resetReadings, setTripRow]);
 
   // Generate one variant end to end: stream it, and if the stream dies while the
   // server is still working, poll the job it left behind. Used both for the
@@ -1327,30 +1361,36 @@ const Index = () => {
     if (needsResume) resumeLockedVariants();
   }, [itineraries, loadingVariants, entitlements.entitledBatches, resumeLockedVariants]);
 
-  // Once an unlock has filled every variant in (no access markers remain),
-  // refresh the trip's saved row so Saved trips reopens the content the user
-  // paid for, not the redacted preview it stored before the purchase.
-  const hadLockedContentRef = useRef(false);
+  // A signed-in user's trip gets a row as soon as its first style is written,
+  // saved or not, so every trip they make stays in Your trips (unsaved ones
+  // under History). Recorded once per generation batch; a reload finds the
+  // row it already has instead of making another.
+  const recordedBatchRef = useRef<string | null>(null);
   useEffect(() => {
-    const hasLocked = itineraries.some(it => it.structuredData?.access);
-    if (hasLocked) { hadLockedContentRef.current = true; return; }
-    if (!hadLockedContentRef.current) return;
-    hadLockedContentRef.current = false;
-    if (!savedTripIdRef.current || !user || itineraries.every(it => !it.content)) return;
-    void supabase.from('saved_trips').update({
-      variants: itineraries as unknown as Json,
-      preferences: preferences as unknown as Json,
-    }).eq('id', savedTripIdRef.current);
-  }, [itineraries, user, preferences]);
+    if (!user || view !== 'results' || tripRowId) return;
+    const batchId = itineraries.find(it => it.batchId)?.batchId;
+    if (!batchId || recordedBatchRef.current === batchId) return;
+    const variants = shareableVariants(itineraries, loadingVariants, null);
+    if (!variants.some(v => v.structuredData)) return;
+    recordedBatchRef.current = batchId;
+    const runId = runIdRef.current;
+    void recordTripRow(user.id, variants, preferences).then(row => {
+      // Superseded by another trip, or Save made the row first.
+      if (!row || runIdRef.current !== runId || savedTripIdRef.current) return;
+      lastSharedRef.current = row.saved ? null : { json: JSON.stringify(variants), variants };
+      setTripRow(row.id);
+      setIsSaved(row.saved);
+    });
+  }, [user, view, tripRowId, itineraries, loadingVariants, preferences, setTripRow]);
 
-  // A shared trip's link serves its saved row, so keep that row in step with
-  // the screen: a style finishing, a day edited, or locked days filled in by an
-  // unlock all reach viewers without a re-share. Each style goes up as soon as
-  // it settles; one still streaming stays as the link last had it.
+  // Keep the trip's row in step with the screen: a style finishing, a day
+  // edited, hotel pages found, or locked days filled in by an unlock all reach
+  // Your trips (and anyone with a share link) without another Save. Each style
+  // goes up as soon as it settles; one still streaming stays as the row last
+  // had it.
   useEffect(() => {
-    if (!shareToken || !user) return;
-    const tripId = savedTripIdRef.current;
-    if (!tripId) return;
+    if (!user || !tripRowId) return;
+    const tripId = tripRowId;
     const variants = shareableVariants(itineraries, loadingVariants, lastSharedRef.current?.variants);
     if (variants.every(v => !v.content)) return;
     const json = JSON.stringify(variants);
@@ -1358,12 +1398,10 @@ const Index = () => {
     if (json === lastSharedRef.current.json) return;
     const timer = setTimeout(() => {
       lastSharedRef.current = { json, variants };
-      void supabase.from('saved_trips').update({
-        variants: variants as unknown as Json,
-      }).eq('id', tripId);
+      void syncTripRow(tripId, variants, preferences);
     }, 1500);
     return () => clearTimeout(timer);
-  }, [shareToken, user, itineraries, loadingVariants]);
+  }, [tripRowId, user, itineraries, loadingVariants, preferences]);
 
   // Each hotel's own Booking.com, Expedia and website pages, looked up once the
   // trip option on screen has finished, so the plan never waits for them (see
@@ -1372,7 +1410,6 @@ const Index = () => {
   // session, and the answer is kept with the trip so it is not asked again.
   const [stayPagesLoading, setStayPagesLoading] = useState<Record<string, boolean>>({});
   const stayPagesAskedRef = useRef(new Set<string>());
-  const stayPagesUnsavedRef = useRef(false);
   const lookupItinerary = itineraries[activeVariant];
   useEffect(() => {
     const variant = lookupItinerary;
@@ -1389,7 +1426,6 @@ const Index = () => {
         if (it.id !== variant.id || !it.structuredData) return it;
         const next = applyStayPages(it.structuredData, found);
         if (next === it.structuredData) return it;
-        stayPagesUnsavedRef.current = true;
         return { ...it, content: JSON.stringify(next), structuredData: next };
       }));
     };
@@ -1425,8 +1461,7 @@ const Index = () => {
           // the lookup ran, and that version gets its own.
           if (JSON.stringify(buildPicturesRequest(it.structuredData)) !== JSON.stringify(request)) return it;
           const next = applyTripPictures(it.structuredData, request, found);
-          stayPagesUnsavedRef.current = true;
-          return { ...it, content: JSON.stringify(next), structuredData: next };
+            return { ...it, content: JSON.stringify(next), structuredData: next };
         }));
       })();
     }
@@ -1434,8 +1469,8 @@ const Index = () => {
 
   // A photo for each option's card as soon as the option exists, without
   // waiting for its itinerary: one lookup for every option still without one.
-  // An option is asked about once per session; a failed lookup is tried again
-  // on the next visit.
+  // An option is asked about once per visit; a failed lookup, or one that
+  // found no photo, is tried again on the next visit.
   // Asked-about options are remembered by id and what the cover is found
   // from, since ids repeat across trips, and an answer lands only on the
   // option it was asked for: another trip opened meanwhile keeps its own.
@@ -1455,31 +1490,27 @@ const Index = () => {
       setItineraries(prev => prev.map(it => {
         const key = keyById.get(it.id);
         if (!found.has(it.id) || key !== coverKey(it) || !needsCover(it)) return it;
-        stayPagesUnsavedRef.current = true;
+        // A miss is not saved: the next visit asks again.
+        if (!found.get(it.id)) return it;
         return { ...it, cover: { for: key, photo: found.get(it.id) ?? null } };
       }));
     })();
   }, [itineraries, preferences.cities, getHeaders]);
 
-  // A saved trip keeps the pages and pictures: its row is updated when it
-  // otherwise matches the screen. With unsaved changes on screen they wait for
-  // the next save, which carries them along with everything else.
-  useEffect(() => {
-    if (!stayPagesUnsavedRef.current || !isSaved || !user || !savedTripIdRef.current) return;
-    stayPagesUnsavedRef.current = false;
-    void supabase.from('saved_trips').update({
-      variants: itineraries as unknown as Json,
-    }).eq('id', savedTripIdRef.current);
-  }, [itineraries, isSaved, user]);
-
-  // The theme on screen is ready to share: written out, and not still going.
+  // What can be shared: the theme on screen once it's written out and not
+  // still going, and the whole trip once any theme is.
   const shareCandidate = itineraries[activeVariant];
-  const canShare = !!shareCandidate?.structuredData && !loadingVariants[shareCandidate.id];
+  const isReady = (v: ItineraryVariant | undefined) => !!v?.structuredData && !loadingVariants[v.id];
+  const themeReady = isReady(shareCandidate);
+  const readyCount = itineraries.filter(isReady).length;
+  const canShare = comparing && itineraries.length > 1 ? readyCount > 0
+    : itineraries.length > 1 ? themeReady || readyCount > 0
+    : themeReady;
 
-  // A link belongs to one theme: on switching themes, the next Share fetches
-  // (or makes) that theme's link instead.
+  // A theme's link belongs to that theme: on switching themes, the next Share
+  // fetches (or makes) that theme's link instead.
   useEffect(() => {
-    if (share && itineraries[activeVariant]?.id !== share.variantId) setShare(null);
+    if (share?.scope === "theme" && itineraries[activeVariant]?.id !== share.variantId) setShare(null);
   }, [share, itineraries, activeVariant]);
 
   // Whether the theme on screen has been shared, and how many have weighed
@@ -1489,14 +1520,14 @@ const Index = () => {
   const [showCrew, setShowCrew] = useState(false);
   const crewVariantId = shareCandidate?.id;
   useEffect(() => {
-    const tripId = savedTripIdRef.current;
-    if (!user || !isSaved || !tripId || !crewVariantId) { setCrew(null); return; }
+    const tripId = tripRowId;
+    if (!user || !tripId || !crewVariantId) { setCrew(null); return; }
     let cancelled = false;
     crewFeedback(tripId, crewVariantId)
       .then(d => { if (!cancelled) setCrew({ tripId, variantId: crewVariantId, weighedIn: d.counts.weighedIn, joined: d.counts.joined }); })
       .catch(() => { if (!cancelled) setCrew(null); });
     return () => { cancelled = true; };
-  }, [user, isSaved, crewVariantId, share?.token, showCrew]);
+  }, [user, tripRowId, crewVariantId, share?.token, showCrew]);
 
   // A locked-content tap on an already-unlocked trip (e.g. the resume failed
   // or the purchase landed on another tab) re-runs the resume instead of
@@ -1676,7 +1707,7 @@ const Index = () => {
     setItineraries([]);
     setActiveVariant(0);
     setIsSaved(false);
-    savedTripIdRef.current = null; // a fresh trip gets a fresh saved_trips row
+    setTripRow(null); // a fresh trip gets a fresh saved_trips row
     lastSharedRef.current = null;
     setShareToken(null);
     setShare(null);
@@ -1721,10 +1752,14 @@ const Index = () => {
             mediaNow = mergeReadings(mediaNow, reading);
             setMediaReading(mediaNow);
           }
-          const newLocations = identified
+          const spotted = identified
             .filter(d => d.confidence === 'high' || d.confidence === 'medium')
             .map(d => d.location)
-            .filter(loc => !isDismissed(loc))
+            .filter(loc => !isDismissed(loc));
+          // Kept on the item too, when it was read on its own, so the trip
+          // can say where each piece of inspiration is
+          effectivePreferences = { ...effectivePreferences, media: withItemPlaces(effectivePreferences.media, allImageUrls, spotted) };
+          const newLocations = spotted
             .filter(loc => !effectivePreferences.cities.some(c =>
               c.toLowerCase().includes(loc.toLowerCase()) || loc.toLowerCase().includes(c.toLowerCase())
             ));
@@ -1822,7 +1857,7 @@ const Index = () => {
         setIsAnalyzingMedia(false);
       }
     }
-  }, [preferences, suggestThemes, researchTrip, enqueueVariant, analyzeInspiration, notesReading, readNotes, applyNotePlaces, fillForm, targetsFor]);
+  }, [preferences, suggestThemes, researchTrip, enqueueVariant, analyzeInspiration, notesReading, readNotes, applyNotePlaces, fillForm, targetsFor, setTripRow]);
 
   const handleEdit = useCallback(async (editRequest: string) => {
     const current = itineraries[activeVariant];
@@ -1853,7 +1888,6 @@ const Index = () => {
           idx === activeVariant ? { ...it, content: displayContent, structuredData: undefined } : it
         ));
       }
-      setIsSaved(false); // Mark as unsaved after edit
       toast({ title: "Changes applied!", description: "Your itinerary has been updated" });
     } catch (error) {
       toast({ title: "Edit failed", description: error instanceof Error ? error.message : "Something went wrong", variant: "destructive" });
@@ -1887,8 +1921,9 @@ const Index = () => {
       <button
         onClick={handleSaveTrip}
         disabled={isSaving}
-        aria-label={isSaved ? "Saved" : "Save trip"}
-        title={isSaved ? "Saved" : "Save trip"}
+        aria-pressed={isSaved}
+        aria-label={isSaved ? "Remove from saved" : "Save trip"}
+        title={isSaved ? "Saved · tap to remove" : "Save trip"}
         className="flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground hover:text-foreground transition-colors disabled:opacity-40"
       >
         {isSaving ? (
@@ -1980,6 +2015,10 @@ const Index = () => {
             {/* The trip options: say plainly that these are alternatives to pick between */}
             {itineraries.length > 0 && (
               <div className="space-y-3">
+                {/* What they asked for, in their words and pictures, so the
+                    options read as answers to it and one trip looks unlike
+                    another */}
+                <TripWish wish={tripWish(preferences)} inspiration={inspirationItems(preferences)} />
                 {itineraries.length > 1 && (
                   <div className="flex items-start justify-between gap-4">
                     <div>
@@ -2090,6 +2129,7 @@ const Index = () => {
             tripId={crew.tripId}
             variantId={crew.variantId}
             themeLabel={(() => { const v = itineraries.find(it => it.id === crew.variantId); return v ? `${v.emoji} ${v.name}` : ""; })()}
+            themeLabels={Object.fromEntries(itineraries.map(it => [it.id, `${it.emoji} ${it.name}`.trim()]))}
             // The server already saved the new version as this theme's plan;
             // show it here too, so a later save doesn't put the old one back.
             onPublished={p => setItineraries(prev => prev.map(it =>
@@ -2099,11 +2139,19 @@ const Index = () => {
         <ShareDialog
           open={showShareDialog}
           onOpenChange={setShowShareDialog}
+          step={shareStep}
+          scope={shareScope}
+          onChoose={beginShare}
           url={share ? feedbackUrlFor(share.token) : null}
           themeLabel={shareCandidate ? `${shareCandidate.emoji} ${shareCandidate.name}`.trim() : "this trip"}
+          themeReady={themeReady}
+          themeCount={itineraries.length}
+          readyCount={readyCount}
           organizerName={share?.organizerName ?? firstName}
           onOrganizerNameChange={handleOrganizerNameChange}
-          hasLockedContent={!!shareCandidate?.structuredData?.access}
+          hasLockedContent={shareScope === "trip"
+            ? itineraries.some(v => isReady(v) && !!v.structuredData?.access)
+            : !!shareCandidate?.structuredData?.access}
           onStopSharing={handleStopSharing}
         />
         <UnlockDialog
@@ -2140,7 +2188,7 @@ const Index = () => {
               onClick={handleViewSavedTrips}
               className="min-h-11 text-[15px] underline-offset-4 hover:underline"
             >
-              Saved trips
+              Your trips
             </button>
             <UserMenu />
           </div>
@@ -2188,10 +2236,17 @@ const Index = () => {
                 if (reading) setMediaReading(prev => mergeReadings(prev, reading));
                 const overlaps = (cities: string[], loc: string) => cities.some(c =>
                   c.toLowerCase().includes(loc.toLowerCase()) || loc.toLowerCase().includes(c.toLowerCase()));
-                const newLocations = identified
+                const spotted = identified
                   .filter(d => d.confidence === 'high' || d.confidence === 'medium')
                   .map(d => d.location)
-                  .filter(loc => !isDismissed(loc))
+                  .filter(loc => !isDismissed(loc));
+                if (spotted.length > 0) {
+                  setPreferences(prev => {
+                    const media = withItemPlaces(prev.media, frameUrls, spotted);
+                    return media === prev.media ? prev : { ...prev, media };
+                  });
+                }
+                const newLocations = spotted
                   .filter(loc => !overlaps(preferencesRef.current.cities, loc));
                 if (newLocations.length > 0) {
                   // No toast: the places appear in the list right under the input

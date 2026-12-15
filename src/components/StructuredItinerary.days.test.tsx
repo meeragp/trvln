@@ -193,3 +193,28 @@ describe("a note on a stop", () => {
     expect(screen.queryByText(/Book the Arches timed entry/)).not.toBeInTheDocument();
   });
 });
+
+describe("stop cards", () => {
+  it("make the whole card the link: its booking page, its own page, or a map search", () => {
+    render(<StructuredItinerary data={makeItinerary()} />);
+    openDays();
+
+    // Bookable: the card books it
+    expect(screen.getByRole("link", { name: "Book Arches scenic drive" }).getAttribute("href"))
+      .toBe("https://www.recreation.gov/timed-entry/10088426");
+    // Nothing to book: the card finds it on the map, near the day's town
+    expect(screen.getByRole("link", { name: "Sunset at Delicate Arch viewpoint" }).getAttribute("href"))
+      .toBe("https://www.google.com/maps/search/?api=1&query=Sunset%20at%20Delicate%20Arch%20viewpoint%20Moab");
+    // A restaurant opens its own link
+    expect(screen.getByRole("link", { name: "Moab Diner" }).getAttribute("href"))
+      .toBe("https://www.google.com/maps/search/?api=1&query=Moab+Diner+Moab");
+  });
+
+  it("keep their votes and comment box working on top of the link", () => {
+    render(<StructuredItinerary data={makeItinerary()} />);
+    openDays();
+    const card = screen.getByRole("link", { name: "Moab Diner" }).parentElement as HTMLElement;
+    fireEvent.click(within(card).getByTitle("Request a change"));
+    expect(within(card).getByRole("textbox")).toBeInTheDocument();
+  });
+});

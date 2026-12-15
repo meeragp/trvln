@@ -18,16 +18,23 @@ import { latestPublished, type HandlerResult } from "./shareTrip.ts";
 import { listStops } from "./stopIds.ts";
 import { VIBE_DIRECTIONS, vibeSections, type VibeDirection } from "./vibeSections.ts";
 
+// variantId says which option a call is about. A whole-trip link carries
+// every option, so feedback calls on it must name one; view and join may
+// (the page opens on that option). On a one-option link it may only name
+// that option.
+type On = { token: string; variantId?: string };
 export type TripLinkInput =
-  | { action: "view"; token: string; version?: number }
-  | { action: "join"; token: string; name: string }
-  | { action: "preview"; token: string }
-  | { action: "overall"; token: string; sentiment: string; note?: string | null }
-  | { action: "vibes"; token: string; vibes: Record<string, string> }
-  | { action: "react"; token: string; stopId: string; reaction: string | null; reasons?: string[]; note?: string | null }
-  | { action: "idea"; token: string; text: string; note?: string | null; stopId?: string | null }
-  | { action: "idea_remove"; token: string; ideaId: string }
-  | { action: "ideas"; token: string };
+  | ({ action: "view"; version?: number } & On)
+  | ({ action: "join"; name: string } & On)
+  | { action: "preview"; token: string; variantId?: undefined }
+  | ({ action: "overall"; sentiment: string; note?: string | null } & On)
+  | ({ action: "vibes"; vibes: Record<string, string> } & On)
+  | ({ action: "react"; stopId: string; reaction: string | null; reasons?: string[]; note?: string | null } & On)
+  | ({ action: "idea"; text: string; note?: string | null; stopId?: string | null } & On)
+  | ({ action: "idea_remove"; ideaId: string } & On)
+  | ({ action: "ideas" } & On)
+  // Which option this friend would pick; null takes it back. Whole-trip links only.
+  | { action: "pick"; token: string; variantId: string | null };
 
 export const SENTIMENTS: readonly Sentiment[] = ["love", "mostly_good", "needs_changes"];
 export const REACTIONS: readonly Reaction[] = ["love", "fine", "not_for_me"];
@@ -84,20 +91,53 @@ export const publicChangelog = (changelog: unknown) =>
       }))
     : [];
 
+/** One option a link carries, at its current published version. */
+type LinkOption = { variantId: string; versions: TripVersionRow[]; current: TripVersionRow };
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
 async function loadLink(store: FeedbackStore, token: string) {
   const link = await store.getLiveLinkByToken(token);
   if (!link) return null;
   const trip = await store.getSavedTrip(link.trip_id);
   if (!trip) return null;
-  const versions = await store.listVersions(link.trip_id, link.variant_id);
-  const current = latestPublished(versions);
-  if (!current) return null;
-  return { link, trip, versions, current };
+  // A whole-trip link carries every option the trip has that was shared (has
+  // a published version), in the trip's order; one still being written when
+  // the organizer shared isn't there until they share again.
+  const ids = link.variant_id !== null ? [link.variant_id]
+    : (Array.isArray(trip.variants) ? trip.variants : [])
+      .map(v => (isObj(v) && typeof v.id === "string" ? v.id : null))
+      .filter((id): id is string => id !== null);
+  const options: LinkOption[] = [];
+  for (const variantId of [...new Set(ids)]) {
+    const versions = await store.listVersions(link.trip_id, variantId);
+    const current = latestPublished(versions);
+    if (current) options.push({ variantId, versions, current });
+  }
+  if (!options.length) return null;
+  return { link, trip, options, wholeTrip: link.variant_id === null };
 }
 
-const headerFor = (link: ShareLinkRow, savedTitle: string, preferences: unknown, itinerary: unknown) => {
-  const { title, dates } = tripHeadline(savedTitle, preferences, itinerary);
-  return { title, dates, organizerName: link.organizer_name, hasCover: !!link.cover_place_id };
+/** An option's name, emoji and tagline as the organizer's app shows them. Field by field: nothing else of the row. */
+function optionLabel(variants: unknown, variantId: string) {
+  const v = (Array.isArray(variants) ? variants : []).find(x => isObj(x) && x.id === variantId);
+  const text = (x: unknown, max: number) => (typeof x === "string" ? x.trim().slice(0, max) : "");
+  return {
+    name: text(isObj(v) ? v.name : null, 80) || "Trip option",
+    emoji: text(isObj(v) ? v.emoji : null, 16),
+    tagline: text(isObj(v) ? v.tagline : null, 200) || null,
+  };
+}
+
+// A whole-trip link is headed by where the trip goes, not by one option's
+// take on it, and says how many options there are.
+const headerFor = (link: ShareLinkRow, savedTitle: string, preferences: unknown, options: LinkOption[]) => {
+  const wholeTrip = link.variant_id === null;
+  const { title, dates } = tripHeadline(savedTitle, preferences, wholeTrip ? null : options[0].current.itinerary);
+  return {
+    title, dates, organizerName: link.organizer_name, hasCover: !!link.cover_place_id,
+    ...(wholeTrip ? { optionCount: options.length } : {}),
+  };
 };
 
 /** One of the invitee's own ideas, as their page shows it. */
@@ -151,22 +191,69 @@ export async function handleTripLink(
   const now = deps.now ?? (() => new Date());
   const loaded = await loadLink(store, input.token);
   if (!loaded) return fail(404, "link_not_found");
-  const { link, trip, versions, current } = loaded;
+  const { link, trip, options, wholeTrip } = loaded;
+  const header = () => headerFor(link, trip.title, trip.preferences, options);
 
   // What a link preview (iMessage, WhatsApp) shows. Read by the Vercel
   // function that renders the page's meta tags; not an open.
   if (input.action === "preview") {
-    return { status: 200, body: { trip: headerFor(link, trip.title, trip.preferences, current.itinerary) } };
+    return { status: 200, body: { trip: header() } };
   }
+
+  const findParticipant = () => (deviceHash ? store.findParticipant(trip.id, deviceHash) : Promise.resolve(null));
+
+  if (input.action === "pick") {
+    if (!wholeTrip) return fail(400, "not_a_trip_link");
+    const me = await findParticipant();
+    if (!me) return fail(403, "join_first");
+    if (input.variantId !== null && !options.some(o => o.variantId === input.variantId)) return fail(400, "unknown_option");
+    const before = await store.getPick(me.id);
+    if (before !== input.variantId) {
+      await store.setPick(me.id, trip.id, input.variantId);
+      await store.logEvent({
+        name: "option_picked",
+        trip_id: trip.id,
+        inviter_id: link.created_by,
+        participant_id: me.id,
+        properties: { variant_id: input.variantId, from: before, via: "trip" },
+      });
+    }
+    return { status: 200, body: { myPick: input.variantId } };
+  }
+
+  // Which option this call is about. On a whole-trip link, view and join open
+  // on the one asked for, else this friend's pick, else the first; feedback
+  // must say which option it is for.
+  const asked = input.variantId;
+  let option: LinkOption | undefined;
+  if (asked !== undefined) {
+    option = options.find(o => o.variantId === asked);
+    if (!option) return fail(404, "option_not_found");
+  } else if (!wholeTrip) {
+    option = options[0];
+  } else if (input.action === "view" || input.action === "join") {
+    const me = input.action === "view" ? await findParticipant() : null;
+    const pick = me ? await store.getPick(me.id) : null;
+    option = options.find(o => o.variantId === pick) ?? options[0];
+  } else {
+    return fail(400, "option_required");
+  }
+  const { variantId, versions, current } = option;
+  // Instrumentation says which link a friend came in by.
+  const via = wholeTrip ? { via: "trip" } : {};
 
   // The plan itself is only for people who have said who they are: until
   // this device has joined with a first name, view returns the header (whose
   // trip, where, when) and nothing of the itinerary.
   const planFor = async (shown: TripVersionRow, me: Pick<ParticipantRow, "id" | "display_name">) => ({
     trip: {
-      ...headerFor(link, trip.title, trip.preferences, current.itinerary),
+      ...header(),
       preferences: publicPreferences(trip.preferences),
     },
+    // A whole-trip link: every option, to compare and pick between, with
+    // whether this friend has weighed in on each and which they'd pick. Their
+    // own feedback only, as everywhere here.
+    ...(wholeTrip ? { options: await optionsFor(me.id) } : {}),
     version: {
       number: shown.version_number,
       isCurrent: shown.id === current.id,
@@ -184,6 +271,21 @@ export async function handleTripLink(
       status: await statusFor(store, trip.id, shown.id),
     },
   });
+
+  async function optionsFor(participantId: string) {
+    const pick = await store.getPick(participantId);
+    return {
+      active: variantId,
+      myPick: options.some(o => o.variantId === pick) ? pick : null,
+      list: await Promise.all(options.map(async o => ({
+        id: o.variantId,
+        ...optionLabel(trip.variants, o.variantId),
+        versionNumber: o.current.version_number,
+        itinerary: o.current.itinerary,
+        weighedIn: !!(await store.getMyFeedback(participantId, o.current.id)).overall,
+      }))),
+    };
+  }
 
   if (input.action === "join") {
     if (!deviceHash) return fail(400, "device_required");
@@ -204,7 +306,7 @@ export async function handleTripLink(
         version_number: current.version_number,
         inviter_id: link.created_by,
         participant_id: row.id,
-        properties: { variant_id: link.variant_id },
+        properties: { variant_id: variantId, ...via },
       });
     }
     // The plan comes back with the join, so the page needn't ask again (and
@@ -213,7 +315,7 @@ export async function handleTripLink(
   }
 
   if (input.action === "idea" || input.action === "idea_remove" || input.action === "ideas") {
-    const me = deviceHash ? await store.findParticipant(trip.id, deviceHash) : null;
+    const me = await findParticipant();
     if (!me) return fail(403, "join_first");
     const destination = tripDestination(trip.preferences, current.itinerary);
     const later = (work: Promise<unknown>) => (deps.background ? (deps.background(work), Promise.resolve()) : work);
@@ -242,7 +344,7 @@ export async function handleTripLink(
           version_number: current.version_number,
           inviter_id: link.created_by,
           participant_id: me.id,
-          properties: { variant_id: link.variant_id, kind: parsed.kind, stop_id: stopId, has_note: !!note },
+          properties: { variant_id: variantId, ...via, kind: parsed.kind, stop_id: stopId, has_note: !!note },
         });
         mine = [...mine, row];
         await later(run(row).then(done => { mine = mine.map(i => (i.id === done.id ? done : i)); }));
@@ -264,7 +366,7 @@ export async function handleTripLink(
   }
 
   if (input.action === "overall" || input.action === "vibes" || input.action === "react") {
-    const me = deviceHash ? await store.findParticipant(trip.id, deviceHash) : null;
+    const me = await findParticipant();
     if (!me) return fail(403, "join_first");
     const keyed = {
       trip_id: trip.id,
@@ -282,7 +384,7 @@ export async function handleTripLink(
       await store.upsertOverall({ participant_id: me.id, trip_version_id: current.id, sentiment, note });
       await store.logEvent({
         name: "overall_submitted", ...keyed,
-        properties: { variant_id: link.variant_id, sentiment, has_note: !!note, edit: !!before.overall },
+        properties: { variant_id: variantId, ...via, sentiment, has_note: !!note, edit: !!before.overall },
       });
     } else if (input.action === "vibes") {
       const offered = new Set(vibeSections(current.itinerary).map(v => v.key as string));
@@ -296,7 +398,7 @@ export async function handleTripLink(
       await store.replaceVibes(me.id, current.id, rows);
       await store.logEvent({
         name: "vibe_submitted", ...keyed,
-        properties: { variant_id: link.variant_id, count: rows.length, edit: before.vibes.length > 0 },
+        properties: { variant_id: variantId, ...via, count: rows.length, edit: before.vibes.length > 0 },
       });
     } else {
       if (!listStops(current.itinerary).some(st => st.id === input.stopId)) return fail(400, "unknown_stop");
@@ -317,7 +419,7 @@ export async function handleTripLink(
       if (input.reaction !== null || had) {
         await store.logEvent({
           name: "stop_reacted", ...keyed,
-          properties: { variant_id: link.variant_id, stop_id: input.stopId, reaction: input.reaction, edit: had },
+          properties: { variant_id: variantId, ...via, stop_id: input.stopId, reaction: input.reaction, edit: had },
         });
       }
     }
@@ -329,7 +431,7 @@ export async function handleTripLink(
   }
 
   // view
-  const me = deviceHash ? await store.findParticipant(trip.id, deviceHash) : null;
+  const me = await findParticipant();
   const shown = !me ? current
     : input.version !== undefined ? published(versions).find(v => v.version_number === input.version)
     : current;
@@ -345,11 +447,11 @@ export async function handleTripLink(
     participant_id: me?.id ?? null,
     // The device hash (not the token) lets the organizer's view count
     // distinct openers who never entered a name.
-    properties: { variant_id: link.variant_id, device: deviceHash, joined: !!me },
+    properties: { variant_id: variantId, ...via, device: deviceHash, joined: !!me },
   });
 
   if (!me) {
-    return { status: 200, body: { trip: headerFor(link, trip.title, trip.preferences, current.itinerary), version: null, versions: [], me: null } };
+    return { status: 200, body: { trip: header(), version: null, versions: [], me: null } };
   }
   return { status: 200, body: await planFor(shown, me) };
 }

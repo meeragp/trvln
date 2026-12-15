@@ -286,6 +286,7 @@ Use this exact schema. Every field shown is required unless marked optional. All
     "highlights": ["Top experience 1", "Top experience 2", "Top experience 3"],
     "assumptions": ["Day 3: the Sete Cidades viewpoint road closes in fog — check conditions that morning and swap with Day 4 if it is shut."],
     "bestTimeNote": "Best in May or October for fewer crowds and pleasant weather.",
+    "weather": "Mild and changeable in May: highs around 66°F (19°C), lows near 55°F (13°C), and a passing shower most days, so pack a rain shell and layers.",
     "vibeSummary": "Volcanic coastlines, thermal springs, and slow island mornings at an easy pace."
   },
   "budget": {
@@ -520,6 +521,7 @@ STRICT RULES:
 - Omit bookingUrl entirely if it would be an empty string
 - If noFlight is true, set flights.skip to true and flights.options to []
 - Always populate summary.bestTimeNote with 1 sentence about the best time to visit and why
+- Always populate summary.weather with 1 sentence (30 words max) on what the weather is typically like on the traveler's dates — or the recommended dates when they gave none — taken from the seasonal research: typical highs and lows in °F with °C in parentheses, rain, snow, wind or humidity worth knowing, and what that means for packing or the days. Where the trip spans places with different weather (a coast and a mountain), say how they differ. Typical conditions only: a specific risk the traveler must plan around (storm season, smoke, a road that closes in snow) belongs in summary.assumptions, not here.
 - Always populate summary.vibeSummary with ONE short evocative sentence (10-16 words) capturing the trip's overall vibe and pace — e.g. "Old towns, sea-captains' palaces, island churches, and centuries of maritime history." No destination name, no markdown.
 - Always populate flights.context with a summary of the routing (e.g. "Round-trip from City to Destination (IATA) · N stops · ~Xh door to gate.")
 - Always populate all structured flight fields: airlineCode, route, viaCity, airline, stops, duration, departureTime. Set badge to "Best value", "Fastest", or omit for others.
@@ -2087,7 +2089,7 @@ Put all of this in the \`emit_trip_plan\` tool call. Do not write the itinerary 
     const DETAILS_PARTS: DetailsPart[] = ["overview", "costs", "bookings"];
     const detailsFields = (part: DetailsPart, plan: { dayCount: number; notes: string[] }) => {
       const nights = "for the nights the roster spends in each place";
-      if (part === "overview") return `- **summary** — duration is ${plan.dayCount} day${plan.dayCount === 1 ? "" : "s"}. highlights are the trip's top experiences, taken from the roster above. assumptions holds the constraints the traveler must accept from the research (conditions, access, conflicts the research reported), following the summary.assumptions rules; reservations and permits go in the booking checklist, which another call writes.${plan.notes.length ? ` These planner's notes are already added to assumptions, so do not restate them in any wording: ${JSON.stringify(plan.notes)}.` : ""} Leave totalBudget out: it is filled in from the budget.
+      if (part === "overview") return `- **summary** — duration is ${plan.dayCount} day${plan.dayCount === 1 ? "" : "s"}. highlights are the trip's top experiences, taken from the roster above. weather is what to expect on the trip's dates, from the seasonal research, following the summary.weather rule. assumptions holds the constraints the traveler must accept from the research (conditions, access, conflicts the research reported), following the summary.assumptions rules; reservations and permits go in the booking checklist, which another call writes.${plan.notes.length ? ` These planner's notes are already added to assumptions, so do not restate them in any wording: ${JSON.stringify(plan.notes)}.` : ""} Leave totalBudget out: it is filled in from the budget.
 - **alternatives** — additions that fit around this plan without replacing a day.
 - **flights** — ${noFlight ? "no flight is needed: set skip to true and options to []." : "routed to where day 1 begins and home from where the last day ends."}`;
       if (part === "costs") return `- **budget** — price the Accommodation line from the stays above ${nights}, Activities from what the roster actually does, and Flights from the flight research and the traveler's flight budget.`;
