@@ -34,7 +34,7 @@ export function TripPhoto({ photo, alt, width = 800, className, fallback, credit
         className="absolute inset-0 h-full w-full object-cover"
       />
       {credit && first && (
-        <span className="absolute bottom-1.5 left-1.5 max-w-[85%] truncate rounded bg-foreground/70 px-1.5 py-0.5 text-[10px] leading-tight text-background">
+        <span className="absolute bottom-1.5 left-1.5 z-20 max-w-[85%] truncate rounded bg-foreground/70 px-1.5 py-0.5 text-[10px] leading-tight text-background">
           {first.uri ? (
             <a href={first.uri} target="_blank" rel="noopener noreferrer" className="hover:underline">
               {authors}

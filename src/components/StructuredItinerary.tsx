@@ -1,5 +1,5 @@
-import { useState, useCallback, useEffect, useMemo, lazy, Suspense, Fragment, type ReactNode } from "react";
-import { ItineraryData } from "@/types/itinerary";
+import { useState, useCallback, useEffect, useMemo, useRef, lazy, Suspense, Fragment, type ReactNode } from "react";
+import type { ItineraryData, TripMoment } from "@/types/itinerary";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
@@ -10,7 +10,7 @@ import { reservationsToShow } from "@/lib/reservations";
 import { TripMoments } from "./TripMoments";
 import { TripPhoto } from "./TripPhoto";
 import { DayArt } from "./DayArt";
-import { dayPictureFor, momentsFor } from "@/lib/tripPictures";
+import { dayPictureFor, momentTarget, momentsFor } from "@/lib/tripPictures";
 import { adultsFor, buildStayLinks, isVacationRental, hotelPages, monthStart, perRoomFor, stayCardUrl, stayDates, dayDates } from "@/lib/stayLinks";
 import { partySize } from "@/lib/party";
 import { partyTotal, totalLabel } from "@/lib/budgetTotals";
@@ -264,6 +264,34 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
 
   const activeDay = data.days[activeDayIdx];
   const moments = momentsFor(data);
+
+  // A highlight was opened: show its day, and once that day is drawn, bring
+  // its stop (or, for a highlight that is the whole day, the day) into view.
+  const daysTopRef = useRef<HTMLDivElement>(null);
+  const [pendingScroll, setPendingScroll] = useState<{ stopKey?: string } | null>(null);
+  const openMoment = (moment: TripMoment): (() => void) | null => {
+    const target = momentTarget(data, moment);
+    if (!target) return null;
+    return () => {
+      setActiveTab('days');
+      setActiveDayIdx(target.dayIdx);
+      setActiveStopKey(target.stopKey ?? null);
+      setCurrentPeriodIdx(0);
+      setPendingScroll({ stopKey: target.stopKey });
+    };
+  };
+  useEffect(() => {
+    if (!pendingScroll || activeTab !== 'days') return;
+    setPendingScroll(null);
+    // A stop the day does not show (closed at that hour) has no card.
+    const card = pendingScroll.stopKey ? document.getElementById(stopDomId(pendingScroll.stopKey)) : null;
+    if (card) {
+      card.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
+    } else if (daysTopRef.current) {
+      const top = daysTopRef.current.getBoundingClientRect().top + window.scrollY - stickyTop() - 16;
+      window.scrollTo({ top: Math.max(0, top), behavior: scrollBehavior() });
+    }
+  }, [pendingScroll, activeTab, activeDayIdx]);
 
   // Assumptions about one stop or day are shown there; the rest, grouped,
   // on the overview.
@@ -912,7 +940,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
           <div>
             <h4 className="text-base font-bold text-foreground mb-3">Highlights</h4>
             {moments ? (
-              <TripMoments moments={moments} />
+              <TripMoments moments={moments} onOpen={openMoment} />
             ) : (
               <ul className="space-y-2">
                 {data.summary.highlights.map((h, i) => (
@@ -1071,7 +1099,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
 
       {/* ── Days ── */}
       {activeTab === 'days' && (
-        <div className="space-y-4">
+        <div ref={daysTopRef} className="space-y-4">
           {/* Day strip: each day as its photo, title and what it asks */}
           <div className="flex gap-2.5 overflow-x-auto pb-1" style={{ scrollbarWidth: 'none' }}>
             {data.days.map((day, i) => {

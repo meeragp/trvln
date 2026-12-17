@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import { StructuredItinerary } from "./StructuredItinerary";
 import { makeItinerary } from "@/test/fixtures/itinerary";
+import { applyTripPictures, buildPicturesRequest } from "@/lib/tripPictures";
 import { makeMontreal } from "@/test/fixtures/montreal";
 import type { DayStop } from "@/lib/dayRoute";
 
@@ -130,6 +131,32 @@ describe("one-page day", () => {
     const card = document.getElementById("stop-d0-p1-a0")!;
     expect(card.className).toContain("ring-2");
     expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+  });
+
+  it("opens a highlight at its day and stop, and leaves out-of-plan ones unlinked", () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    window.scrollTo = vi.fn() as typeof window.scrollTo;
+    const data = withCoords();
+    data.pictures = applyTripPictures(data, buildPicturesRequest(data), {
+      moments: [
+        { title: "Mesa Arch at sunrise", effort: "5:30am start", dayNumber: 2, stop: "Mesa Arch sunrise" },
+        { title: "Arches at golden hour", dayNumber: 1 },
+        { title: "Somewhere unplaced" },
+      ],
+      days: [],
+    }).pictures;
+    render(<StructuredItinerary data={data} />);
+
+    expect(screen.queryByRole("button", { name: /^Somewhere unplaced/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Mesa Arch at sunrise: show it in the day plan" }));
+    expect(screen.getByRole("button", { name: /^Day 2/ })).toHaveAttribute("aria-pressed", "true");
+    expect(document.getElementById("stop-d1-p0-a0")!.className).toContain("ring-2");
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+    fireEvent.click(screen.getByRole("button", { name: "Arches at golden hour: show it in the day plan" }));
+    expect(screen.getByRole("button", { name: /^Day 1/ })).toHaveAttribute("aria-pressed", "true");
+    expect(window.scrollTo).toHaveBeenCalled();
   });
 
   it("keeps locked days free of maps and route numbers", () => {

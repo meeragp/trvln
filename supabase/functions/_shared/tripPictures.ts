@@ -10,6 +10,10 @@
 //     whether a 4:30am start is worth the geysers is the traveler's call;
 //   - place: the one findable place whose photo shows it, or null;
 //   - for a day spent getting somewhere, where from and to, and how.
+// It also says which day, and which stop on it, each moment is, so the page
+// can link a highlight to where it is planned. A highlight no day contains
+// (the overview is written alongside the days, and the two can drift) is
+// dropped rather than shown as part of the trip.
 
 export type DayInput = {
   dayNumber: number;
@@ -18,12 +22,16 @@ export type DayInput = {
   transitNote?: string;
   overview?: string;
   stops: string[];
+  meals?: string[];
 };
 
 export type TravelMode = "flight" | "drive" | "train" | "bus" | "boat" | "walk";
 export type Travel = { from: string; to: string; mode: TravelMode };
 
-export type MomentPlan = { title: string; effort: string; place: string | null };
+// dayNumber and stop say where the trip plans the moment: the stop is copied
+// from that day's stops or meals, and null when the moment is the day as a
+// whole (or the answer named no stop the day has).
+export type MomentPlan = { title: string; effort: string; place: string | null; dayNumber: number | null; stop: string | null };
 export type DayPlan = { dayNumber: number; effort: string; place: string | null; travel: Travel | null };
 
 export const MAX_MOMENTS = 5;
@@ -38,6 +46,7 @@ export function buildPrompt(destination: string, highlights: string[], days: Day
     ...(d.transitNote ? { transit: d.transitNote } : {}),
     ...(d.overview ? { overview: d.overview } : {}),
     ...(d.stops.length ? { stops: d.stops } : {}),
+    ...(d.meals?.length ? { meals: d.meals } : {}),
   })).join("\n");
 
   return `A traveler is choosing between a few trips. This is one of them: ${destination}.
@@ -50,12 +59,14 @@ ${dayLines}
 
 Return a JSON object:
 {
-  "moments": [ { "title": string, "effort": string, "place": string | null } ],
+  "moments": [ { "title": string, "effort": string, "place": string | null, "day": number | null, "stop": string | null } ],
   "days": [ { "day": number, "effort": string, "place": string | null, "travel": { "from": string, "to": string, "mode": "flight" | "drive" | "train" | "bus" | "boat" | "walk" } | null } ]
 }
 
 moments: exactly one per highlight above, in the same order.
 - title: that highlight in at most 7 words. Keep its proper nouns; drop filler. Same meaning, never a new claim.
+- day: the number of the day above whose plan contains it — in its title, overview, stops or meals. When several do, the day it is most about. null when no day above contains it: the highlight names a place or activity the days never visit or do. Judge by the days, not by the highlight's wording; the same place under a shorter or longer name counts.
+- stop: the one entry of that day's stops or meals that it is, copied exactly as written there. null when it is the day as a whole rather than one stop, or when day is null.
 
 days: exactly one per day above.
 
@@ -86,19 +97,29 @@ function travel(v: unknown): Travel | null {
 }
 
 /** The model's answer, shaped: one moment per highlight (dropping any it left
- *  blank) and one entry per known day. */
+ *  blank, and any it says no day contains) and one entry per known day. */
 export function shapeAnswer(
   answer: unknown,
   highlights: string[],
-  dayNumbers: number[],
+  tripDays: { dayNumber: number; stops?: string[]; meals?: string[] }[],
 ): { moments: MomentPlan[]; days: DayPlan[] } {
   const a = answer && typeof answer === "object" ? answer as Record<string, unknown> : {};
   const rawMoments = Array.isArray(a.moments) ? a.moments : [];
+  const dayNumbers = tripDays.map(d => d.dayNumber);
   const moments = highlights.slice(0, MAX_MOMENTS).flatMap((h, i) => {
     const m = rawMoments[i] && typeof rawMoments[i] === "object" ? rawMoments[i] as Record<string, unknown> : {};
     const title = text(m.title, 90) || text(h, 90);
     if (!title) return [];
-    return [{ title, effort: text(m.effort, 120), place: place(m.place) }];
+    // An explicit null is the model saying no day has it: not part of the
+    // trip. A missing or unknown day number is a weak answer, not that
+    // verdict, so the moment stays, linked to nothing.
+    if (rawMoments[i] && "day" in m && m.day === null) return [];
+    const day = typeof m.day === "number" ? tripDays.find(d => d.dayNumber === m.day) : undefined;
+    const stopText = day ? text(m.stop, 200) : "";
+    const stop = stopText
+      ? [...(day!.stops ?? []), ...(day!.meals ?? [])].find(s => s.toLowerCase() === stopText.toLowerCase()) ?? null
+      : null;
+    return [{ title, effort: text(m.effort, 120), place: place(m.place), dayNumber: day?.dayNumber ?? null, stop }];
   });
 
   const byDay = new Map<number, Record<string, unknown>>();

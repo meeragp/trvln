@@ -26,6 +26,7 @@ const RequestSchema = z.object({
     transitNote: z.string().max(400).optional(),
     overview: z.string().max(800).optional(),
     stops: z.array(z.string().max(200)).max(15),
+    meals: z.array(z.string().max(200)).max(15).optional(),
   })).min(1).max(30),
   near: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).optional(),
   // Also answer with the place each moment and day was searched as, and what
@@ -83,7 +84,7 @@ serve(async (req) => {
       console.error("add-trip-pictures: model did not return JSON");
       return json({ error: "Unreadable answer" }, 502);
     }
-    const plan = shapeAnswer(answer, highlights, days.map(d => d.dayNumber));
+    const plan = shapeAnswer(answer, highlights, days);
 
     const searches: PlaceSearchTrace[] = [];
     const sets = await findPlacePhotoSets(
@@ -103,7 +104,13 @@ serve(async (req) => {
     const dayPhotos = assigned.slice(plan.moments.length);
 
     return json({
-      moments: plan.moments.map((m, i) => ({ title: m.title, effort: m.effort, photo: momentPhotos[i] })),
+      moments: plan.moments.map((m, i) => ({
+        title: m.title,
+        effort: m.effort,
+        photo: momentPhotos[i],
+        ...(m.dayNumber !== null ? { dayNumber: m.dayNumber } : {}),
+        ...(m.stop ? { stop: m.stop } : {}),
+      })),
       days: plan.days.map((d, i) => ({ dayNumber: d.dayNumber, effort: d.effort, photo: dayPhotos[i], travel: d.travel })),
       ...(debug
         ? {

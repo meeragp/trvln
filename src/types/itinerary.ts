@@ -188,6 +188,11 @@ export interface TripMoment {
   title: string;
   effort?: string;
   photo?: PlacePhoto | null;
+  // Where the trip plans it: the day, and the stop on that day as it was
+  // named to the pictures lookup (an activity's map query or name, or a
+  // meal's name). The overview links the moment there.
+  dayNumber?: number;
+  stop?: string;
 }
 
 export type TravelMode = 'flight' | 'drive' | 'train' | 'bus' | 'boat' | 'walk';
