@@ -213,12 +213,11 @@ describe("trip chooser", () => {
         onAdd={onAdd}
       />,
     );
-    // One + beside the last card (tablet up), one ending the row (phone); CSS shows one.
-    const pluses = screen.getAllByRole("button", { name: "Add another option" });
-    expect(pluses).toHaveLength(2);
+    // One +, ending the row right after the last card.
+    const plus = screen.getByRole("button", { name: "Add another option" });
     const lastCard = screen.getByRole("button", { name: /Glaciers/, pressed: false }).parentElement!;
-    expect(lastCard).toContainElement(pluses[0]);
-    fireEvent.click(pluses[0]);
+    expect(lastCard.nextElementSibling).toBe(plus);
+    fireEvent.click(plus);
     fireEvent.change(screen.getByRole("textbox", { name: "Anything in particular?" }), { target: { value: "somewhere warm " } });
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     expect(onAdd).toHaveBeenCalledWith("somewhere warm");
@@ -235,7 +234,7 @@ describe("trip chooser", () => {
         onAdd={vi.fn()}
       />,
     );
-    expect(screen.getByRole("status")).toContainElement(screen.getAllByRole("button", { name: "Add another option" })[0]);
+    expect(screen.getByRole("status").nextElementSibling).toBe(screen.getByRole("button", { name: "Add another option" }));
     rerender(
       <ItinerarySwitcher
         variants={[variant("a", "Desert", pictured()), variant("b", "Coast")]}

@@ -1,6 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
-import { Loader2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import type { ItineraryVariant } from "@/pages/Index";
 import { TripPhoto } from "@/components/TripPhoto";
 import { momentsFor, variantCover, variantPlace } from "@/lib/tripPictures";
@@ -21,7 +21,7 @@ interface ItinerarySwitcherProps {
   replacing?: Record<string, boolean>;
   // New options being found, each shown as a placeholder card.
   adding?: number;
-  // Asking for one more: a small + after the last card. Left out at the cap.
+  // Asking for one more: a small + at the end of the row. Left out at the cap.
   onAdd?: (ask: string) => void;
   // A short note under a card, by variant id ("★ Your pick").
   marks?: Record<string, string>;
@@ -42,7 +42,8 @@ export function ItinerarySwitcher({
   onAdd,
   marks,
 }: ItinerarySwitcherProps) {
-  // On a phone the cards scroll sideways: keep the open trip's card in view.
+  // The cards sit in one row that scrolls sideways: keep the open trip's
+  // card in view.
   const rowRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const row = rowRef.current;
@@ -51,19 +52,53 @@ export function ItinerarySwitcher({
     row.scrollTo?.({ left: card.offsetLeft - row.offsetLeft, behavior: "smooth" });
   }, [activeIndex]);
 
-  // From a tablet up the + sits just outside the last card, in the page's
-  // margin; on a phone it ends the sideways row.
-  const lastIndex = variants.length + adding - 1;
-  const besideLast = (index: number) => onAdd && index === lastIndex && (
-    <AddOptionButton onAdd={onAdd} className="absolute left-full top-1/2 ml-1 hidden -translate-y-1/2 md:flex lg:ml-2.5" />
-  );
+  // On a wider screen three cards fit across. Past three, each is a little
+  // narrower so the next one peeks in, and arrows scroll the row for anyone
+  // without a trackpad. The + ends the row, so three cards leave room for it.
+  const count = variants.length + adding;
+  const cardWidth = count > 3
+    ? "w-[72%] md:w-[30%]"
+    : onAdd
+      ? "w-[72%] md:w-[calc((100%-3*0.625rem-1.75rem)/3)]"
+      : "w-[72%] md:w-[calc((100%-1.25rem)/3)]";
+  const [canScroll, setCanScroll] = useState({ left: false, right: false });
+  const measure = useCallback(() => {
+    const row = rowRef.current;
+    if (!row) return;
+    const left = row.scrollLeft > 1;
+    const right = row.scrollLeft + row.clientWidth < row.scrollWidth - 1;
+    setCanScroll(c => (c.left === left && c.right === right ? c : { left, right }));
+  }, []);
+  useEffect(() => {
+    measure();
+    const row = rowRef.current;
+    if (!row || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [measure, count]);
+  const scrollBy = (direction: 1 | -1) => {
+    const row = rowRef.current;
+    if (!row) return;
+    row.scrollBy?.({ left: direction * row.clientWidth * 0.9, behavior: "smooth" });
+  };
+  const arrow = "absolute top-1/2 z-10 hidden h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-input bg-card/95 text-foreground shadow-medium backdrop-blur-sm transition-colors hover:border-foreground md:flex";
 
   return (
-    <div ref={rowRef} className="group/options flex gap-2.5 overflow-x-auto pb-1 snap-x md:grid md:grid-cols-3 md:overflow-visible" style={{ scrollbarWidth: 'none' }}>
+    <div className="relative">
+    {canScroll.left && (
+      <button type="button" aria-label="Scroll to earlier options" onClick={() => scrollBy(-1)} className={cn(arrow, "-left-3")}>
+        <ChevronLeft className="h-4 w-4" />
+      </button>
+    )}
+    {canScroll.right && (
+      <button type="button" aria-label="Scroll to more options" onClick={() => scrollBy(1)} className={cn(arrow, "-right-3")}>
+        <ChevronRight className="h-4 w-4" />
+      </button>
+    )}
+    <div ref={rowRef} onScroll={measure} className="group/options flex gap-2.5 overflow-x-auto p-px pb-1 snap-x" style={{ scrollbarWidth: 'none' }}>
       {variants.map((variant, index) => {
-        if (replacing[variant.id]) {
-          return <FindingOptionCard key={variant.id} label="Finding a new option…">{besideLast(index)}</FindingOptionCard>;
-        }
+        if (replacing[variant.id]) return <FindingOptionCard key={variant.id} label="Finding a new option…" className={cardWidth} />;
         const isActive = !noneActive && index === activeIndex;
         const isLoading = loadingVariants[variant.id];
         const hasContent = variant.content.length > 0;
@@ -72,7 +107,7 @@ export function ItinerarySwitcher({
         const coverAlt = momentsFor(variant.structuredData)?.find(m => m.photo === cover)?.title ?? place;
 
         return (
-          <div key={variant.id} className="group/option relative flex w-[72%] shrink-0 snap-start md:w-auto">
+          <div key={variant.id} className={cn("group/option relative flex shrink-0 snap-start", cardWidth)}>
           <button
             onClick={() => onSelect(index)}
             aria-pressed={isActive}
@@ -123,14 +158,12 @@ export function ItinerarySwitcher({
               className="absolute right-0.5 top-0.5"
             />
           )}
-          {besideLast(index)}
           </div>
         );
       })}
-      {Array.from({ length: adding }, (_, i) => (
-        <FindingOptionCard key={`adding-${i}`}>{besideLast(variants.length + i)}</FindingOptionCard>
-      ))}
-      {onAdd && <AddOptionButton onAdd={onAdd} className="shrink-0 self-center md:hidden" />}
+      {Array.from({ length: adding }, (_, i) => <FindingOptionCard key={`adding-${i}`} className={cardWidth} />)}
+      {onAdd && <AddOptionButton onAdd={onAdd} className="shrink-0 self-center" />}
+    </div>
     </div>
   );
 }

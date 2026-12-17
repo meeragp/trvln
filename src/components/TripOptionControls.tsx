@@ -178,15 +178,17 @@ export function AddOptionButton({ onAdd, className }: { onAdd: (ask: string) => 
 }
 
 /** Holds a card's place while a new option is found. */
-export function FindingOptionCard({ label = "Finding another option…", children }: { label?: string; children?: ReactNode }) {
+export function FindingOptionCard({ label = "Finding another option…", className }: { label?: string; className?: string }) {
   return (
     <div
       role="status"
-      className="relative flex min-h-[10rem] w-[72%] shrink-0 snap-start flex-col items-center justify-center gap-2 rounded-xl border border-input bg-accent px-4 py-4 text-center md:min-h-[4.5rem] md:w-auto"
+      className={cn(
+        "flex min-h-[10rem] w-[72%] shrink-0 snap-start flex-col items-center justify-center gap-2 rounded-xl border border-input bg-accent px-4 py-4 text-center md:min-h-[4.5rem]",
+        className,
+      )}
     >
       <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
       <span className="text-[13px] text-muted-foreground">{label}</span>
-      {children}
     </div>
   );
 }
