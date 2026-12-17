@@ -79,6 +79,32 @@ describe("StructuredItinerary design", () => {
     expect(screen.queryByText(/A soft landing/)).not.toBeInTheDocument();
   });
 
+  it("shows each day's date when the trip was planned on exact dates", () => {
+    render(<StructuredItinerary
+      data={makeItinerary()}
+      tripPreferences={{ dateFlexibility: "strict", startDate: "2027-07-14", endDate: "2027-07-15" }}
+    />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Days (2)" }));
+    expect(screen.getByRole("button", { name: /^Day 1 · Wed, Jul 14/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Day 2 · Thu, Jul 15/ })).toBeInTheDocument();
+    expect(screen.getByText(/^Wednesday, July 14 · /)).toBeInTheDocument();
+  });
+
+  it("keeps day numbers only when the dates are flexible or unset", () => {
+    const { unmount } = render(<StructuredItinerary
+      data={makeItinerary()}
+      tripPreferences={{ dateFlexibility: "strict", flexibleDays: 2, startDate: "2027-07-14", endDate: "2027-07-15" }}
+    />);
+    fireEvent.click(screen.getByRole("button", { name: "Days (2)" }));
+    expect(screen.queryByText(/Jul 14/)).toBeNull();
+    unmount();
+
+    render(<StructuredItinerary data={makeItinerary()} tripPreferences={{ dateFlexibility: "month", targetMonth: "July" }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Days (2)" }));
+    expect(screen.queryByText(/ · (Mon|Tue|Wed|Thu|Fri|Sat|Sun)/)).toBeNull();
+  });
+
   it("renders identically from a model edit response run through the merge path", () => {
     const previous = makeItinerary();
 
