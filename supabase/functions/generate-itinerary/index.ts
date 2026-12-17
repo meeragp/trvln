@@ -3,7 +3,7 @@ import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { themeContextFor } from "../_shared/themes.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
-import { PreferencesSchema, describeTrip } from "../_shared/tripPreferences.ts";
+import { PreferencesSchema, describeTrip, departureLineFor, flightBudgetText, NO_BUDGET_RULE, stayBudgetText } from "../_shared/tripPreferences.ts";
 import {
   buildQuerySpecs,
   type CityDining,
@@ -257,7 +257,7 @@ The user inputs are organized into four main categories:
 - If you must skip any destination, clearly explain why
 
 **2. Logistics** - Practical constraints
-- Budget: These are firm constraints. Stay within them or explain necessary tradeoffs
+- Budget: When the traveler set one, it is a firm constraint. Stay within it or explain necessary tradeoffs. When the inputs say a budget was not set, there is no limit of theirs: aim for good mid-range value and never write "within your budget", "over budget" or quote a cap they never gave
 - Date flexibility: This determines flight pricing options and seasonal considerations
 - Duration preferences: This guides the scope of your itinerary
 - Flight preferences: These affect total travel time and cost
@@ -273,6 +273,7 @@ The user inputs are organized into four main categories:
 **4. Open Text** - Additional context
 - This may clarify, override, or add nuance to the structured inputs above
 - Pay close attention to any specific requests or concerns mentioned here
+- A request tied to one day or one part of the trip applies there only. "Something chill on Sunday" makes Sunday easy; it does not make the whole trip relaxed, and the other days keep the adventure level and vibe above
 
 ## Output Format — JSON Only
 
@@ -286,7 +287,7 @@ Use this exact schema. Every field shown is required unless marked optional. All
     "destination": "e.g. Azores, Portugal",
     "duration": "e.g. 5 days",
     "recommendedDates": "e.g. May–September",
-    "totalBudget": "e.g. $1,265–$1,780",
+    "totalBudget": "e.g. $620–$865",
     "highlights": ["Top experience 1", "Top experience 2", "Top experience 3"],
     "assumptions": ["Day 3: the Sete Cidades viewpoint road closes in fog — check conditions that morning and swap with Day 4 if it is shut."],
     "bestTimeNote": "Best in May or October for fewer crowds and pleasant weather.",
@@ -295,14 +296,14 @@ Use this exact schema. Every field shown is required unless marked optional. All
   },
   "budget": {
     "items": [
-      { "category": "Flights", "range": "$400–$580", "description": "Round trip for two · ≈ $200–$290 per person · NYC → PDL" },
-      { "category": "Accommodation", "range": "$325–$450", "description": "5 nights at $65–$90 / night" },
-      { "category": "Activities", "range": "$100–$165", "description": "Whale watching, hiking tours, thermal pools" },
-      { "category": "Food & Dining", "range": "$175–$250", "description": "≈ $35–$50 / day for two" },
-      { "category": "Transportation", "range": "$150–$200", "description": "Rental car + fuel, 5 days" },
-      { "category": "Contingency", "range": "$75", "description": "Buffer for the unexpected" }
+      { "category": "Flights", "range": "$200–$290", "description": "Round trip · NYC → PDL" },
+      { "category": "Accommodation", "range": "$165–$225", "description": "5 nights, your share of a $65–$90 / night room for two" },
+      { "category": "Activities", "range": "$50–$85", "description": "Whale watching, hiking tours, thermal pools" },
+      { "category": "Food & Dining", "range": "$90–$125", "description": "≈ $18–$25 / day" },
+      { "category": "Transportation", "range": "$75–$100", "description": "Your share of a rental car + fuel, 5 days" },
+      { "category": "Contingency", "range": "$40", "description": "Buffer for the unexpected" }
     ],
-    "total": "$1,265–$1,780"
+    "total": "$620–$865"
   },
   "flights": {
     "skip": false,
@@ -539,7 +540,7 @@ STRICT RULES:
 - Anticipate. Where the research says something depends on weather, conditions, or a booking that may not come through, name the fallback in that day's transitNote instead of leaving the traveler to improvise.
 - Let the trip build. What the traveler will remember belongs where they are acclimatised enough to appreciate it, not on the morning they land jet-lagged.
 
-- Stay within budget or clearly explain tradeoffs
+- Stay within the traveler's budget, when they set one, or clearly explain tradeoffs
 - Always include destinations from the user's inspiration
 - When the destination is a region rather than a single city, plan across it — move between its towns and valleys as the trip requires, and do not collapse the itinerary into the gateway city
 - Turn the planning research into action: anything with a booking window, permit, reservation, access restriction, or equipment/guiding requirement belongs in bookingChecklist with its real lead time, and any constraint the traveler must accept belongs in summary.assumptions
@@ -1595,7 +1596,7 @@ serve(async (req) => {
     } = preferences;
 
     const trip = describeTrip(preferences);
-    const { budgetInfo, flightBudget, durationContext, dateContext, guidedLabel, travelersLabel, groupNotes } = trip;
+    const { budgetInfo, flightBudget, durationContext, dateContext, guidedLabel, travelersLabel, groupNotes, stayBudgetSet, flightBudgetSet, origins, originsNotes } = trip;
 
     // Theme variant context
     const themeContext = themeContextFor(themeVariant);
@@ -1651,9 +1652,9 @@ serve(async (req) => {
     if (noFlight) {
       flightContext = "- **NO FLIGHT NEEDED**: Skip all flight-related content. This is a local/road trip or the traveler is arranging their own transportation.";
     } else {
-      flightContext = `- Budget (Flights): ${flightBudget} round trip, per person
+      flightContext = `- Budget (Flights): ${flightBudgetText(flightBudget, flightBudgetSet)}
 - Flight preference: ${flightDirectness === "nonstop" ? "Nonstop preferred" : flightDirectness === "short-layover" ? "Short layovers OK" : "All options including long layovers"}
-${departureCity ? `- Departing from: ${departureCity}` : ""}`;
+${departureLineFor(origins)}`;
     }
 
     const userInputsBlock = `
@@ -1666,8 +1667,8 @@ ${themeDestination
 }
 
 **LOGISTICS**:
-- Budget (Accommodation): ${budgetInfo.label} (${budgetInfo.accommodation}, ~${budgetInfo.daily} total daily)
-${flightContext}
+- Budget (Accommodation): ${stayBudgetText(budgetInfo, stayBudgetSet)}
+${flightContext}${!stayBudgetSet && (noFlight || !flightBudgetSet) ? `\n- ${NO_BUDGET_RULE}` : ""}
 - Date flexibility: ${dateContext}
 - Duration: ${durationContext}
 
@@ -1678,7 +1679,7 @@ ${flightContext}
 - Guided vs self-serve: ${guidedLabel}
 - Food & drink: ${foodDrink?.length > 0 ? foodDrink.join(", ") : "No preference"}
 - Interests (ranked): ${interests?.length > 0 ? interests.join(" > ") : "No preference"}
-${groupNotes ? `\n**GROUP SIZE**:\n${groupNotes}\n` : ""}
+${groupNotes ? `\n**GROUP SIZE**:\n${groupNotes}\n` : ""}${originsNotes ? `\n**FLYING IN FROM SEVERAL PLACES**:\n${originsNotes}\n` : ""}
 **OPEN TEXT / ADDITIONAL NOTES**:
 ${additionalNotes || "None provided"}
 `;
@@ -1897,8 +1898,10 @@ ${placesDiningContext}
 ### 🏨 ACCOMMODATION
 ${accommodationResearch?.content || 'No accommodation research available.'}
 
-**User's Accommodation Budget:** ${budgetInfo.accommodation}${groupNotes ? `\n**Who it must sleep:** ${travelersLabel}. Choose options that sleep the whole group, and price them for the whole group.` : ''}
-**If prices exceed this range, note why and provide a budget alternative — but never a budget alternative in an area the research above calls unsafe.**
+${stayBudgetSet
+  ? `**User's Accommodation Budget:** ${budgetInfo.accommodation}`
+  : `**User's Accommodation Budget:** not set. Choose good-value mid-range stays and never mention a budget in "why" or anywhere else.`}${groupNotes ? `\n**Who it must sleep:** ${travelersLabel}. Choose options that sleep the whole group, and price them for the whole group.` : ''}
+${stayBudgetSet ? "**If prices exceed this range, note why and provide a budget alternative — but never a budget alternative in an area the research above calls unsafe.**" : "**Include a cheaper alternative where one exists — but never in an area the research above calls unsafe.**"}
 
 **Citations:**
 ${citeList(accommodationResearch)}
@@ -2088,7 +2091,7 @@ Put all of this in the \`emit_trip_plan\` tool call. Do not write the itinerary 
       if (part === "overview") return `- **summary** — duration is ${plan.dayCount} day${plan.dayCount === 1 ? "" : "s"}. highlights are the trip's top experiences, taken from the roster above. weather is what to expect on the trip's dates, from the seasonal research, following the summary.weather rule. assumptions holds the constraints the traveler must accept from the research (conditions, access, conflicts the research reported), following the summary.assumptions rules; reservations and permits go in the booking checklist, which another call writes.${plan.notes.length ? ` These planner's notes are already added to assumptions, so do not restate them in any wording: ${JSON.stringify(plan.notes)}.` : ""} Leave totalBudget out: it is filled in from the budget.
 - **alternatives** — additions that fit around this plan without replacing a day.
 - **flights** — ${noFlight ? "no flight is needed: set skip to true and options to []." : "routed to where day 1 begins and home from where the last day ends."}`;
-      if (part === "costs") return `- **budget** — price the Accommodation line from the stays above ${nights}, Activities from what the roster actually does, and Flights from the flight research and the traveler's flight budget. Every line's range and the total are the cost for everyone going${travelersLabel === "Not specified" ? "" : ` (${travelersLabel})`}, never per person: the page labels them as the total for the whole party. Where a line is priced per head, multiply it out and give the per-person figure in its description.`;
+      if (part === "costs") return `- **budget** — price the Accommodation line from the stays above ${nights}, Activities from what the roster actually does, and Flights from the flight research and the traveler's flight budget. Every line's range and the total are PER PERSON: what one traveler pays${travelersLabel === "Not specified" || travelersLabel === "Solo traveler" ? "" : ` (${travelersLabel})`}, with shared costs such as rooms, rental cars and private guides split evenly across everyone going. The page labels them per person and works out the total for the whole party itself, so never give group totals in the ranges.${stayBudgetSet && (noFlight || flightBudgetSet) ? "" : ` ${NO_BUDGET_RULE}`}`;
       return `- **bookingChecklist** — what in THIS plan has a real lead time: the stays above, ${noFlight ? "" : "flights, "}and any anchor or restaurant in the roster that the research says needs booking, a permit or a reservation.`;
     };
     const buildDetailsInstruction = (
@@ -2303,7 +2306,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
           destination: resolvedCities.join(", ") || "the destination",
           research: accommodationResearch?.content ?? "",
           travelersLabel,
-          budget: `${budgetInfo.label} (${budgetInfo.accommodation})`,
+          budget: stayBudgetSet ? `${budgetInfo.label} (${budgetInfo.accommodation})` : "not set by the traveler (mid-range)",
           dates: startDate && endDate
             ? { checkin: formatDateForBooking(startDate), checkout: formatDateForBooking(endDate) }
             : undefined,
@@ -2753,7 +2756,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
             // prompt is on the critical path.
             const critiquePrompt = `You are reading a travel plan before it gets written up, the way a senior planner reads a junior's draft. You are not rewriting it — you are saying what is wrong with it.
 
-The traveler asked for: ${durationContext}, ${budgetInfo.label} budget, ${dateContext}.
+The traveler asked for: ${durationContext}, ${stayBudgetSet ? `${budgetInfo.label} budget` : "no budget given"}, ${dateContext}.
 Interests: ${interests?.join(" > ") || "none stated"}. Atmosphere: ${atmosphere?.join(", ") || "none stated"}. Adventure level: ${adventureLevel || "none stated"}. Traveling as: ${travelersLabel}.${groupNotes ? " Check that stays, tables and transport fit the whole group." : ""}
 In their words: ${tripNotes || "nothing further"}
 ${sourcePlan?.tripCharacter ? `What this trip actually is: ${sourcePlan.tripCharacter}` : ""}${sourcePlan?.avoid?.length ? `\n\nThings that would make this feel canned to this traveler:\n${sourcePlan.avoid.map(a => `- ${a}`).join("\n")}` : ""}

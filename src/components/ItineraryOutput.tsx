@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { functionHeaders } from "@/lib/supabase";
+import { plannerPreferences } from "@/lib/plannerPreferences";
 import { ItemFeedbackControls } from "./ItemFeedbackControls";
 import { useItineraryItems, type ItineraryItem } from "@/hooks/useItineraryItems";
 import { toast } from "@/hooks/use-toast";
@@ -357,7 +358,7 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
             comment,
           },
           fullItinerary: itineraryText,
-          tripPreferences: tripPreferences || {},
+          tripPreferences: tripPreferences ? plannerPreferences(tripPreferences) : {},
         }),
       });
 
@@ -403,7 +404,7 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
         body: JSON.stringify({
           nearMissContent: nearMissItem.content,
           fullItinerary: itineraryText,
-          tripPreferences: tripPreferences || {},
+          tripPreferences: tripPreferences ? plannerPreferences(tripPreferences) : {},
         }),
       });
 

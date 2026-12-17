@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { GROUP_SIZE_MAX, travelersLabelFor } from "../_shared/party.ts";
+import { isBudgetSet, originsOf } from "../_shared/tripPreferences.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { callGeminiWithFallback, fetchGeminiChat, GEMINI_FAST, GEMINI_GENERAL } from "../_shared/gemini.ts";
@@ -39,6 +40,9 @@ const PreferencesSchema = z.object({
   cities: z.array(z.string().max(100)).max(20).default([]),
   budgetAccommodation: z.number().min(0).max(100).default(50),
   budgetFlight: z.number().min(0).max(100).default(50),
+  // false when the traveler never gave that budget (see _shared/tripPreferences.ts)
+  stayBudgetSet: z.boolean().optional(),
+  flightBudgetSet: z.boolean().optional(),
   dateFlexibility: z.enum(['anytime', 'month', 'strict', 'flexible-days']).default('anytime'),
   startDate: z.string().max(50).optional(),
   endDate: z.string().max(50).optional(),
@@ -47,6 +51,8 @@ const PreferencesSchema = z.object({
   durationDays: z.number().min(1).max(90).default(7),
   noFlight: z.boolean().default(false),
   departureCity: z.string().max(100).default(''),
+  // Where the rest of the party flies from, when not all from departureCity
+  extraDepartures: z.array(z.string().max(100)).max(8).default([]),
   flightDirectness: z.enum(['nonstop', 'short-layover', 'long-layover']).default('short-layover'),
   atmosphere: z.array(z.string().max(50)).max(10).default([]),
   adventureLevel: z.enum(['none', 'family', 'active', 'adrenaline']).default('active'),
@@ -158,7 +164,11 @@ serve(async (req) => {
       travelers,
       groupSize,
       passedOptions,
+      stayBudgetSet,
+      flightBudgetSet,
+      extraDepartures,
     } = preferences;
+    const origins = originsOf(departureCity, extraDepartures);
 
     // With no destination from the traveler, each theme is its own trip to
     // its own place, and says where (see _shared/themes.ts). The first is set
@@ -175,9 +185,12 @@ serve(async (req) => {
     // How far from home a destination may be (see _shared/flightReach.ts).
     // Only when the app picks the destinations: a place the traveler named is
     // theirs to choose. Lookups start now, while the model writes.
-    const reach = pickDestinations ? flightReach(preferences) : null;
+    // A party flying in from several places is measured from none of them: the
+    // place that suits them all can be far from any one airport.
+    const oneOrigin = origins.length <= 1;
+    const reach = pickDestinations && oneOrigin ? flightReach(preferences) : null;
     const PLACES_KEY = Deno.env.get("GOOGLE_PLACES_API_KEY")?.trim();
-    const measuring = pickDestinations && !!PLACES_KEY && !noFlight && !!departureCity.trim();
+    const measuring = pickDestinations && oneOrigin && !!PLACES_KEY && !noFlight && !!departureCity.trim();
     let placesRequests = 0;
     const locate = (q: string) => locatePlace(q, PLACES_KEY!, () => { placesRequests++; });
     const home = measuring ? locate(departureCity) : Promise.resolve(null);
@@ -209,8 +222,8 @@ serve(async (req) => {
     // Build duration context
     let durationContext = "";
     switch (durationFlexibility) {
-      case "weekend": durationContext = "2-3 days"; break;
-      case "long-weekend": durationContext = "4-5 days"; break;
+      case "weekend": durationContext = "a Friday-to-Sunday weekend (3 days, 2 nights)"; break;
+      case "long-weekend": durationContext = "a long weekend (4 days, 3 nights)"; break;
       case "1-week": durationContext = "7 days"; break;
       case "2-weeks": durationContext = "14 days"; break;
       case "strict": durationContext = `exactly ${durationDays} days`; break;
@@ -243,7 +256,9 @@ serve(async (req) => {
       flightContext = "No flight needed (local/road trip)";
     } else {
       const flightPref = flightDirectness === "nonstop" ? "Nonstop preferred" : flightDirectness === "short-layover" ? "Short layovers OK" : "Long layovers OK";
-      flightContext = `${departureCity ? `From ${departureCity}, ` : ""}${flightPref}`;
+      flightContext = `${origins.length > 1
+        ? `The party flies in from several places: ${origins.join("; ")}. Every theme's destination must be reasonable to reach from all of them. `
+        : departureCity ? `From ${departureCity}, ` : ""}${flightPref}`;
     }
 
     // Build context for theme suggestion with ALL user inputs
@@ -253,8 +268,8 @@ Destinations: ${cities?.length > 0 ? cities.join(", ") : "Not specified - sugges
 Media/screenshots uploaded: ${media?.length > 0 ? `${media.length} inspiration images/videos` : "None"}
 
 ## LOGISTICS
-Budget (Accommodation): ${getBudgetLabel(budgetAccommodation || 50)}
-Budget (Flights): ${getBudgetLabel(budgetFlight || 50)}
+Budget (Accommodation): ${isBudgetSet(stayBudgetSet) ? getBudgetLabel(budgetAccommodation || 50) : "Not set (mid-range; never mention a budget)"}
+Budget (Flights): ${isBudgetSet(flightBudgetSet) ? getBudgetLabel(budgetFlight || 50) : "Not set (never mention a budget)"}
 Duration: ${durationContext}
 Dates: ${dateContext}
 ${noFlight ? "No flight needed" : flightContext}

@@ -4,7 +4,7 @@ import { GROUP_SIZE_MAX, groupPlanningNotes, partyFor, travelersLabelFor } from 
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { type Coords, geocodeDays, restoreCoords, takeCoords } from "../_shared/geocode.ts";
 import { checkStaySafety, describeChanges } from "../_shared/staySafety.ts";
-import { getBudgetLabel, getFlightBudget } from "../_shared/tripPreferences.ts";
+import { departureLineFor, flightBudgetText, getBudgetLabel, getFlightBudget, isBudgetSet, NO_BUDGET_RULE, originsOf, originsPlanningNotes, stayBudgetText } from "../_shared/tripPreferences.ts";
 import { scaleTokens, sonnetModel, sonnetProfile } from "../_shared/anthropic.ts";
 
 // Same Sonnet as generation (SONNET_MODEL), with its own edit settings: on
@@ -38,6 +38,10 @@ const TripPreferencesSchema = z.object({
   durationDays: z.number().min(1).max(90).optional(),
   noFlight: z.boolean().optional(),
   departureCity: z.string().max(100).optional(),
+  extraDepartures: z.array(z.string().max(100)).max(8).optional(),
+  // false when the traveler never gave that budget
+  stayBudgetSet: z.boolean().optional(),
+  flightBudgetSet: z.boolean().optional(),
   flightDirectness: z.string().max(50).optional(),
   atmosphere: z.array(z.string().max(50)).max(10).optional(),
   adventureLevel: z.string().max(50).optional(),
@@ -109,6 +113,10 @@ serve(async (req) => {
     const flightBudget = getFlightBudget(tripPreferences.budgetFlight);
     const guidedLabel = guidedLabels[tripPreferences.guidedPreference || ''] || 'No preference';
     const groupNotes = groupPlanningNotes(party);
+    const stayBudgetSet = isBudgetSet(tripPreferences.stayBudgetSet);
+    const flightBudgetSet = isBudgetSet(tripPreferences.flightBudgetSet);
+    const origins = originsOf(tripPreferences.departureCity, tripPreferences.extraDepartures);
+    const originsNotes = tripPreferences.noFlight ? '' : originsPlanningNotes(origins);
 
     // Build date context
     let dateContext = "";
@@ -134,7 +142,9 @@ serve(async (req) => {
 
     // Build duration context
     let durationContext = `${tripPreferences.durationDays || 7} days`;
-    if (tripPreferences.durationFlexibility === "flexible-days") {
+    if (tripPreferences.durationFlexibility === "weekend") {
+      durationContext = "a Friday-to-Sunday weekend (3 days, 2 nights)";
+    } else if (tripPreferences.durationFlexibility === "flexible-days") {
       durationContext = `approximately ${tripPreferences.durationDays || 7} days (±2 days flexible)`;
     }
 
@@ -143,17 +153,17 @@ serve(async (req) => {
     if (tripPreferences.noFlight) {
       flightContext = "- **NO FLIGHT NEEDED**: This is a local/road trip or the traveler is arranging their own transportation.";
     } else {
-      flightContext = `- Budget (Flights): ${flightBudget} round trip
+      flightContext = `- Budget (Flights): ${flightBudgetText(flightBudget, flightBudgetSet)}
 - Flight preference: ${tripPreferences.flightDirectness || 'No preference'}
-${tripPreferences.departureCity ? `- Departing from: ${tripPreferences.departureCity}` : ""}`;
+${departureLineFor(origins)}`;
     }
 
     const userInputsBlock = `
 **INSPIRATION (destinations)**: ${tripPreferences.cities?.join(', ') || 'Not specified'}
 
 **LOGISTICS**:
-- Budget (Accommodation): ${budgetInfo.label} (${budgetInfo.accommodation}, ~${budgetInfo.daily} total daily)
-${flightContext}
+- Budget (Accommodation): ${stayBudgetText(budgetInfo, stayBudgetSet)}
+${flightContext}${!stayBudgetSet && (tripPreferences.noFlight || !flightBudgetSet) ? `\n- ${NO_BUDGET_RULE}` : ''}
 - Date flexibility: ${dateContext}
 - Duration: ${durationContext}
 
@@ -165,7 +175,7 @@ ${flightContext}
 - Food & drink: ${tripPreferences.foodDrink?.join(', ') || 'No preference'}
 - Interests (ranked): ${tripPreferences.interests?.join(' > ') || 'No preference'}
 
-${groupNotes ? `**GROUP SIZE**:\n${groupNotes}\n\n` : ''}**ADDITIONAL NOTES**:
+${groupNotes ? `**GROUP SIZE**:\n${groupNotes}\n\n` : ''}${originsNotes ? `**FLYING IN FROM SEVERAL PLACES**:\n${originsNotes}\n\n` : ''}**ADDITIONAL NOTES**:
 ${tripPreferences.additionalNotes || 'None provided'}
 `;
 
@@ -223,7 +233,7 @@ Rules for the JSON output:
 - Never invent a restaurant or hotel to fill a slot — only add places you are confident exist
 - A vacation rental ("type": "Vacation rental") is named by the kind of place and its area ("Whole apartment in Alfama"), never as a specific listing, with "area" set to "NEIGHBORHOOD, CITY". If the traveler asks for an Airbnb, VRBO or apartment, add or swap in one of these
 - Every place to stay you add or swap in must be in a neighborhood known to be safe for visitors, including after dark. Never move a stay into an area with a reputation for crime or one visitors are told to avoid, even if the traveler asks for something cheaper — choose the cheapest option in a safe area instead and say why
-- If the edit changes costs, keep "budget" and "summary.totalBudget" consistent with the new plan
+- If the edit changes costs, keep "budget" and "summary.totalBudget" consistent with the new plan. When the current budget has "perPerson": true, every line and the total stay per person (shared costs split evenly); keep "perPerson": true
 - Preserve every field of every unaffected item byte-for-byte — do not rewrite, reorder, or reformat content the edit does not touch
 - Do not invent new field names. If the input contains a field this schema does not list, preserve it unchanged — never drop it.`;
 
@@ -517,7 +527,7 @@ Apply the edit request above to the itinerary. ${PLAN_IN_WRITING ? 'First plan y
             destination: String(edited?.summary?.destination ?? tripPreferences.cities?.join(', ') ?? 'the destination'),
             research: '',
             travelersLabel: 'Not specified',
-            budget: `${budgetInfo.label} (${budgetInfo.accommodation})`,
+            budget: stayBudgetSet ? `${budgetInfo.label} (${budgetInfo.accommodation})` : 'not set by the traveler (mid-range)',
             dates: checkin && checkout ? { checkin, checkout } : undefined,
             apiKey: ANTHROPIC_API_KEY,
             costs: safetyCosts,

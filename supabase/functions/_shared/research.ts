@@ -474,7 +474,7 @@ export async function readTrip(args: {
   const {
     cities, noFlight, departureCity, atmosphere, adventureLevel, foodDrink, interests, additionalNotes,
   } = args.preferences;
-  const { budgetInfo, flightBudget, durationContext, dateContext, guidedLabel, travelersLabel } = args.trip;
+  const { budgetInfo, flightBudget, durationContext, dateContext, guidedLabel, travelersLabel, stayBudgetSet, flightBudgetSet, origins } = args.trip;
   const themeVariant = args.themeName ? { name: args.themeName } : undefined;
   const ANTHROPIC_API_KEY = args.anthropicKey;
   const { costs, timePhase } = args;
@@ -506,6 +506,8 @@ Three things:
 
 1. **What kind of trip is this really?** One concrete sentence. "A first trip abroad with an anxious parent" and "a self-guided traverse by someone who hikes every weekend" produce completely different itineraries to the same destination.
 
+   Judge the whole trip from what they say about the whole trip. A wish tied to one day or one part ("something chill on Sunday", "one big hike", "a fancy last dinner") is about that day, not the trip's pace or character.
+
 2. **Restate their subjective words as tests.** "Off the beaten path", "authentic", "hidden gem", "local", "chill", "romantic", "epic" are useless as search terms — every listicle claims all of them. Say what each would have to mean for a place to qualify on THIS trip, judged relative to the destination rather than in the abstract. Empty array if they used none.
 
 3. **What would make this itinerary feel canned to THIS person?** Name the obvious inclusions that would signal nobody read their request — the specific landmark, the kind of restaurant, the pacing mistake. Be concrete enough that a planner could check a draft against it.
@@ -518,7 +520,7 @@ The traveler's request:
 - Adventure level: ${adventureLevel || "no preference"}
 - Guided vs self-serve: ${guidedLabel}
 - Food & drink: ${foodDrink?.join(", ") || "no preference"}
-- Budget: ${budgetInfo.label} (${budgetInfo.accommodation})
+- Budget: ${stayBudgetSet ? `${budgetInfo.label} (${budgetInfo.accommodation})` : "not set"}
 - Duration: ${durationContext}
 - Timing: ${dateContext}
 ${themeVariant?.name ? `- Itinerary theme: ${themeVariant.name}` : ""}
@@ -626,9 +628,9 @@ ${themeVariant?.name ? `This itinerary's theme is "${themeVariant.name}". The de
 - Interests: ${interests?.join(", ") || "no preference"}
 - Adventure level: ${adventureLevel || "active"}
 - Food preferences: ${foodDrink?.join(", ") || "no preference"}
-- Accommodation budget: ${budgetInfo.label} (${budgetInfo.accommodation})
-- Flight budget: ${noFlight ? "no flight needed (local/ground trip)" : flightBudget + " round trip"}
-- Departing from: ${departureCity || "unknown"}
+- Accommodation budget: ${stayBudgetSet ? `${budgetInfo.label} (${budgetInfo.accommodation})` : "not set (mid-range)"}
+- Flight budget: ${noFlight ? "no flight needed (local/ground trip)" : flightBudgetSet ? flightBudget + " round trip" : "not set"}
+- Departing from: ${origins.length > 1 ? `${origins.join("; ")} (the party flies in from all of these, so the destination must suit every one)` : departureCity || "unknown"}
 - Travel timing: ${dateContext}
 - Duration: ${durationContext}
 
@@ -719,7 +721,7 @@ export function buildQuerySpecs(args: {
   const {
     interests, foodDrink, additionalNotes, durationDays, startDate, endDate, targetMonth, noFlight, departureCity,
   } = args.preferences;
-  const { budgetInfo } = args.trip;
+  const { budgetInfo, origins } = args.trip;
   const { resolvedCities, sourcePlan } = args.reading;
   const themeVariant = args.themeName ? { name: args.themeName } : undefined;
 
@@ -828,9 +830,11 @@ export function buildQuerySpecs(args: {
 
     // Flight estimates (conditional)
     if (!noFlight && departureCity) {
+      // A party flying in from several places asks about each origin
+      const from = origins.length > 1 ? `each of ${origins.join('; ')} (answer for every one of them)` : departureCity;
       searchSpecs.push({
         key: 'flights',
-        query: `Flights from ${departureCity} to ${destinationStr} in ${targetMonth || 'upcoming months'}. Which airports actually serve this destination — if it is a region rather than a city, name the realistic gateway airports and how far each is from it by road or rail. Include typical price ranges, best airlines, flight duration, and whether nonstop options exist.${sourceClause('flights')}`,
+        query: `Flights from ${from} to ${destinationStr} in ${targetMonth || 'upcoming months'}. Which airports actually serve this destination — if it is a region rather than a city, name the realistic gateway airports and how far each is from it by road or rail. Include typical price ranges, best airlines, flight duration, and whether nonstop options exist.${sourceClause('flights')}`,
       });
     }
 

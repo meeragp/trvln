@@ -27,6 +27,10 @@ const TripPreferencesSchema = z.object({
   durationFlexibility: z.string().max(50).optional(),
   durationDays: z.number().min(1).max(90).optional(),
   departureCity: z.string().max(100).optional(),
+  extraDepartures: z.array(z.string().max(100)).max(8).optional(),
+  // false when the traveler never gave that budget
+  stayBudgetSet: z.boolean().optional(),
+  flightBudgetSet: z.boolean().optional(),
   flightDirectness: z.string().max(50).optional(),
   atmosphere: z.array(z.string().max(50)).max(10).optional(),
   adventureLevel: z.string().max(50).optional(),
@@ -123,7 +127,7 @@ ${fullItinerary}
 FULL TRIP PREFERENCES:
 - Destinations: ${tripPreferences.cities?.join(', ') || 'Not specified'}
 - Traveling as: ${travelersLabelFor(tripPreferences.travelers, tripPreferences.groupSize)}
-- Budget: ${getBudgetLabel(tripPreferences.budgetAccommodation)}
+- Budget: ${tripPreferences.stayBudgetSet === false ? 'Not set (aim mid-range, and never mention a budget)' : getBudgetLabel(tripPreferences.budgetAccommodation)}
 - Atmosphere: ${tripPreferences.atmosphere?.join(', ') || 'Balanced'}
 - Adventure level: ${adventureLabels[tripPreferences.adventureLevel || ''] || tripPreferences.adventureLevel || 'Active'}
 - Interests: ${tripPreferences.interests?.join(', ') || 'General'}

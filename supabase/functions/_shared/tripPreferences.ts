@@ -15,6 +15,10 @@ export const PreferencesSchema = z.object({
   cities: z.array(z.string().max(100)).max(20).default([]),
   budgetAccommodation: z.number().min(0).max(100).default(50),
   budgetFlight: z.number().min(0).max(100).default(50),
+  // false when the traveler never gave that budget: the slider then holds only
+  // its starting point. Missing (older clients and saved trips) counts as set.
+  stayBudgetSet: z.boolean().optional(),
+  flightBudgetSet: z.boolean().optional(),
   dateFlexibility: z.string().max(50).default('anytime'),
   startDate: z.string().max(50).optional(),
   endDate: z.string().max(50).optional(),
@@ -24,6 +28,9 @@ export const PreferencesSchema = z.object({
   durationDays: z.number().min(1).max(90).default(7),
   noFlight: z.boolean().default(false),
   departureCity: z.string().max(100).default(''),
+  // Where the rest of the party flies from, when not everyone leaves from
+  // departureCity. Empty for a trip with one starting point.
+  extraDepartures: z.array(z.string().max(100)).max(8).default([]),
   flightDirectness: z.string().max(50).default('short-layover'),
   atmosphere: z.array(z.string().max(50)).max(10).default([]),
   adventureLevel: z.string().max(50).default('active'),
@@ -53,7 +60,62 @@ export type TripContext = {
   travelersLabel: string;
   /** How a group changes the plan, as prompt lines; empty for solo and couple. */
   groupNotes: string;
+  /** Whether the traveler gave each budget (see isBudgetSet). */
+  stayBudgetSet: boolean;
+  flightBudgetSet: boolean;
+  /** Every airport the party flies from, the main one first. */
+  origins: string[];
+  /** What flying in from several places changes, as prompt lines; empty for one. */
+  originsNotes: string;
 };
+
+/** A budget counts as set unless the request says it was not. Requests from
+ *  before the flag existed always carried a budget the traveler saw. */
+export const isBudgetSet = (flag?: boolean | null): boolean => flag !== false;
+
+/** Said wherever a budget would otherwise be quoted, when the traveler gave none. */
+export const NO_BUDGET_RULE = `The traveler did not set a budget. Aim for good mid-range value, and never mention a budget, a limit, a cap, "your budget" or "within budget" anywhere: there is no number of theirs to quote.`;
+
+/** The stay budget as a prompt line's value, or that none was set. */
+export const stayBudgetText = (budgetInfo: BudgetInfo, set: boolean): string =>
+  set
+    ? `${budgetInfo.label} (${budgetInfo.accommodation}, ~${budgetInfo.daily} total daily)`
+    : `Not set by the traveler. Aim for good-value mid-range stays (roughly ${budgetInfo.accommodation} as a private guide, never to be quoted).`;
+
+/** The flight budget as a prompt line's value, or that none was set. */
+export const flightBudgetText = (flightBudget: string, set: boolean): string =>
+  set
+    ? `${flightBudget} round trip, per person`
+    : "Not set by the traveler. Look for good-value fares; never quote a flight budget.";
+
+/** Every airport the party leaves from: the main one first, blanks and
+ *  repeats dropped. */
+export function originsOf(departureCity?: string | null, extraDepartures?: readonly string[] | null): string[] {
+  const out: string[] = [];
+  for (const raw of [departureCity ?? "", ...(extraDepartures ?? [])]) {
+    const d = typeof raw === "string" ? raw.trim() : "";
+    if (d && !out.some((o) => o.toLowerCase() === d.toLowerCase())) out.push(d);
+  }
+  return out;
+}
+
+/** The "Departing from" prompt line, or "" when no airport was given. */
+export function departureLineFor(origins: string[]): string {
+  if (origins.length === 0) return "";
+  if (origins.length === 1) return `- Departing from: ${origins[0]}`;
+  return `- Departing from several places (the party is not all flying from one airport): ${origins.join("; ")}`;
+}
+
+/** What a planner has to do when the party flies in from several airports. */
+export function originsPlanningNotes(origins: string[]): string {
+  if (origins.length < 2) return "";
+  return [
+    `The party flies in from ${origins.length} different places: ${origins.join("; ")}. Plan for all of them:`,
+    `- Destination: it must be reasonable to reach from every one of these airports, not just the first. Weigh total travel time and fares across all of them.`,
+    `- Flights: give at least one flight option from each origin, and say in its route which origin it is for. Price the Flights budget line as the range across the origins, per person, and name the cheapest and dearest origin in its description.`,
+    `- Day 1: arrivals may land hours apart. Make the first afternoon and evening easy to join late, and say where everyone meets. The last day likewise allows for departures home at different times.`,
+  ].join("\n");
+}
 
 // The budget sliders store a 0-100 position. Each quarter of the track spans
 // one tier and prices grow geometrically inside it. Mirrors
@@ -153,10 +215,10 @@ export function describeTrip(preferences: TripPreferences): TripContext {
   } else {
     switch (durationFlexibility) {
       case "weekend":
-        durationContext = "2-3 day weekend trip";
+        durationContext = "a weekend trip: Friday to Sunday (3 days, 2 nights). Day 1 is the Friday, arriving after travel; the last day is the Sunday, heading home that evening";
         break;
       case "long-weekend":
-        durationContext = "4-5 day long weekend";
+        durationContext = "a long weekend: 4 days around a weekend, Friday to Monday or Thursday to Sunday (3 nights)";
         break;
       case "1-week":
         durationContext = "7 day trip";
@@ -212,5 +274,13 @@ export function describeTrip(preferences: TripPreferences): TripContext {
   const travelersLabel = travelersLabelFor(travelers, groupSize);
   const groupNotes = groupPlanningNotes(party);
 
-  return { budgetInfo, flightBudget, durationContext, dateContext, guidedLabel, travelersLabel, groupNotes };
+  const origins = originsOf(preferences.departureCity, preferences.extraDepartures);
+
+  return {
+    budgetInfo, flightBudget, durationContext, dateContext, guidedLabel, travelersLabel, groupNotes,
+    stayBudgetSet: isBudgetSet(preferences.stayBudgetSet),
+    flightBudgetSet: isBudgetSet(preferences.flightBudgetSet),
+    origins,
+    originsNotes: preferences.noFlight ? "" : originsPlanningNotes(origins),
+  };
 }

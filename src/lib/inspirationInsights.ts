@@ -58,7 +58,9 @@ export const INFERABLE_FIELDS = [
 export type InferableField = typeof INFERABLE_FIELDS[number];
 export type InferredFields = Partial<Pick<TripPreferences, InferableField>>;
 
-export const VIBE_FIELDS = ['travelers', 'groupSize', 'atmosphere', 'adventureLevel', 'guidedPreference', 'foodDrink', 'interests'] as const;
+// Who is going (and how many) is asked on the Logistics step, next to the
+// stay it sizes, so it counts there.
+export const VIBE_FIELDS = ['atmosphere', 'adventureLevel', 'guidedPreference', 'foodDrink', 'interests'] as const;
 export const LOGISTICS_FIELDS = INFERABLE_FIELDS.filter(f => !(VIBE_FIELDS as readonly string[]).includes(f));
 
 // Fields that are never put back when a reading stops mentioning them. The

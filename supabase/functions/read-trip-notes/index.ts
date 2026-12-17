@@ -61,7 +61,7 @@ serve(async (req) => {
 
 The request has two parts: what the traveler wrote themselves, and the captions of travel videos they saved. What they wrote is about their own trip. A caption describes someone else's trip, so take only the place, the season and the length from it, never budget, company or where they fly from.
 
-Only fill a field the text states or clearly implies. Leave everything else null or empty: the traveler answers whatever is left themselves, so a missing value is fine and a wrong one is not.
+Only fill a field the text states or clearly implies. The vibe fields, "guidedPreference" and the summary describe the WHOLE trip: a wish about one day or one part of it ("something chill on Sunday", "one big hike", "a fancy dinner on the last night", "a spa afternoon") belongs to that day, so it does not set them. "Something chill on Sunday" leaves adventureLevel null and keeps "chill" out of the summary; only "a chill weekend" or "a relaxing week" makes the whole trip relaxed. Leave everything else null or empty: the traveler answers whatever is left themselves, so a missing value is fine and a wrong one is not.
 
 Return a JSON object with exactly this structure:
 {
@@ -79,7 +79,7 @@ Return a JSON object with exactly this structure:
 Rules:
 - "places" never includes where they leave from, places they want to avoid, or vague regions like "somewhere warm".
 - "month" resolves relative timing against today: "next month" becomes the month name, "this winter" a month range. Use startDate and endDate only for specific days.
-- "duration": "a week" is "1-week", "a long weekend" is "long-weekend", "10 days" is 10.
+- "duration": "a week" is "1-week", "a weekend" or "Friday to Sunday" is "weekend", "a long weekend" is "long-weekend", "10 days" is 10.
 - Tiers are per person. "stayTier" is the stay's cost per person per night: "budget" under $50, "moderate" $50–100, "comfortable" $100–200, "luxury" over $200. "flightTier" is a round-trip fare per person: "budget" under $300, "moderate" $300–600, "comfortable" $600–1,000, "luxury" over $1,000. Words count too: backpacking, hostels, a shoestring or "as cheap as possible" is "budget"; "affordable", "cheap", "on a budget", "not too expensive", "reasonable" or "good value" is "moderate", since most travelers who say that still want ordinary hotels and flights; splurging, five-star or first class is "luxury". A total like "$1,500 all in for a week" sets the tiers only when the split per person is obvious; a group's total is divided by its head count.
 - Amounts: when they name a price, also give it as a number in US dollars (convert other currencies roughly). "stayPerNight" is per person per night: "$80 a night each" is 80; "$300 a night for the four of us" is 75; "$1,000 for the week's hotel for two" is about 71. "flightFare" is per person for the round trip: "flights under $500" is 500. Leave them null when no amount is given; a tier from words alone is enough.
 - "noFlight": true only for a road trip, train trip, or somewhere they will drive to.
