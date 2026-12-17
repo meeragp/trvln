@@ -2292,7 +2292,8 @@ const Index = () => {
                   </div>
                   {currentItinerary && tripActions}
                 </div>
-                <div className="p-6 md:p-8">
+                {/* The sticky header above already pads this edge: no full top padding here */}
+                <div className="px-6 pb-6 pt-1 md:px-8 md:pb-8 md:pt-2">
                   <ItineraryOutput
                     itinerary={currentItinerary?.content || ""}
                     structuredData={currentItinerary?.structuredData}

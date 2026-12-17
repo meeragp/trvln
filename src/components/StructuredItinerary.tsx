@@ -885,7 +885,9 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
               </button>
             ))}
           </div>
-          {editButton && <div className="pb-2">{editButton}</div>}
+          {/* The button keeps its 44px tap target, but negative margins stop it
+              making this row taller than the tabs (which pushed them down). */}
+          {editButton && <div className="pb-3 [&>*]:-my-3">{editButton}</div>}
         </div>
         {editPanel && <div className="mt-4">{editPanel}</div>}
       </div>
