@@ -38,6 +38,18 @@ describe("StructuredItinerary design", () => {
     expect(screen.getByText(/Warm, dry days around 75°F \(24°C\)/)).toBeInTheDocument();
   });
 
+  it("says how many people the budget and its total are for", () => {
+    render(<StructuredItinerary data={makeItinerary()} tripPreferences={{ travelers: "friends", groupSize: 6 }} />);
+    expect(screen.getByText(/Estimated for 6 people: each line is the cost for everyone/)).toBeInTheDocument();
+    expect(screen.getByText("Total").textContent).toBe("Total for 6 people");
+  });
+
+  it("says nothing about head count when who is going is unknown", () => {
+    render(<StructuredItinerary data={makeItinerary()} />);
+    expect(screen.queryByText(/Estimated for/)).toBeNull();
+    expect(screen.getByText("Total").textContent).toBe("Total");
+  });
+
   it("leaves the weather line out on trips generated before it existed", () => {
     const data = makeItinerary();
     delete data.summary.weather;

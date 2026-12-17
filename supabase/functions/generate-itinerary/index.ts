@@ -295,7 +295,7 @@ Use this exact schema. Every field shown is required unless marked optional. All
   },
   "budget": {
     "items": [
-      { "category": "Flights", "range": "$400–$580", "description": "Round trip · per person · NYC → PDL" },
+      { "category": "Flights", "range": "$400–$580", "description": "Round trip for two · ≈ $200–$290 per person · NYC → PDL" },
       { "category": "Accommodation", "range": "$325–$450", "description": "5 nights at $65–$90 / night" },
       { "category": "Activities", "range": "$100–$165", "description": "Whale watching, hiking tours, thermal pools" },
       { "category": "Food & Dining", "range": "$175–$250", "description": "≈ $35–$50 / day for two" },
@@ -2088,7 +2088,7 @@ Put all of this in the \`emit_trip_plan\` tool call. Do not write the itinerary 
       if (part === "overview") return `- **summary** — duration is ${plan.dayCount} day${plan.dayCount === 1 ? "" : "s"}. highlights are the trip's top experiences, taken from the roster above. weather is what to expect on the trip's dates, from the seasonal research, following the summary.weather rule. assumptions holds the constraints the traveler must accept from the research (conditions, access, conflicts the research reported), following the summary.assumptions rules; reservations and permits go in the booking checklist, which another call writes.${plan.notes.length ? ` These planner's notes are already added to assumptions, so do not restate them in any wording: ${JSON.stringify(plan.notes)}.` : ""} Leave totalBudget out: it is filled in from the budget.
 - **alternatives** — additions that fit around this plan without replacing a day.
 - **flights** — ${noFlight ? "no flight is needed: set skip to true and options to []." : "routed to where day 1 begins and home from where the last day ends."}`;
-      if (part === "costs") return `- **budget** — price the Accommodation line from the stays above ${nights}, Activities from what the roster actually does, and Flights from the flight research and the traveler's flight budget.`;
+      if (part === "costs") return `- **budget** — price the Accommodation line from the stays above ${nights}, Activities from what the roster actually does, and Flights from the flight research and the traveler's flight budget. Every line's range and the total are the cost for everyone going${travelersLabel === "Not specified" ? "" : ` (${travelersLabel})`}, never per person: the page labels them as the total for the whole party. Where a line is priced per head, multiply it out and give the per-person figure in its description.`;
       return `- **bookingChecklist** — what in THIS plan has a real lead time: the stays above, ${noFlight ? "" : "flights, "}and any anchor or restaurant in the roster that the research says needs booking, a permit or a reservation.`;
     };
     const buildDetailsInstruction = (
