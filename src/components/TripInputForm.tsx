@@ -737,6 +737,7 @@ export function TripInputForm({
                 <CalendarComponent
                   mode="range"
                   selected={{ from: preferences.startDate, to: preferences.endDate } as DateRange}
+                  defaultMonth={preferences.startDate ?? preferences.endDate}
                   onSelect={(range) => {
                     const from = range?.from;
                     const to = range?.to;
