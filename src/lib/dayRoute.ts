@@ -197,3 +197,72 @@ export function regraftCoords(next: ItineraryData, previous: ItineraryData): Iti
     })),
   };
 }
+
+// ── Framing the day map ────────────────────────────────────────────────────
+// A day in the city plus one far stop (the airport, a trailhead out of town)
+// would zoom the map out until the city is a smudge. The map frames the
+// cluster and points at the far stop from the edge instead.
+
+/** A stop this far from the cluster's middle, and well past its spread, is "far". */
+export const FAR_STOP_MIN_KM = 5;
+const FAR_STOP_SPREAD = 4;
+/** Pins closer than this are one place. */
+export const SAME_PLACE_KM = 0.3;
+
+const median = (xs: number[]) => {
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+
+/**
+ * Split pinned stops into the cluster the day happens in and the far stops
+ * outside it. With fewer than three pins there is no cluster to speak of, so
+ * every pin is in it.
+ */
+export function splitFarStops<T extends { coords?: GeoPoint }>(stops: T[]): { near: T[]; far: T[]; center?: GeoPoint } {
+  const pinned = stops.filter(s => s.coords);
+  // Each place counts once: the bus to the airport and the flight from it
+  // are one place, and counted twice they would pass for part of the cluster.
+  const places: GeoPoint[] = [];
+  for (const s of pinned) if (!places.some(p => distanceKm(p, s.coords!) < SAME_PLACE_KM)) places.push(s.coords!);
+  if (places.length < 3) return { near: pinned, far: [] };
+  const center = {
+    lat: median(places.map(p => p.lat)),
+    lng: median(places.map(p => p.lng)),
+  };
+  const limit = Math.max(FAR_STOP_MIN_KM, FAR_STOP_SPREAD * median(places.map(p => distanceKm(center, p))));
+  const dist = pinned.map(s => distanceKm(center, s.coords!));
+  const near = pinned.filter((_, i) => dist[i] <= limit);
+  // A "cluster" of one is not a day in one place; show everything.
+  if (near.length < 2) return { near: pinned, far: [], center };
+  return { near, far: pinned.filter((_, i) => dist[i] > limit), center };
+}
+
+export interface EdgeAnchor {
+  /** The point is inside the frame (less the padding): no arrow needed. */
+  inView: boolean;
+  x: number;
+  y: number;
+  /** Direction from the frame's middle to the point, in degrees (0 = east, 90 = south). */
+  angle: number;
+}
+
+/**
+ * Where on the edge of a `width` × `height` frame an arrow toward `point`
+ * (in the frame's pixel coordinates) sits: on the line from the frame's
+ * middle to the point, `pad` pixels in from the edge.
+ */
+export function edgeAnchor(width: number, height: number, point: { x: number; y: number }, pad: number): EdgeAnchor {
+  const cx = width / 2;
+  const cy = height / 2;
+  const dx = point.x - cx;
+  const dy = point.y - cy;
+  const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+  const inView = point.x >= pad && point.x <= width - pad && point.y >= pad && point.y <= height - pad;
+  if (inView) return { inView, x: point.x, y: point.y, angle };
+  const tx = dx === 0 ? Infinity : (cx - pad) / Math.abs(dx);
+  const ty = dy === 0 ? Infinity : (cy - pad) / Math.abs(dy);
+  const t = Math.min(tx, ty);
+  return { inView, x: cx + dx * t, y: cy + dy * t, angle };
+}

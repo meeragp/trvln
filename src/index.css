@@ -404,3 +404,46 @@
 @media (prefers-reduced-motion: reduce) {
   .trv-pin { transition: none; }
 }
+/* A stop far outside the day's cluster (the airport): an arrow on the map's
+   edge, pointing at it, instead of zooming out to fit it. */
+.trv-edge {
+  position: absolute;
+  z-index: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 52px);
+  padding: 3px 8px 3px 6px;
+  border-radius: 9999px;
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--card) / 0.95);
+  box-shadow: 0 1px 3px hsl(var(--foreground) / 0.25);
+  font: 500 12px/1.2 "Geist", system-ui, sans-serif;
+  color: hsl(var(--foreground));
+  cursor: pointer;
+}
+.trv-edge:hover { background: hsl(var(--card)); }
+.trv-edge:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: 2px; }
+.trv-edge[hidden] { display: none; }
+.trv-edge-arrow {
+  flex: none;
+  width: 0;
+  height: 0;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+  border-left: 8px solid hsl(var(--foreground));
+  transform: rotate(var(--trv-edge-angle, 0deg));
+}
+.trv-edge-pin {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  font-size: 11px;
+  border-width: 1.5px;
+  box-shadow: none;
+}
+.trv-edge-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
