@@ -15,6 +15,7 @@ import type { TripContext, TripPreferences } from "./tripPreferences.ts";
 import { partyFor } from "./party.ts";
 import { ADVISORY_RULE, advisoryCountries } from "./travelAdvisory.ts";
 import { HAIKU_REQUEST, responseText } from "./anthropic.ts";
+import { type Commitment, parseCommitments } from "./commitments.ts";
 
 export type TimePhase = <T>(name: string, fn: () => Promise<T>) => Promise<T>;
 
@@ -24,6 +25,9 @@ export type SourcePlan = {
   tripCharacter?: string;
   interpretations?: string[];
   avoid?: string[];
+  // Dated events the traveler is attending (a wedding, a welcome dinner).
+  // Absent on readings stored before this existed.
+  commitments?: Commitment[];
 };
 
 // What the trip is and where it goes — decided once, before any search runs.
@@ -502,13 +506,15 @@ export async function readTrip(args: {
       try {
         const strategyPrompt = `Read this travel request the way an experienced human travel planner would before doing any research — not to plan the trip, but to work out what this particular person is actually asking for.
 
-Three things:
+Four things:
 
 1. **What kind of trip is this really?** One concrete sentence. "A first trip abroad with an anxious parent" and "a self-guided traverse by someone who hikes every weekend" produce completely different itineraries to the same destination.
 
 2. **Restate their subjective words as tests.** "Off the beaten path", "authentic", "hidden gem", "local", "chill", "romantic", "epic" are useless as search terms — every listicle claims all of them. Say what each would have to mean for a place to qualify on THIS trip, judged relative to the destination rather than in the abstract. Empty array if they used none.
 
 3. **What would make this itinerary feel canned to THIS person?** Name the obvious inclusions that would signal nobody read their request — the specific landmark, the kind of restaurant, the pacing mistake. Be concrete enough that a planner could check a draft against it.
+
+4. **What are they going to no matter what?** Every dated event they mention attending — a wedding, a welcome dinner, a rehearsal, a conference, a concert, a race, a game. One entry per event, with EVERY calendar day it occupies as YYYY-MM-DD ("wedding August 20-21" is two dates; "the 19th" is a date in the trip's month). Take the year from the trip's timing below. period is Morning, Afternoon, Evening or All day, when they said or it is obvious (a dinner is Evening); place only if they named one. Empty array if they mention no dated event — never invent one.
 
 The traveler's request:
 - What they described: ${additionalNotes || "Not specified"}
@@ -527,14 +533,16 @@ Respond with ONLY a JSON object in this shape:
 {
   "tripCharacter": "one concrete sentence",
   "interpretations": ["each subjective word restated as a test a place must pass"],
-  "avoid": ["specific things that would read as generic to this traveler"]
+  "avoid": ["specific things that would read as generic to this traveler"],
+  "commitments": [{ "name": "a few words", "dates": ["YYYY-MM-DD"], "period": "Evening", "place": "optional" }]
 }
 
 Worked example, for "hut to hut, no driving, want to get away from the crowds" — six days, self-guided, active:
 {
   "tripCharacter": "A self-guided six-day mountain traverse sleeping in huts, by someone fit enough to carry a pack who is specifically trying to get away from day-trip crowds.",
   "interpretations": ["'Away from the crowds' here means huts and valleys the cable-car day-trippers cannot reach on foot in an afternoon — not simply places less famous than the headline peak. A place qualifies if reaching it costs a half day of walking, or a connection the tour buses do not run."],
-  "avoid": ["The photographed viewpoint ten minutes from a cable car station — it is the most crowded spot in the range and its presence would prove nobody read the request.", "A rest day parked in a resort town; this traveler wants the walking, not the shopping street.", "Restaurants in valley towns the route never descends into."]
+  "avoid": ["The photographed viewpoint ten minutes from a cable car station — it is the most crowded spot in the range and its presence would prove nobody read the request.", "A rest day parked in a resort town; this traveler wants the walking, not the shopping street.", "Restaurants in valley towns the route never descends into."],
+  "commitments": []
 }
 
 No explanation. Just the JSON object.`;
@@ -552,7 +560,8 @@ No explanation. Just the JSON object.`;
             // Seven topic directives plus the interpretations run long.
             // Haiku 5.5 counts ~30% more tokens for the same text than 4.5,
             // which this cap (1200) was sized for.
-            max_tokens: 1560,
+            // +240 for the commitments list.
+            max_tokens: 1800,
           }),
         });
 
@@ -579,6 +588,7 @@ No explanation. Just the JSON object.`;
           tripCharacter: clamp(parsed?.tripCharacter, 300),
           interpretations: strList(parsed?.interpretations, 500, 4),
           avoid: strList(parsed?.avoid, 300, 5),
+          commitments: parseCommitments(parsed?.commitments),
         };
         console.log("Request reading:", JSON.stringify(plan, null, 2));
         return plan;
@@ -919,6 +929,7 @@ export function parseTripReading(v: unknown): TripReading | null {
       tripCharacter: typeof p.tripCharacter === "string" ? p.tripCharacter : undefined,
       interpretations: strings(p.interpretations),
       avoid: strings(p.avoid),
+      ...(Array.isArray(p.commitments) ? { commitments: parseCommitments(p.commitments) } : {}),
     }
     : null;
   return {

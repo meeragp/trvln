@@ -43,8 +43,9 @@ const sameActivity = (a: Set<string>, b: Set<string>) => {
 /** Remove an anchor that repeats one on an earlier day, keeping the first.
  *  Mutates `days`. Returns one finding per day that lost an anchor, phrased
  *  for that day's writer: it names only that day, so findingsForDays routes it
- *  nowhere else. */
-export function dedupeAnchors(days: PlanDay[]): string[] {
+ *  nowhere else. `keep(dayIndex, anchor)` marks an anchor that must stay where
+ *  it is — a multi-day event is on each of its days by design. */
+export function dedupeAnchors(days: PlanDay[], keep: (dayIndex: number, anchor: string) => boolean = () => false): string[] {
   const seen: Set<string>[] = [];
   const findings: string[] = [];
   days.forEach((day, i) => {
@@ -52,7 +53,7 @@ export function dedupeAnchors(days: PlanDay[]): string[] {
     const removed: string[] = [];
     day.anchors = day.anchors.filter(anchor => {
       const toks = anchorTokens(anchor);
-      if (seen.some(prev => sameActivity(prev, toks))) {
+      if (!keep(i, anchor) && seen.some(prev => sameActivity(prev, toks))) {
         removed.push(anchor);
         return false;
       }
