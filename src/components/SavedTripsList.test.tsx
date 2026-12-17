@@ -23,6 +23,7 @@ const rows = [
 
 const update = vi.fn();
 const rpc = vi.fn();
+const lookUpListCovers = vi.fn();
 
 vi.mock("@/lib/supabase", () => ({
   supabase: {
@@ -31,6 +32,13 @@ vi.mock("@/lib/supabase", () => ({
       update: (fields: unknown) => ({ eq: (_col: string, id: string) => { update(id, fields); return Promise.resolve({ error: null }); } }),
     }),
   },
+  functionHeaders: async () => ({ Authorization: "Bearer x" }),
+}));
+
+// Trips with no photo have one looked up; keep that off the network.
+vi.mock("@/lib/listCovers", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/lib/listCovers")>()),
+  lookUpListCovers: (...args: unknown[]) => lookUpListCovers(...args),
 }));
 
 import { SavedTripsList } from "./SavedTripsList";
@@ -42,6 +50,16 @@ describe("Your trips", () => {
   beforeEach(() => {
     update.mockReset();
     rpc.mockReset().mockResolvedValue({ data: rows, error: null });
+    lookUpListCovers.mockReset().mockResolvedValue(undefined);
+  });
+
+  it("looks up a cover photo for each trip that has none", async () => {
+    renderList();
+    await screen.findByText("Queenstown, New Zealand");
+    await vi.waitFor(() => expect(lookUpListCovers).toHaveBeenCalledTimes(1));
+    const [trips, headers] = lookUpListCovers.mock.calls[0];
+    expect((trips as { id: string }[]).map(t => t.id)).toEqual(["nz", "uyuni", "oaxaca"]);
+    expect(headers).toEqual({ Authorization: "Bearer x" });
   });
 
   it("opens on Saved, with who a shared trip went to and how many replied", async () => {
