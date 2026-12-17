@@ -117,6 +117,8 @@ export const mergeEditedItinerary = (
   const merged = regraftStopIds(regraftStayPages(regraftCoords(parsed, previous), previous), previous);
   return {
     ...merged,
+    // The edit keeps the trip's pricing basis (per person, or the whole party)
+    budget: { ...merged.budget, ...(previous.budget?.perPerson ? { perPerson: true } : {}) },
     sources: previous.sources,
     access: previous.access,
     ...(previous.pictures ? { pictures: previous.pictures } : {}),

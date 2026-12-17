@@ -13,6 +13,7 @@ import { DayArt } from "./DayArt";
 import { dayPictureFor, momentsFor } from "@/lib/tripPictures";
 import { adultsFor, buildStayLinks, isVacationRental, hotelPages, monthStart, perRoomFor, stayCardUrl, stayDates, dayDates } from "@/lib/stayLinks";
 import { partySize } from "@/lib/party";
+import { partyTotal, totalLabel } from "@/lib/budgetTotals";
 import {
   activityNoteKey, diningNoteKey, organizeAssumptions,
   priceOnly, splitSentences, withoutDayLabel, withoutLogistics,
@@ -301,10 +302,13 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
   const lastStay = [...stayDatesByLocation].reverse().find(Boolean);
   const stayAdults = adultsFor(tripPreferences?.travelers, tripPreferences?.groupSize);
   const stayPerRoom = perRoomFor(tripPreferences?.travelers, tripPreferences?.groupSize);
-  // Who the budget is for: every line and the total cover everyone going.
-  // Null when who is going was never said, and then the budget says nothing.
+  // Who the budget is for. A trip planned now prices every line per person,
+  // with the party's total worked out beside the total; an older trip priced
+  // the whole party. Null when who is going was never said.
   const headCount = partySize(tripPreferences?.travelers, tripPreferences?.groupSize);
+  const perPerson = !!data.budget.perPerson;
   const forWhom = headCount === null ? null : `for ${headCount} ${headCount === 1 ? 'person' : 'people'}`;
+  const groupTotal = partyTotal(data.budget.total, perPerson, headCount);
 
   // Flights and stays have their own sections on the Bookings tab; the
   // checklist keeps only what they don't cover.
@@ -893,7 +897,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
           <div className="space-y-1">
             <h2 className="text-3xl text-foreground leading-tight">{data.summary.destination}</h2>
             <p className="text-sm text-muted-foreground">
-              {[data.summary.duration, data.summary.recommendedDates, data.summary.totalBudget && [data.summary.totalBudget, forWhom].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}
+              {[data.summary.duration, data.summary.recommendedDates, totalLabel(data.summary.totalBudget, perPerson, headCount)].filter(Boolean).join(' · ')}
             </p>
             {data.summary.weather && (
               <p className="flex items-start gap-2 pt-2 text-sm text-foreground/80 leading-relaxed">
@@ -924,7 +928,11 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
           {/* Budget: one line per category, the total at the foot */}
           <div>
             <h4 className="text-base font-bold text-foreground mb-1">Budget</h4>
-            {forWhom && (
+            {perPerson ? (
+              <p className="text-xs text-muted-foreground mb-1">
+                {headCount && headCount > 1 ? 'Per person, with shared costs like the stay split evenly' : 'Per person'}
+              </p>
+            ) : forWhom && (
               <p className="text-xs text-muted-foreground mb-1">
                 {headCount === 1 ? 'Estimated for 1 person' : `Estimated for ${headCount} people: each line is the cost for everyone, not per person`}
               </p>
@@ -937,9 +945,16 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                 </div>
               ))}
               <div className="flex items-baseline justify-between gap-4 pt-2 font-semibold text-foreground">
-                <dt>Total{forWhom && <span className="font-normal text-muted-foreground"> {forWhom}</span>}</dt>
+                <dt>
+                  Total{perPerson
+                    ? <span className="font-normal text-muted-foreground"> per person</span>
+                    : forWhom && <span className="font-normal text-muted-foreground"> {forWhom}</span>}
+                </dt>
                 <dd className="whitespace-nowrap">{data.budget.total}</dd>
               </div>
+              {groupTotal && (
+                <p className="pt-1 text-right text-xs text-muted-foreground">{groupTotal}</p>
+              )}
             </dl>
           </div>
 

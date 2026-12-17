@@ -50,6 +50,11 @@ const trip: TripContext = {
   dateContext: "Target: July",
   guidedLabel: "Self-guided only - no guided tours, DIY everything",
   travelersLabel: "A couple",
+  groupNotes: "",
+  stayBudgetSet: true,
+  flightBudgetSet: true,
+  origins: ["Boston"],
+  originsNotes: "",
 };
 
 const reading: TripReading = {
@@ -448,4 +453,12 @@ Deno.test("research instructions keep the travel brief and ask for numbered cita
   assert(RESEARCH_INSTRUCTIONS.includes("more options than it will use"));
   assert(RESEARCH_INSTRUCTIONS.includes("marked as an estimate"));
   assert(RESEARCH_INSTRUCTIONS.includes("search again with more specific queries"));
+});
+
+Deno.test("a party flying in from several places asks about flights from each", () => {
+  const several = { ...trip, origins: ["Boston", "Chicago (ORD)"] };
+  const flights = buildQuerySpecs({ preferences, trip: several, reading }).find(s => s.key === "flights");
+  assert(flights?.query.includes("each of Boston; Chicago (ORD)"));
+  const one = buildQuerySpecs({ preferences, trip, reading }).find(s => s.key === "flights");
+  assert(one?.query.startsWith("Flights from Boston to"));
 });

@@ -18,6 +18,7 @@ import { crewFeedback, feedbackUrlFor, shareTheme, shareWholeTrip, unshareTheme,
 import { CrewFeedbackDialog } from "@/components/CrewFeedback";
 import { ensureStopIds } from "@/lib/stopIds";
 import { supabase, functionHeaders } from "@/lib/supabase";
+import { plannerPreferences } from "@/lib/plannerPreferences";
 import { startCheckout, savePendingCheckout, consumePendingCheckout, clearPendingCheckout, waitForPurchase, type CreditPack } from "@/lib/checkout";
 import { UnlockDialog } from "@/components/UnlockDialog";
 import { PaywallModal } from "@/components/PaywallModal";
@@ -56,6 +57,9 @@ const defaultPreferences: TripPreferences = {
   durationDays: 7,
   noFlight: false,
   departureCity: '',
+  extraDepartures: [],
+  stayBudgetSet: false,
+  flightBudgetSet: false,
   flightDirectness: 'short-layover',
   travelers: '',
   atmosphere: [],
@@ -64,6 +68,7 @@ const defaultPreferences: TripPreferences = {
   foodDrink: [],
   interests: [],
   additionalNotes: '',
+  extraNotes: '',
 };
 
 export type ItineraryVariant = {
@@ -727,13 +732,18 @@ const Index = () => {
     if (targets.departureCity && !isKnownAirport(targets.departureCity)) delete targets.departureCity;
     return targets;
   }, []);
-  const fillUpdates = useCallback((prefs: TripPreferences, targets: InferredFields): InferredFields => {
+  const fillUpdates = useCallback((prefs: TripPreferences, targets: InferredFields): Partial<TripPreferences> => {
     const { updates, auto } = fillFromReading(prefs, targets, defaultPreferences, {
       touched: touchedFieldsRef.current, auto: autoFilledRef.current, presets: presetFieldsRef.current,
     });
     autoFilledRef.current = auto;
     setFilledFields(auto);
-    return updates;
+    // A budget read from what they wrote counts as one they set; one the
+    // reading stops mentioning goes back to unset with its slider
+    const flags: Partial<TripPreferences> = {};
+    if ('budgetAccommodation' in updates) flags.stayBudgetSet = 'budgetAccommodation' in auto;
+    if ('budgetFlight' in updates) flags.flightBudgetSet = 'budgetFlight' in auto;
+    return { ...updates, ...flags };
   }, []);
   const fillForm = useCallback((prefs: TripPreferences, targets: InferredFields): TripPreferences => {
     const updates = fillUpdates(prefs, targets);
@@ -765,7 +775,7 @@ const Index = () => {
   // which the server waits for so that variant can reuse the research.
   const suggestThemes = useCallback(async (prefs: TripPreferences, researchId: string) => {
     const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/suggest-themes`, {
-      method: "POST", headers: await getHeaders(), body: JSON.stringify({ preferences: prefs, researchId }),
+      method: "POST", headers: await getHeaders(), body: JSON.stringify({ preferences: plannerPreferences(prefs), researchId }),
     });
     if (!response.ok) { const e = await response.json().catch(() => ({})); throw new Error(e.error || "Failed to suggest themes"); }
     const data = await response.json();
@@ -784,7 +794,7 @@ const Index = () => {
   ): Promise<boolean> => {
     try {
       const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/research-trip`, {
-        method: "POST", headers: await getHeaders(), body: JSON.stringify({ preferences: prefs, batchId, researchId }),
+        method: "POST", headers: await getHeaders(), body: JSON.stringify({ preferences: plannerPreferences(prefs), batchId, researchId }),
       });
       return response.ok;
     } catch {
@@ -806,7 +816,7 @@ const Index = () => {
       // Only the theme's own fields: callers often hold the whole variant,
       // content and all.
       body: JSON.stringify(bodyOverride ?? {
-        preferences: prefs,
+        preferences: plannerPreferences(prefs),
         themeVariant: {
           id: themeVariant.id,
           name: themeVariant.name,
@@ -1740,7 +1750,7 @@ const Index = () => {
     const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/suggest-themes`, {
       method: "POST", headers: await getHeaders(),
       body: JSON.stringify({
-        preferences: prefs,
+        preferences: plannerPreferences(prefs),
         more: { count: 1, current: currentOptions(keep), taken: [...usedOptionIds()].slice(-40), ask, swap },
       }),
     });
@@ -2051,7 +2061,7 @@ const Index = () => {
     try {
       const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/edit-itinerary`, {
         method: "POST", headers: await getHeaders(),
-        body: JSON.stringify({ editRequest, currentItinerary: buildEditableItinerary(current), themeTitle: `${current.emoji} ${current.name}`, tripPreferences: preferences }),
+        body: JSON.stringify({ editRequest, currentItinerary: buildEditableItinerary(current), themeTitle: `${current.emoji} ${current.name}`, tripPreferences: plannerPreferences(preferences) }),
       });
       if (!response.ok) { const e = await response.json().catch(() => ({})); throw new Error(e.error || "Failed to edit itinerary"); }
       const data = await response.json();
@@ -2251,7 +2261,7 @@ const Index = () => {
 
             {/* Summary card — markdown fallback only */}
             {currentItinerary?.content && !loadingVariants[currentItinerary.id] && !currentItinerary.structuredData && (
-              <TripSummaryCard data={currentItinerary.structuredData} departureCity={preferences.departureCity} startDate={preferences.startDate} endDate={preferences.endDate} durationDays={preferences.durationDays} />
+              <TripSummaryCard data={currentItinerary.structuredData} departureCity={[preferences.departureCity, ...(preferences.extraDepartures ?? [])].filter(Boolean).join(' · ')} startDate={preferences.startDate} endDate={preferences.endDate} durationDays={preferences.durationDays} />
             )}
 
             {/* Itinerary card */}

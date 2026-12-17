@@ -44,6 +44,17 @@ describe("StructuredItinerary design", () => {
     expect(screen.getByText("Total").textContent).toBe("Total for 6 people");
   });
 
+  it("shows a per-person budget per person, with the group's total beside it", () => {
+    const data = makeItinerary();
+    data.budget.perPerson = true;
+    render(<StructuredItinerary data={data} tripPreferences={{ travelers: "friends", groupSize: 6 }} />);
+    expect(screen.getByText("Per person, with shared costs like the stay split evenly")).toBeInTheDocument();
+    expect(screen.getByText("Total").textContent).toBe("Total per person");
+    expect(screen.getByText("≈ $8,400–$12,600 for all 6")).toBeInTheDocument();
+    expect(screen.getByText(/\$1,400–\$2,100 per person/)).toBeInTheDocument();
+    expect(screen.queryByText(/each line is the cost for everyone/)).toBeNull();
+  });
+
   it("says nothing about head count when who is going is unknown", () => {
     render(<StructuredItinerary data={makeItinerary()} />);
     expect(screen.queryByText(/Estimated for/)).toBeNull();

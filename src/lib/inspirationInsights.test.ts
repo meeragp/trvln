@@ -159,7 +159,9 @@ describe("isInferred and countInferred", () => {
   });
 
   it("counts each matching choice", () => {
-    expect(countInferred(prefs, inferred, VIBE_FIELDS)).toBe(4);
+    // Who is going is a Logistics question now, so the couple isn't counted
+    expect(countInferred(prefs, inferred, VIBE_FIELDS)).toBe(3);
+    expect(countInferred(prefs, inferred, [...VIBE_FIELDS, 'travelers'])).toBe(4);
     expect(countInferred(prefs, null, VIBE_FIELDS)).toBe(0);
   });
 });

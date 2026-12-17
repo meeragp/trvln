@@ -1,3 +1,4 @@
+import { totalLabel } from "@/lib/budgetTotals";
 import { DollarSign, MapPin, Calendar, Plane, Sparkles } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -29,7 +30,7 @@ export function TripSummaryCard({ data, departureCity, startDate, endDate, durat
     cities: data.summary.destination
       ? data.summary.destination.split(/\s*(?:,|&|\band\b|\/)\s*/).map(c => c.trim()).filter(Boolean)
       : [],
-    budget: data.summary.totalBudget || null,
+    budget: (data.budget?.perPerson ? totalLabel(data.summary.totalBudget, true, null) : data.summary.totalBudget) || null,
     duration: data.summary.duration || (durationDays ? `${durationDays} days` : null),
     highlights: (data.summary.highlights ?? []).slice(0, 4),
   };

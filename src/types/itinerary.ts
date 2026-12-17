@@ -134,6 +134,9 @@ export interface ItineraryData {
   budget: {
     items: { category: string; range: string; description?: string }[];
     total: string;
+    // True when every line and the total are what one traveler pays, shared
+    // costs split evenly. Trips planned before this priced the whole party.
+    perPerson?: boolean;
   };
   flights: {
     skip?: boolean;

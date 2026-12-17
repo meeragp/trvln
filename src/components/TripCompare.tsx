@@ -1,3 +1,4 @@
+import { totalLabel } from "@/lib/budgetTotals";
 import { Loader2 } from "lucide-react";
 import type { ItineraryVariant } from "@/pages/Index";
 import { MomentArt } from "@/components/MomentArt";
@@ -26,7 +27,7 @@ export function TripCompare({ variants, loadingVariants, onOpen, readOnly }: Tri
         const data = variant.structuredData;
         const moments = momentsFor(data);
         const isLoading = loadingVariants[variant.id];
-        const facts = data ? [data.summary.duration, data.summary.totalBudget].filter(Boolean).join(" · ") : "";
+        const facts = data ? [data.summary.duration, totalLabel(data.summary.totalBudget, data.budget?.perPerson, null)].filter(Boolean).join(" · ") : "";
         return (
           <section key={variant.id} className="flex flex-col gap-4 rounded-2xl bg-card p-5 shadow-medium" aria-labelledby={`compare-${variant.id}`}>
             <div className="space-y-1">

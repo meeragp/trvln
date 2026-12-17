@@ -97,6 +97,9 @@ export function completeTripDetails(
   const budget: Obj = isObj(src.budget) ? { ...src.budget } : {};
   budget.items = Array.isArray(budget.items) ? budget.items.filter(isObj) : [];
   if (typeof budget.total !== "string") budget.total = typeof summary.totalBudget === "string" ? summary.totalBudget : "";
+  // The budget pass prices every line per person (see the "costs" part in
+  // generate-itinerary); the page multiplies the total out for the group.
+  budget.perPerson = true;
   // The summary and the budget are written by separate calls; the budget's
   // own total is the one that adds up, so the summary quotes it.
   if (budget.total) summary.totalBudget = budget.total;
