@@ -4,6 +4,7 @@ import { Loader2 } from "lucide-react";
 import type { ItineraryVariant } from "@/pages/Index";
 import { TripPhoto } from "@/components/TripPhoto";
 import { momentsFor, variantCover, variantPlace } from "@/lib/tripPictures";
+import { FindingOptionCard, PassOptionButton, type PassAction } from "@/components/TripOptionControls";
 
 interface ItinerarySwitcherProps {
   variants: ItineraryVariant[];
@@ -12,6 +13,14 @@ interface ItinerarySwitcherProps {
   loadingVariants: Record<string, boolean>;
   // In the side-by-side view no single trip is open, so none is marked.
   noneActive?: boolean;
+  // Shaping the options (the organizer's own screen only; a shared trip's
+  // viewer gets neither). Passing on one: swap it, remove it, or keep it
+  // with a note for when it is written.
+  onPass?: (index: number, action: PassAction, reason: string) => void;
+  // Options being swapped for new ones, by id: their card holds the place.
+  replacing?: Record<string, boolean>;
+  // New options being found, each shown as a placeholder card.
+  adding?: number;
   // A short note under a card, by variant id ("★ Your pick").
   marks?: Record<string, string>;
 }
@@ -25,6 +34,9 @@ export function ItinerarySwitcher({
   onSelect,
   loadingVariants,
   noneActive,
+  onPass,
+  replacing = {},
+  adding = 0,
   marks,
 }: ItinerarySwitcherProps) {
   // On a phone the cards scroll sideways: keep the open trip's card in view.
@@ -39,6 +51,7 @@ export function ItinerarySwitcher({
   return (
     <div ref={rowRef} className="flex gap-2.5 overflow-x-auto pb-1 snap-x md:grid md:grid-cols-3 md:overflow-visible" style={{ scrollbarWidth: 'none' }}>
       {variants.map((variant, index) => {
+        if (replacing[variant.id]) return <FindingOptionCard key={variant.id} label="Finding a new option…" />;
         const isActive = !noneActive && index === activeIndex;
         const isLoading = loadingVariants[variant.id];
         const hasContent = variant.content.length > 0;
@@ -47,12 +60,12 @@ export function ItinerarySwitcher({
         const coverAlt = momentsFor(variant.structuredData)?.find(m => m.photo === cover)?.title ?? place;
 
         return (
+          <div key={variant.id} className="group/option relative flex w-[72%] shrink-0 snap-start md:w-auto">
           <button
-            key={variant.id}
             onClick={() => onSelect(index)}
             aria-pressed={isActive}
             className={cn(
-              "group flex w-[72%] shrink-0 snap-start flex-col overflow-hidden rounded-xl border bg-card text-left transition-colors md:w-auto",
+              "group flex w-full flex-col overflow-hidden rounded-xl border bg-card text-left transition-colors",
               isActive
                 ? "border-foreground ring-1 ring-foreground"
                 : "border-input hover:border-foreground"
@@ -81,11 +94,27 @@ export function ItinerarySwitcher({
                 {isLoading && hasContent && <Loader2 className="ml-auto h-3 w-3 shrink-0 animate-spin" />}
               </span>
               {place && <span className="truncate text-[13px] text-muted-foreground">{place}</span>}
+              {variant.note && !hasContent && (
+                <span className="line-clamp-2 text-[13px] leading-snug text-foreground">
+                  <span className="sr-only">Your note: </span>“{variant.note}”
+                </span>
+              )}
               {marks?.[variant.id] && <span className="truncate text-[13px] font-semibold text-primary">{marks[variant.id]}</span>}
             </div>
           </button>
+          {onPass && (
+            <PassOptionButton
+              name={variant.name}
+              unbuilt={!hasContent && !isLoading}
+              canRemove={variants.length > 1}
+              onPass={(action, reason) => onPass(index, action, reason)}
+              className="absolute right-0.5 top-0.5"
+            />
+          )}
+          </div>
         );
       })}
+      {Array.from({ length: adding }, (_, i) => <FindingOptionCard key={`adding-${i}`} />)}
     </div>
   );
 }

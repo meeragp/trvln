@@ -32,6 +32,8 @@ import { applyTripPictures, buildPicturesRequest, coverKey, coverOption, fetchTr
 import type { Json } from "@/integrations/supabase/types";
 import { tripWish, inspirationItems, withItemPlaces } from "@/lib/tripPrompt";
 import { TripWish } from "@/components/TripWish";
+import { AddOption, type PassAction } from "@/components/TripOptionControls";
+import { addPassed, currentOptions, MAX_OPTIONS, passedFrom, uniqueOptionId, withoutOption } from "@/lib/tripOptions";
 import {
   changedFields, fillFromReading, mergeReadings, readingTargets, syncNotePlaces,
   type DestinationHints, type InferredFields, type TripReading,
@@ -88,6 +90,9 @@ export type ItineraryVariant = {
   // once found, so the card does not change photo when the trip is written;
   // a null photo means it was looked up and nothing fit.
   cover?: { for?: string; photo: PlacePhoto | null };
+  // What the traveler asked of this option before it was written ("less
+  // driving"), from its card. Sent with the theme when it is generated.
+  note?: string;
 };
 
 type IdentifiedDestination = {
@@ -156,7 +161,7 @@ const PENDING_BATCH_KEY = 'trvln:pendingBatch:v1';
 const PENDING_BATCH_TTL_MS = 60 * 60 * 1000;
 
 // What generating a theme needs to know about it.
-type ThemeRef = { id: string; name: string; emoji: string; destination?: string[]; sharesResearch?: boolean };
+type ThemeRef = { id: string; name: string; emoji: string; destination?: string[]; sharesResearch?: boolean; note?: string };
 
 type PendingJob = { jobId: string; themeId: string; name: string; emoji: string; destination?: string[] };
 type PendingBatch = { batchId: string; jobs: PendingJob[] };
@@ -403,6 +408,22 @@ const Index = () => {
   // Variants already kicked off, so re-opening a tab mid-generation doesn't
   // start a second run for the same theme.
   const startedVariantsRef = useRef<Set<string>>(new Set());
+  // Options the traveler passed on. One still waiting its turn in the
+  // generation queue is skipped, and their ids are never handed out again.
+  const discardedRef = useRef<Set<string>>(new Set());
+  // Ids handed to new options, claimed as each lands: two suggestions in
+  // flight at once can come back with the same id.
+  const claimedIdsRef = useRef<Set<string>>(new Set());
+  // Options being swapped for new ones (by id), and new ones being found.
+  const [replacingOptions, setReplacingOptions] = useState<Record<string, boolean>>({});
+  const [addingOptions, setAddingOptions] = useState(0);
+  // A different trip on screen: nothing in flight belongs to it.
+  const resetOptionShaping = useCallback(() => {
+    discardedRef.current = new Set();
+    claimedIdsRef.current = new Set();
+    setReplacingOptions({});
+    setAddingOptions(0);
+  }, []);
   // Completion handlers outlive the render that started them — the reconnect
   // poll runs from a mount effect — so the notification reads its label here.
   const destinationRef = useRef<string>('');
@@ -791,6 +812,7 @@ const Index = () => {
           name: themeVariant.name,
           emoji: themeVariant.emoji,
           ...(themeVariant.destination?.length ? { destination: themeVariant.destination } : {}),
+          ...(themeVariant.note?.trim() ? { note: themeVariant.note.trim() } : {}),
         },
         ...jobIds,
       }),
@@ -1107,6 +1129,7 @@ const Index = () => {
     runIdRef.current += 1;
     generationContextRef.current = null;
     startedVariantsRef.current = new Set();
+    resetOptionShaping();
     setLoadingVariants({});
     setIsGenerating(false);
     setIsReconnecting(false);
@@ -1119,7 +1142,7 @@ const Index = () => {
     if (savedPrefs) { setPreferences(savedPrefs); resetReadings(); }
     setIsSaved(saved);
     setView('results');
-  }, [resetReadings, setTripRow]);
+  }, [resetReadings, setTripRow, resetOptionShaping]);
 
   // Start the next trip from a blank form. Supersede any generation still in
   // flight first: it would otherwise finish by writing the previous trip's
@@ -1128,6 +1151,7 @@ const Index = () => {
     runIdRef.current += 1;
     generationContextRef.current = null;
     startedVariantsRef.current = new Set();
+    resetOptionShaping();
     setIsGenerating(false);
     setIsReconnecting(false);
     setIsSuggestingThemes(false);
@@ -1149,7 +1173,7 @@ const Index = () => {
     setView('input');
     // The itinerary that a pending save referred to is gone — drop the queued save.
     clearPendingAuthAction();
-  }, [resetReadings, setTripRow]);
+  }, [resetReadings, setTripRow, resetOptionShaping]);
 
   // Generate one variant end to end: stream it, and if the stream dies while the
   // server is still working, poll the job it left behind. Used both for the
@@ -1257,7 +1281,7 @@ const Index = () => {
     const run = generationChainRef.current.then(() => {
       // The queue outlives any single trip: a variant enqueued before a
       // regenerate or reset should not run against the old context.
-      if (runIdRef.current !== ctx.runId) {
+      if (runIdRef.current !== ctx.runId || discardedRef.current.has(theme.id)) {
         setLoadingVariants(prev => ({ ...prev, [theme.id]: false }));
         return { ok: false, stillPending: false };
       }
@@ -1325,7 +1349,7 @@ const Index = () => {
       autoResumeAttemptedRef.current.add(variant.jobId);
       const theme: ThemeRef = {
         id: variant.id, name: variant.name, emoji: variant.emoji,
-        destination: variant.destination, sharesResearch: variant.sharesResearch,
+        destination: variant.destination, sharesResearch: variant.sharesResearch, note: variant.note,
       };
       void enqueueVariant(theme, ctx, variant.batchId).then(result => {
         if (result.ok || runIdRef.current !== ctx.runId) return;
@@ -1651,10 +1675,9 @@ const Index = () => {
     });
   }, [itineraries, activeVariant, loadingVariants, enqueueVariant, rebuildContextFromVariants]);
 
-  const handleSelectVariant = useCallback((index: number) => {
-    setActiveVariant(index);
-    const theme = itineraries[index];
-    if (!theme || theme.content || startedVariantsRef.current.has(theme.id)) return;
+  // Starts writing an option not written yet (no-op for one already started).
+  const startVariant = useCallback((theme: ItineraryVariant) => {
+    if (theme.content || startedVariantsRef.current.has(theme.id)) return;
 
     // After a reload the original context is gone, but a variant only needs the
     // preferences and a fresh job id — so rebuild rather than refusing to run.
@@ -1662,6 +1685,8 @@ const Index = () => {
     generationContextRef.current = ctx;
 
     void enqueueVariant(theme, ctx).then(result => {
+      // Passed on while it was being written: nothing to tell them.
+      if (discardedRef.current.has(theme.id)) return;
       if (result.ok) {
         notifyVariantReady(theme, theme.destination?.[0] ?? destinationRef.current);
         return;
@@ -1677,7 +1702,163 @@ const Index = () => {
         variant: "destructive",
       });
     });
-  }, [itineraries, enqueueVariant, rebuildContextFromVariants]);
+  }, [enqueueVariant, rebuildContextFromVariants]);
+
+  const handleSelectVariant = useCallback((index: number) => {
+    setActiveVariant(index);
+    const theme = itineraries[index];
+    if (theme && !replacingOptions[theme.id]) startVariant(theme);
+  }, [itineraries, replacingOptions, startVariant]);
+
+  // ── Shaping the options ────────────────────────────────────────────────────
+  // The traveler can pass on an option before (or after) it is written: swap
+  // it for a new one, remove it, or keep it with a note for when it is
+  // written. And they can ask for another. What they passed on, and why, goes
+  // into their preferences, so every later suggestion steers away from it.
+  // New options are only suggested here, not written: like the others, each
+  // is written when opened (or straight away when it takes the open slot).
+  const itinerariesRef = useRef(itineraries);
+  itinerariesRef.current = itineraries;
+  const activeVariantRef = useRef(activeVariant);
+  activeVariantRef.current = activeVariant;
+  const comparingRef = useRef(comparing);
+  comparingRef.current = comparing;
+
+  // Every id this trip has used, passed-on ones too: a reused id would be
+  // taken for an option already started.
+  const usedOptionIds = useCallback(() => new Set([
+    ...itinerariesRef.current.map(o => o.id),
+    ...discardedRef.current,
+    ...claimedIdsRef.current,
+    ...(preferencesRef.current.passedOptions ?? []).flatMap(p => (p.id ? [p.id] : [])),
+  ]), []);
+
+  const suggestMoreOptions = useCallback(async (prefs: TripPreferences, ask: string, swap = false): Promise<ItineraryVariant> => {
+    // The options they are keeping: not the ones they passed on, including
+    // any other swap still in flight.
+    const keep = itinerariesRef.current.filter(o => !discardedRef.current.has(o.id));
+    const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/suggest-themes`, {
+      method: "POST", headers: await getHeaders(),
+      body: JSON.stringify({
+        preferences: prefs,
+        more: { count: 1, current: currentOptions(keep), taken: [...usedOptionIds()].slice(-40), ask, swap },
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : "Couldn't find another option");
+    const theme = (data.themes as (ThemeRef & { tagline?: string })[] | undefined)?.[0];
+    if (!theme?.id || !theme.name) throw new Error("Couldn't find another option");
+    return { ...theme, content: "" };
+  }, [getHeaders, usedOptionIds]);
+
+  // Gives a new option an id no option of this trip has had, as it lands.
+  const claimOptionId = useCallback((fresh: ItineraryVariant): ItineraryVariant => {
+    const id = uniqueOptionId(fresh.id, usedOptionIds());
+    claimedIdsRef.current.add(id);
+    return { ...fresh, id };
+  }, [usedOptionIds]);
+
+  const handlePassOption = useCallback(async (index: number, action: PassAction, reason: string) => {
+    const option = itineraries[index];
+    if (!option) return;
+
+    if (action === 'note') {
+      if (option.content || loadingVariants[option.id]) return;
+      setItineraries(prev => prev.map(it => (it.id === option.id ? { ...it, note: reason } : it)));
+      toast({ title: "Got it", description: `We'll plan ${option.name} with that in mind when you open it.` });
+      return;
+    }
+    if (action === 'remove' && itineraries.length < 2) return;
+
+    discardedRef.current.add(option.id);
+    const prefs: TripPreferences = {
+      ...preferencesRef.current,
+      passedOptions: addPassed(preferencesRef.current.passedOptions, passedFrom(option, reason)),
+    };
+    setPreferences(prefs);
+    // A run already under way finishes on the server; there's just no point
+    // reconnecting to it after a reload.
+    const batchId = option.batchId ?? generationContextRef.current?.batchId;
+    if (batchId) removePendingJob(batchId, option.id);
+
+    const dropOption = () => {
+      const at = itinerariesRef.current.findIndex(it => it.id === option.id);
+      if (at < 0) return;
+      const wasOpen = at === activeVariantRef.current;
+      const next = withoutOption(itinerariesRef.current, at, activeVariantRef.current);
+      setItineraries(next.options);
+      setActiveVariant(next.activeIndex);
+      // None of the rest written yet: write the one that opens, as opening it would.
+      const opened = next.options[next.activeIndex];
+      if (wasOpen && opened && !comparingRef.current) startVariant(opened);
+    };
+
+    if (action === 'remove') {
+      dropOption();
+      return;
+    }
+
+    // Swap: the card holds its place while the new option is found.
+    const runId = runIdRef.current;
+    setReplacingOptions(prev => ({ ...prev, [option.id]: true }));
+    try {
+      const suggested = await suggestMoreOptions(prefs, "", true);
+      if (runIdRef.current !== runId) return;
+      const at = itinerariesRef.current.findIndex(it => it.id === option.id);
+      if (at < 0) return;
+      const fresh = claimOptionId(suggested);
+      setItineraries(prev => prev.map(it => (it.id === option.id ? fresh : it)));
+      // In the open slot it is what they're looking at, so write it now.
+      if (at === activeVariantRef.current && !comparingRef.current) startVariant(fresh);
+    } catch (error) {
+      if (runIdRef.current !== runId) return;
+      if (itinerariesRef.current.length > 1) {
+        dropOption();
+        toast({
+          title: `Removed ${option.name}`,
+          description: "We couldn't find a new option just now. Try Add an option in a moment.",
+        });
+      } else {
+        // The only option stays: a trip with none would have nothing to show.
+        // It is no longer passed on, so later suggestions may sit beside it.
+        discardedRef.current.delete(option.id);
+        setPreferences(prev => ({
+          ...prev,
+          passedOptions: (prev.passedOptions ?? []).filter(p => p.id !== option.id),
+        }));
+        toast({
+          title: "Couldn't find a new option",
+          description: error instanceof Error ? error.message : "Please try again",
+          variant: "destructive",
+        });
+      }
+    } finally {
+      if (runIdRef.current === runId) {
+        setReplacingOptions(prev => { const { [option.id]: _, ...rest } = prev; return rest; });
+      }
+    }
+  }, [itineraries, loadingVariants, suggestMoreOptions, claimOptionId, startVariant]);
+
+  const handleAddOption = useCallback(async (ask: string) => {
+    if (itinerariesRef.current.length + addingOptions >= MAX_OPTIONS) return;
+    const runId = runIdRef.current;
+    setAddingOptions(n => n + 1);
+    try {
+      const suggested = await suggestMoreOptions(preferencesRef.current, ask);
+      if (runIdRef.current !== runId) return;
+      const fresh = claimOptionId(suggested);
+      setItineraries(prev => [...prev, fresh]);
+    } catch (error) {
+      if (runIdRef.current !== runId) return;
+      toast({
+        title: "Couldn't add an option",
+        description: error instanceof Error ? error.message : "Please try again",
+        variant: "destructive",
+      });
+    } finally {
+      if (runIdRef.current === runId) setAddingOptions(n => Math.max(0, n - 1));
+    }
+  }, [addingOptions, suggestMoreOptions, claimOptionId]);
 
   // ── Generate ───────────────────────────────────────────────────────────────
   const handleGenerate = useCallback(async (pendingCity?: string) => {
@@ -1702,6 +1883,7 @@ const Index = () => {
     const runId = ++runIdRef.current;
     const isStale = () => runIdRef.current !== runId;
     setIsReconnecting(false);
+    resetOptionShaping();
 
     setIsGenerating(true);
     setItineraries([]);
@@ -1821,7 +2003,9 @@ const Index = () => {
       const result = await enqueueVariant(themes[0], ctx);
       if (isStale()) return; // a newer generation took over while we streamed
 
-      if (result.ok) {
+      if (discardedRef.current.has(themes[0].id)) {
+        // Passed on while it was being written: nothing to announce.
+      } else if (result.ok) {
         notifyVariantReady(themes[0], themes[0].destination?.[0] ?? destinationRef.current);
         toast({
           title: `${themes[0].emoji} ${themes[0].name} is ready!`,
@@ -1857,7 +2041,7 @@ const Index = () => {
         setIsAnalyzingMedia(false);
       }
     }
-  }, [preferences, suggestThemes, researchTrip, enqueueVariant, analyzeInspiration, notesReading, readNotes, applyNotePlaces, fillForm, targetsFor, setTripRow]);
+  }, [preferences, suggestThemes, researchTrip, enqueueVariant, analyzeInspiration, notesReading, readNotes, applyNotePlaces, fillForm, targetsFor, setTripRow, resetOptionShaping]);
 
   const handleEdit = useCallback(async (editRequest: string) => {
     const current = itineraries[activeVariant];
@@ -1897,6 +2081,15 @@ const Index = () => {
   }, [itineraries, activeVariant, getHeaders, preferences]);
 
   const currentItinerary = itineraries[activeVariant];
+
+  // Asking for another option, from the sentence above the options.
+  const canAddOption = itineraries.length + addingOptions < MAX_OPTIONS;
+  const inlineLink = "font-medium text-primary underline underline-offset-4 hover:text-foreground transition-colors";
+  const addOptionLink = (label: string) => (
+    <AddOption onAdd={ask => { void handleAddOption(ask); }}>
+      <button type="button" className={inlineLink}>{label}</button>
+    </AddOption>
+  );
 
   // First name for the personalized greeting
   const firstName = firstNameOf(user);
@@ -2026,14 +2219,15 @@ const Index = () => {
                         {itineraries.length} ways to do this trip
                       </h1>
                       <p className="mt-0.5 text-sm text-muted-foreground">
-                        Pick one to see its plan, or{" "}
+                        Pick one to see its plan,{canAddOption ? " " : " or "}
                         <button
                           onClick={() => setComparing(c => !c)}
                           aria-pressed={comparing}
-                          className="font-medium text-primary underline underline-offset-4 hover:text-foreground transition-colors"
+                          className={inlineLink}
                         >
                           {comparing ? "go back to one trip" : "compare them side by side"}
                         </button>
+                        {canAddOption && <>, or {addOptionLink("add another")}</>}
                       </p>
                     </div>
                     {comparing && tripActions}
@@ -2045,7 +2239,13 @@ const Index = () => {
                   onSelect={(i) => { setComparing(false); handleSelectVariant(i); }}
                   loadingVariants={loadingVariants}
                   noneActive={comparing && itineraries.length > 1}
+                  onPass={(i, action, reason) => { void handlePassOption(i, action, reason); }}
+                  replacing={replacingOptions}
+                  adding={addingOptions}
                 />
+                {itineraries.length === 1 && canAddOption && (
+                  <p className="text-sm">{addOptionLink("Add another option")}</p>
+                )}
               </div>
             )}
 

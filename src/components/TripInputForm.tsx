@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { PassedOption } from "@/lib/tripOptions";
 import { ArrowRight, Link as LinkIcon, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -53,6 +54,11 @@ export interface TripPreferences {
 
   // Open text
   additionalNotes: string;
+
+  // Trip options the traveler set aside on the results screen, and why when
+  // they said. Sent with every later request for options on this trip, so
+  // the next suggestion steers away from them (see lib/tripOptions.ts).
+  passedOptions?: PassedOption[];
 }
 
 interface TripInputFormProps {

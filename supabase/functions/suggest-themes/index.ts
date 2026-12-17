@@ -5,8 +5,10 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { callGeminiWithFallback, fetchGeminiChat, GEMINI_FAST, GEMINI_GENERAL } from "../_shared/gemini.ts";
 import { type DestinationRow, waitForResolvedDestination } from "../_shared/research.ts";
-import { destinationInstructions, finalizeThemes, responseFormat, type Theme } from "../_shared/themes.ts";
+import { destinationInstructions, finalizeThemes, moreInstructions, passedOnSection, responseFormat, type Theme } from "../_shared/themes.ts";
 import { advisoryCountries } from "../_shared/travelAdvisory.ts";
+import { locatePlace } from "../_shared/geocode.ts";
+import { distanceFrom, farthestAllowed, flightReach, type Placed, placeQueries, reachLine, tooFarNote } from "../_shared/flightReach.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -18,6 +20,13 @@ const corsHeaders = {
 // step working when the first is out of quota, rate limited or down. Low
 // effort: three short themes need little reasoning, and the traveler waits.
 const THEME_MODELS = [GEMINI_GENERAL, GEMINI_FAST];
+
+// An option as the traveler saw it: its name, where, and its tagline.
+const OptionSchema = z.object({
+  name: z.string().max(200),
+  destination: z.array(z.string().max(200)).max(3).optional(),
+  tagline: z.string().max(400).optional(),
+});
 
 // Input validation schema
 const PreferencesSchema = z.object({
@@ -49,6 +58,9 @@ const PreferencesSchema = z.object({
   travelers: z.string().max(50).default(''),
   // Head count for friends and family; ignored for solo and couple
   groupSize: z.number().int().min(1).max(GROUP_SIZE_MAX).optional(),
+  // Options the traveler set aside on the results screen, and why when they
+  // said: every later suggestion for this trip steers away from them.
+  passedOptions: z.array(OptionSchema.extend({ reason: z.string().max(500).optional() })).max(20).default([]),
 });
 
 const RequestSchema = z.object({
@@ -56,6 +68,18 @@ const RequestSchema = z.object({
   // The batch's research-trip pass. With no destination in the preferences,
   // the themes wait for the one it picks so they describe the same trip.
   researchId: z.string().uuid().optional(),
+  // More options for a trip already on screen: to add one, or to replace one
+  // the traveler passed on. `taken` are the ids already in use.
+  more: z.object({
+    count: z.number().int().min(1).max(3).default(1),
+    current: z.array(OptionSchema).max(12).default([]),
+    taken: z.array(z.string().max(100)).max(40).default([]),
+    // What they want from the new option, in their words.
+    ask: z.string().max(300).default(""),
+    // Replacing an option they passed on (the last of passedOptions), rather
+    // than adding one beside the others.
+    swap: z.boolean().default(false),
+  }).optional(),
 });
 
 const supabaseAdmin = createClient(
@@ -103,7 +127,7 @@ serve(async (req) => {
       );
     }
 
-    const { preferences, researchId } = validationResult.data;
+    const { preferences, researchId, more } = validationResult.data;
     console.log("Suggesting themes for preferences:", JSON.stringify(preferences, null, 2));
 
     const GOOGLE_API_KEY = Deno.env.get("GOOGLE_API_KEY");
@@ -133,6 +157,7 @@ serve(async (req) => {
       additionalNotes,
       travelers,
       groupSize,
+      passedOptions,
     } = preferences;
 
     // With no destination from the traveler, each theme is its own trip to
@@ -140,10 +165,38 @@ serve(async (req) => {
     // where research-trip resolved, so the variant generated up front keeps
     // reusing the batch's research; waiting for that is one Haiku call.
     const pickDestinations = cities.length === 0;
-    const chosenDestination = pickDestinations && researchId
+    // More options are a different place from the batch's by design, so they
+    // don't wait for it.
+    const chosenDestination = pickDestinations && researchId && !more
       ? await waitForResolvedDestination(() => lookupDestination(researchId))
       : null;
     if (chosenDestination) console.log("First theme set in the batch's destination:", chosenDestination);
+
+    // How far from home a destination may be (see _shared/flightReach.ts).
+    // Only when the app picks the destinations: a place the traveler named is
+    // theirs to choose. Lookups start now, while the model writes.
+    const reach = pickDestinations ? flightReach(preferences) : null;
+    const PLACES_KEY = Deno.env.get("GOOGLE_PLACES_API_KEY")?.trim();
+    const measuring = pickDestinations && !!PLACES_KEY && !noFlight && !!departureCity.trim();
+    let placesRequests = 0;
+    const locate = (q: string) => locatePlace(q, PLACES_KEY!, () => { placesRequests++; });
+    const home = measuring ? locate(departureCity) : Promise.resolve(null);
+    // The first query that finds the place (see placeQueries).
+    const locateDestination = async (destination: string) => {
+      for (const q of placeQueries(destination)) {
+        const found = await locate(q);
+        if (found) return found;
+      }
+      return null;
+    };
+    const kmTo = async (destination?: string[]) =>
+      measuring && destination?.length ? distanceFrom(await home, await locateDestination(destination[0])) : null;
+    const seenPlaced: Promise<Placed[]> = measuring && more
+      ? Promise.all(more.current.map(async c => ({ name: c.name, km: await kmTo(c.destination) })))
+      : Promise.resolve([]);
+    const passedPlaced: Promise<Placed[]> = measuring && more
+      ? Promise.all(passedOptions.map(async p => ({ name: p.name, km: await kmTo(p.destination), reason: p.reason })))
+      : Promise.resolve([]);
 
     // Build budget labels
     const getBudgetLabel = (value: number) => {
@@ -205,6 +258,7 @@ Budget (Flights): ${getBudgetLabel(budgetFlight || 50)}
 Duration: ${durationContext}
 Dates: ${dateContext}
 ${noFlight ? "No flight needed" : flightContext}
+${reachLine(reach, departureCity)}
 
 ## VIBE
 Traveling as: ${travelersLabelFor(travelers, groupSize)}
@@ -216,12 +270,18 @@ Interests (ranked): ${interests?.length > 0 ? interests.join(" > ") : "Not speci
 
 ## ADDITIONAL NOTES
 ${additionalNotes || "None provided"}
+
+${passedOnSection(passedOptions)}
 `.trim();
 
-    const systemPrompt = `You are a travel expert. Based on the traveler's inputs, suggest 3 DISTINCT itinerary themes that would appeal to them.
+    const count = more?.count ?? 3;
+    const intro = more
+      ? `You are a travel expert. The traveler is choosing between itinerary themes for this trip. Based on their inputs, suggest ${count === 1 ? "1 NEW itinerary theme" : `${count} NEW, DISTINCT itinerary themes`} that would appeal to them.`
+      : `You are a travel expert. Based on the traveler's inputs, suggest 3 DISTINCT itinerary themes that would appeal to them.`;
+    const systemPrompt = `${intro}
 
 Each theme should:
-1. Be meaningfully different from the others (not just variations of the same thing)
+1. Be meaningfully different from the other options (not just variations of the same thing)
 2. Be relevant to what they've expressed interest in
 3. Have a clear, evocative name (2-4 words max)
 4. Include an appropriate emoji
@@ -234,9 +294,11 @@ Examples of good theme variety:
 
 Example tagline: "Water, walls, and waterfront villages — the classic Boka Bay loop at an easy pace."
 
-The themes should feel tailored to THIS specific traveler, not generic.
-${destinationInstructions(pickDestinations, chosenDestination)}
-${responseFormat(pickDestinations)}`;
+The themes should feel tailored to THIS specific traveler, not generic.${passedOptions.length > 0 && !more ? `
+Never suggest an option they already passed on (see OPTIONS THEY ALREADY PASSED ON), nor one that the reason they gave would rule out just the same.` : ""}
+${more ? moreInstructions(count, more.current, passedOptions, more.ask.trim()) : ""}
+${destinationInstructions(pickDestinations, chosenDestination, count)}
+${responseFormat(pickDestinations, count)}`;
 
     const costs = new CostTracker();
     // One ask of the model, parsed. A Response is an error to return as is.
@@ -293,27 +355,67 @@ ${responseFormat(pickDestinations)}`;
 
     const blockedIn = (themes: Theme[]) => advisoryCountries(themes.flatMap(t => t.destination ?? []));
 
-    // Exactly 3 themes with every field, falling back to generic ones.
+    // The farthest a new destination may be: the reach, and for more options
+    // also no farther than what they've seen (see farthestAllowed).
+    // In a swap, the option it replaces is the last one they passed on.
+    const limit = measuring
+      ? (more
+        ? await (async () => {
+          const passed = await passedPlaced;
+          return farthestAllowed(reach, await seenPlaced, passed, more.swap ? passed[passed.length - 1] ?? null : null);
+        })()
+        : reach)
+      : null;
+    // Themes set too far from home. The one set where the batch's research
+    // resolved can't move, so it isn't asked about.
+    const tooFarIn = async (themes: Theme[]) => {
+      if (!limit) return [];
+      const measured = await Promise.all(themes.map(async t =>
+        t.sharesResearch || !t.destination?.length ? null : { destination: t.destination[0], km: await kmTo(t.destination) }));
+      return measured.filter((m): m is { destination: string; km: number } => !!m && m.km !== null && m.km > limit.maxKm);
+    };
+    // Lower is better: a do-not-travel theme outweighs everything, then a
+    // missing theme, then how far past the limit the rest land.
+    const badness = (themes: Theme[], far: { km: number }[]) =>
+      blockedIn(themes).length * 1e9 + Math.max(0, count - themes.length) * 1e7 +
+      far.reduce((sum, f) => sum + f.km - (limit?.maxKm ?? 0), 0);
+
+    // Exactly 3 themes with every field, falling back to generic ones; more
+    // options get no fallback (see finalizeThemes).
+    const shape = { pickDestinations, chosen: chosenDestination, count, ...(more ? { taken: new Set(more.taken) } : {}) };
     const first = await askForThemes("");
     if (first instanceof Response) return first;
-    let validThemes = finalizeThemes(first, { pickDestinations, chosen: chosenDestination });
+    let validThemes = finalizeThemes(first, shape);
 
-    // A theme set in a do-not-travel country is refused: ask once more,
-    // naming it, and keep whichever answer has fewer such themes.
+    // A theme set in a do-not-travel country, or too far from home, is asked
+    // about once more, naming it; whichever answer is better is kept.
     const refused = blockedIn(validThemes);
-    if (refused.length > 0) {
-      console.warn("[advisory] themes set in do-not-travel countries:", refused);
-      const second = await askForThemes(`
+    const far = await tooFarIn(validThemes);
+    if (far.length > 0) console.warn("[reach] themes too far from", departureCity, JSON.stringify(far), "limit", JSON.stringify(limit));
+    if (refused.length > 0 || far.length > 0) {
+      if (refused.length > 0) console.warn("[advisory] themes set in do-not-travel countries:", refused);
+      const note = (refused.length > 0 ? `
 
-IMPORTANT: Do not set any theme in ${refused.join(", ")} — under a government do-not-travel advisory.`);
+IMPORTANT: Do not set any theme in ${refused.join(", ")} — under a government do-not-travel advisory.` : "")
+        + (far.length > 0 && limit ? tooFarNote(far, limit, departureCity) : "");
+      const second = await askForThemes(note);
       if (!(second instanceof Response)) {
-        const retried = finalizeThemes(second, { pickDestinations, chosen: chosenDestination });
-        if (blockedIn(retried).length < refused.length) validThemes = retried;
+        const retried = finalizeThemes(second, shape);
+        const retriedFar = await tooFarIn(retried);
+        if (badness(retried, retriedFar) < badness(validThemes, far)) validThemes = retried;
+        if (retriedFar.length > 0) console.warn("[reach] still too far after asking again:", JSON.stringify(retriedFar));
       }
     }
+    costs.addGooglePlaces("theme_distance", placesRequests);
     // Whatever is still set in one is dropped rather than offered.
     validThemes = validThemes.filter(t => blockedIn([t]).length === 0);
-    if (validThemes.length === 0) validThemes = finalizeThemes(null, { pickDestinations, chosen: chosenDestination });
+    if (validThemes.length === 0 && !more) validThemes = finalizeThemes(null, shape);
+    if (validThemes.length === 0) {
+      return new Response(
+        JSON.stringify({ error: "Couldn't come up with another option. Please try again." }),
+        { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
 
     console.log("[cost] summary " + JSON.stringify(costs.summary()));
     void persistCost(costs, { function_name: "suggest-themes" });

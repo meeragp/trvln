@@ -1,5 +1,5 @@
 import { deepStrictEqual as assertEquals, ok as assert } from "node:assert/strict";
-import { destinationInstructions, FALLBACK_THEMES, finalizeThemes, responseFormat } from "./themes.ts";
+import { destinationInstructions, FALLBACK_THEMES, finalizeThemes, moreInstructions, passedOnSection, responseFormat, themeContextFor, uniqueId } from "./themes.ts";
 
 const raw = [
   { id: "volcano", name: "Jungle Volcano Trek", emoji: "🌋", tagline: "a", destination: ["Antigua, Guatemala"] },
@@ -46,3 +46,83 @@ Deno.test("a destination the traveler named means no per-theme destinations", ()
   assert(destinationInstructions(true, ["Oaxaca, Mexico"]).includes("Theme 1 MUST be set in Oaxaca, Mexico"));
   assert(destinationInstructions(true, null).includes("do not travel"));
 });
+
+Deno.test("options the traveler passed on are listed with why, so a reason rules out more than the one place", () => {
+  assertEquals(passedOnSection([]), "");
+  const section = passedOnSection([
+    { name: "Glaciers & Waterfalls", destination: ["South Coast, Iceland"], reason: "Wrong time of year. Too cold in winter" },
+    { name: "Wild Coast" },
+  ]);
+  assert(section.includes("Glaciers & Waterfalls (South Coast, Iceland)"));
+  assert(section.includes('Why they passed: "Wrong time of year. Too cold in winter"'));
+  assert(section.includes("Wild Coast\n  (No reason given)"));
+});
+
+Deno.test("asking for one more names the options kept, the ask, and the ones passed on", () => {
+  const text = moreInstructions(1, [{ name: "Volcano & Jungle", destination: ["La Fortuna, Costa Rica"] }], [{ name: "Glaciers" }], "somewhere warm");
+  assert(text.includes("one more option"));
+  assert(text.includes("- Volcano & Jungle (La Fortuna, Costa Rica)"));
+  assert(text.includes("a different destination"));
+  assert(text.includes('"somewhere warm"'));
+  assert(text.includes("Never suggest an option they passed on"));
+  // Nothing passed on and nothing asked: neither is mentioned.
+  const plain = moreInstructions(1, [{ name: "Ramen Pilgrimage" }], [], "");
+  assert(!plain.includes("passed on") && !plain.includes("in their words") && !plain.includes("different destination"));
+  assert(responseFormat(true, 1).includes("JSON array of 1 object,"));
+  assert(destinationInstructions(true, null, 1).includes("The theme must be set in a destination"));
+});
+
+Deno.test("more options keep only what was asked for, with ids not already taken, and no generic fallback", () => {
+  const taken = new Set(["volcano", "coast"]);
+  const themes = finalizeThemes(raw, { pickDestinations: true, chosen: null, count: 1, taken });
+  assertEquals(themes.length, 1);
+  assertEquals(themes[0].id, "volcano_2");
+  assertEquals(themes[0].destination, ["Antigua, Guatemala"]);
+  assertEquals(finalizeThemes(null, { pickDestinations: true, chosen: null, count: 1, taken }), []);
+  // Two the model gave the same id stay apart.
+  const twins = finalizeThemes([raw[0], raw[0]], { pickDestinations: false, chosen: null });
+  assertEquals(twins.map(t => t.id), ["volcano", "volcano_2"]);
+  assertEquals(uniqueId("coast", new Set(["coast", "coast_2"])), "coast_3");
+});
+
+Deno.test("a note left on an option before it was written reaches its plan, and outranks the theme", () => {
+  const plain = themeContextFor({ name: "Volcano & Jungle", emoji: "🌋" });
+  assert(plain.startsWith("## 🌋 THEME: VOLCANO & JUNGLE"));
+  assert(!plain.includes("asked, in their words"));
+  // Blank notes are no note.
+  assertEquals(themeContextFor({ name: "Volcano & Jungle", emoji: "🌋", note: "   " }), plain);
+  const noted = themeContextFor({ name: "Volcano & Jungle", emoji: "🌋", note: " less driving between towns " });
+  assert(noted.startsWith(plain));
+  assert(noted.includes('asked, in their words: "less driving between towns"'));
+  assert(noted.includes("their ask wins"));
+  assertEquals(themeContextFor(undefined), "");
+  assertEquals(themeContextFor({ name: "" }), "");
+});
+
+Deno.test("more options: ids the model repeats, or leaves out, still come back unique", () => {
+  const taken = new Set(["theme_1"]);
+  const [noId] = finalizeThemes([{ name: "Coast", emoji: "🌊", tagline: "x" }], { pickDestinations: false, chosen: null, count: 1, taken });
+  assertEquals(noId.id, "theme_1_2");
+  // The caller's set is left alone: it may be reused for the next request.
+  assertEquals([...taken], ["theme_1"]);
+  // Asking for one never returns more than one, whatever the model sends.
+  assertEquals(finalizeThemes(raw, { pickDestinations: true, chosen: null, count: 1, taken: new Set() }).length, 1);
+  // An empty answer is nothing, not the generic fallbacks.
+  assertEquals(finalizeThemes([], { pickDestinations: true, chosen: null, count: 1, taken: new Set() }), []);
+});
+
+Deno.test("a name written with its emoji in front loses the repeat, and nothing else", () => {
+  const [a, b, c] = finalizeThemes([
+    { id: "a", name: "🌵 Desert Canyons", emoji: "🌵", tagline: "" },
+    { id: "b", name: "Desert 🌵 Canyons", emoji: "🌵", tagline: "" },
+    { id: "c", name: "🌵", emoji: "🌵", tagline: "" },
+  ], { pickDestinations: false, chosen: null });
+  assertEquals([a.name, b.name, c.name], ["Desert Canyons", "Desert 🌵 Canyons", "🌵"]);
+});
+
+Deno.test("asking for more says every input still holds and an empty answer is not one", () => {
+  const text = moreInstructions(1, [], [], "");
+  assert(text.includes("Everything in their inputs still applies"));
+  assert(text.includes("never an empty array"));
+});
+

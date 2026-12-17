@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { themeContextFor } from "../_shared/themes.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { PreferencesSchema, describeTrip } from "../_shared/tripPreferences.ts";
 import {
@@ -64,6 +65,9 @@ const ThemeVariantSchema = z.object({
   // Set by suggest-themes when the traveler named no destination: each theme
   // is its own trip somewhere, and this is where.
   destination: z.array(z.string().max(200)).max(3).optional(),
+  // What the traveler asked of this option before it was written, from the
+  // results screen ("less driving", "skip the volcano hike").
+  note: z.string().max(500).optional(),
 }).optional();
 
 const RequestSchema = z.object({
@@ -1594,15 +1598,7 @@ serve(async (req) => {
     const { budgetInfo, flightBudget, durationContext, dateContext, guidedLabel, travelersLabel, groupNotes } = trip;
 
     // Theme variant context
-    let themeContext = "";
-    if (themeVariant && typeof themeVariant === 'object' && themeVariant.name) {
-      themeContext = `## ${themeVariant.emoji || "🌟"} THEME: ${themeVariant.name.toUpperCase()}
-This itinerary MUST embody the "${themeVariant.name}" theme throughout.
-- Every activity, restaurant, and experience should reinforce this theme
-- Make bold choices that fit this specific angle on the trip
-- This theme should make this itinerary feel DISTINCTLY different from other possible versions
-- The theme should influence: which neighborhoods to visit, which activities to prioritize, dining choices, timing of activities, and overall vibe`;
-    }
+    const themeContext = themeContextFor(themeVariant);
 
     // ============================================
     // READING THE REQUEST, RESOLVING THE DESTINATION
