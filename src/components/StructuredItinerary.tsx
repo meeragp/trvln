@@ -21,6 +21,7 @@ import {
   activityKey, diningKey, buildDayStops, describeLeg, mainDiningIdx, periodTone,
   type DayStop,
 } from "@/lib/dayRoute";
+import { checkoutTime, daySpend, dayWalking, formatSpend } from "@/lib/dayFacts";
 import {
   applicableMeta, daySections, descriptionFacts, organizeDayNotes, stopRole,
   type DayBanner, type HoursChip, type StopRole,
@@ -505,6 +506,25 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     [activeDay, activeDayIdx, replacedKeys, nameOverrides, skipKeys],
   );
   const stopByKey = useMemo(() => new Map(dayStops.map(s => [s.key, s])), [dayStops]);
+
+  // The day's key facts, under its title in place of prose.
+  const dayFacts = useMemo(() => {
+    if (!activeDay || activeDay.locked || activeDay.periods.length === 0) return [];
+    const facts: { label: string; value: string; hint?: string }[] = [];
+    const checkout = checkoutTime(activeDay, activeDayIdx, skipKeys);
+    if (checkout) facts.push({ label: 'Checkout', value: checkout });
+    const spend = daySpend(activeDay, activeDayIdx, { skip: skipKeys, headCount });
+    if (spend) {
+      facts.push({
+        label: 'Est. spend per person',
+        value: formatSpend(spend),
+        hint: `Activities, meals and local transport this day, not your stay or flights.${spend.uncounted ? ` ${spend.uncounted} stop${spend.uncounted === 1 ? ' has' : 's have'} no price to count.` : ''}`,
+      });
+    }
+    const walking = dayWalking(dayStops);
+    if (walking) facts.push({ label: 'Walking', value: `≈ ${walking.distance} · ${walking.minutes} min` });
+    return facts;
+  }, [activeDay, activeDayIdx, skipKeys, headCount, dayStops]);
   const pinnedCount = dayStops.filter(s => s.coords).length;
 
   const currentSectionIdx = sections.some(s => s.periodIdx === currentPeriodIdx) ? currentPeriodIdx : sections[0]?.periodIdx;
@@ -1079,6 +1099,16 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
               <p className="text-sm text-muted-foreground">
                 {[activeDay.location, activeDay.transitNote].filter(Boolean).join(' · ')}
               </p>
+              {dayFacts.length > 0 && (
+                <dl aria-label="Day at a glance" className="!mt-3 flex flex-wrap gap-x-8 gap-y-2 border-y border-border py-3">
+                  {dayFacts.map(f => (
+                    <div key={f.label} title={f.hint}>
+                      <dt className="text-xs text-muted-foreground">{f.label}</dt>
+                      <dd className="text-sm font-medium text-foreground">{f.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
               {dayNotes && dayNotes.banners.length > 0 && (
                 <div className="pt-1.5">
                   <DayBanners banners={dayNotes.banners} />

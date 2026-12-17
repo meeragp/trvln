@@ -15,6 +15,7 @@ import {
   type AssumptionGroupId, type OrganizedAssumptions,
 } from "./assumptions";
 import { activityKey, diningKey, mealComesFirst } from "./dayRoute";
+import { hasPlanningTalk } from "./planningTalk";
 
 // ── What a stop is ─────────────────────────────────────────────────────────
 
@@ -249,6 +250,13 @@ export function descriptionFacts(description: string): DescriptionFacts {
         return;
       }
       s = withoutTrailingClause(s, isHoursText, hours);
+    }
+
+    // Talk about how the plan was made ("the bagel crawl trimmed to a single
+    // stop"), from trips written before the generator was told not to.
+    if (hasPlanningTalk(s)) {
+      if (!first) return;
+      s = withoutTrailingClause(s, hasPlanningTalk, []);
     }
 
     s = tidy(s);

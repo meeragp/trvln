@@ -62,6 +62,13 @@ describe("descriptionFacts", () => {
     expect(g.hours).toBe("Open 24 hours, including New Year's Day.");
   });
 
+  it("takes out talk about how the plan was made", () => {
+    expect(descriptionFacts("Grab a warm sesame bagel straight from the wood-fired oven, the bagel crawl trimmed to a single stop.").text)
+      .toBe("Grab a warm sesame bagel straight from the wood-fired oven.");
+    expect(descriptionFacts("Smoked meat on rye at the counter. It's the single deli stop of this trip.").text)
+      .toBe("Smoked meat on rye at the counter.");
+  });
+
   it("leaves prose without facts alone", () => {
     const text = "A loop past Balanced Rock and the Windows. Pullouts are a short walk from the car.";
     expect(descriptionFacts(text).text).toBe(text);

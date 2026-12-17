@@ -287,6 +287,19 @@ describe("a holiday departure day (Montréal, Day 4)", () => {
     expect(afternoon.indexOf("STM 747 Bus to YUL")).toBeLessThan(afternoon.indexOf("Flight home from YUL"));
   });
 
+  it("leads the day with its key facts instead of prose", () => {
+    openDay4();
+    const facts = document.querySelector('dl[aria-label="Day at a glance"]')!;
+    const read = Array.from(facts.querySelectorAll("div")).map(d => `${d.querySelector("dt")!.textContent}: ${d.querySelector("dd")!.textContent}`);
+    expect(read).toEqual(["Checkout: Morning", "Est. spend per person: C$28–52"]);
+  });
+
+  it("does not talk about how the plan was made", () => {
+    openDay4();
+    expect(card("stop-d3-p0-dine0").textContent).not.toContain("trimmed");
+    expect(within(card("stop-d3-p0-dine0")).getByText(/^Grab a warm sesame bagel straight from the wood-fired oven\.$/)).toBeInTheDocument();
+  });
+
   it("shows the first line of a description, and the rest on request", () => {
     const data = makeMontreal();
     data.days[3].periods[0].activities[1].description += " Pick up ice cider at the Québec producers' row.";

@@ -142,6 +142,8 @@ const usesMiles = () =>
 
 export interface Leg {
   km: number;
+  /** Walking time along streets, whether or not the leg is a walk. */
+  minutes: number;
   label: string;
   walkable: boolean;
   directionsUrl: string;
@@ -177,6 +179,7 @@ export function describeLeg(from: GeoPoint, to: GeoPoint, miles?: boolean): Leg 
   const minutes = Math.max(1, Math.round(((km * STREET_FACTOR) / WALK_KMH) * 60));
   return {
     km,
+    minutes,
     walkable,
     label: walkable ? `${distance} · ~${minutes} min walk` : distance,
     directionsUrl: directionsUrl(from, to, walkable),

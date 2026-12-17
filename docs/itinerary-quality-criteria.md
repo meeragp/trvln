@@ -1,6 +1,6 @@
 # Itinerary quality criteria
 
-Four failure modes, reported from real generated itineraries, that every change to
+Five failure modes, reported from real generated itineraries, that every change to
 `supabase/functions/generate-itinerary` must be checked against. They are encoded as
 automated checks in `scripts/eval-itinerary.mjs` — run it on a generated itinerary JSON
 before and after any prompt or pipeline change.
@@ -44,6 +44,16 @@ a reader who has never heard of the sport, the operator, or the local shorthand 
 able to follow it. "Guided singletrack MTB" fails; "a guided mountain-bike ride on Mount
 Currie's trail network" passes. Proper nouns are welcome in names, but the description
 must spell out what kind of activity it actually is.
+
+## C5 — Copy about the trip, not the planning
+
+Every piece of copy speaks to the traveler about the trip. It never describes how the
+plan was made: what was trimmed, cut or kept, what something is "the only" one of, or
+"we", "our", "the plan", "this itinerary". "The bagel crawl is trimmed to a single
+stop" fails; "Grab a warm sesame bagel straight from the oven" passes. The phrases are
+listed once, in `supabase/functions/_shared/planningTalk.ts`, with the rule every
+copy-writing prompt includes (generation, edits, single-item swaps, organizer
+revisions). The day view also trims such phrases out of trips saved before the rule.
 
 ## Running the checks
 
