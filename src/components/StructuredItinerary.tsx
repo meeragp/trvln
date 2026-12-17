@@ -14,15 +14,20 @@ import { dayPictureFor, momentsFor } from "@/lib/tripPictures";
 import { adultsFor, buildStayLinks, isVacationRental, hotelPages, monthStart, perRoomFor, stayCardUrl, stayDates, dayDates } from "@/lib/stayLinks";
 import { partySize } from "@/lib/party";
 import {
-  activityNoteKey, diningNoteKey, organizeAssumptions, periodNoteKey,
-  priceOnly, withoutDayLabel, withoutLogistics,
+  activityNoteKey, diningNoteKey, organizeAssumptions,
+  priceOnly, splitSentences, withoutDayLabel, withoutLogistics,
 } from "@/lib/assumptions";
 import {
-  activityKey, diningKey, buildDayStops, describeLeg, mealComesFirst, periodTone, primaryDiningIdx,
+  activityKey, diningKey, buildDayStops, describeLeg, mainDiningIdx, periodTone,
   type DayStop,
 } from "@/lib/dayRoute";
+import { checkoutTime, daySpend, dayWalking, formatSpend } from "@/lib/dayFacts";
 import {
-  ExternalLink, Sunrise, Sun, Moon, Utensils, ChevronRight, Info,
+  applicableMeta, daySections, descriptionFacts, organizeDayNotes, stopRole,
+  type DayBanner, type HoursChip, type StopRole,
+} from "@/lib/dayView";
+import {
+  ExternalLink, Sunrise, Sun, Moon, ChevronRight, Info,
   Heart, Frown, MessageSquare, Loader2, Send, X, AlertCircle, Lock,
   Footprints, Navigation, Square, CloudSun
 } from "lucide-react";
@@ -131,6 +136,53 @@ function StopNotes({ items, size }: { items?: string[]; size: 'card' | 'option' 
   );
 }
 
+// The day's warnings: one banner per kind of note, so the same caveat is
+// never said twice on the day.
+function DayBanners({ banners }: { banners: DayBanner[] }) {
+  if (banners.length === 0) return null;
+  return (
+    <div className="space-y-1.5">
+      {banners.map(b => (
+        <div key={b.id} role="note" aria-label={b.label} className="rounded-lg bg-warning-soft px-3 py-2 text-sm leading-relaxed text-warning">
+          <p className="flex items-center gap-2 font-medium">
+            <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            {b.label}
+          </p>
+          {b.items.length === 1 ? (
+            <p className="pl-[22px]">{b.items[0]}</p>
+          ) : (
+            <ul className="pl-[22px] space-y-0.5">
+              {b.items.map((t, i) => <li key={i}>{t}</li>)}
+            </ul>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const CHIP_STYLE: Record<HoursChip['status'], { glyph: string; className: string }> = {
+  open: { glyph: '✓', className: 'bg-success-soft text-success' },
+  changed: { glyph: '⚠', className: 'bg-warning-soft text-warning' },
+  closed: { glyph: '✕', className: 'bg-destructive-soft text-destructive' },
+};
+
+// Whether a stop is open on the day, in a word; the sentence it was read
+// from is its tooltip.
+function HoursChipView({ chip }: { chip: HoursChip }) {
+  const style = CHIP_STYLE[chip.status];
+  return (
+    <span
+      title={chip.detail}
+      className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium", style.className)}
+    >
+      <span aria-hidden="true">{style.glyph}</span>
+      {chip.label}
+      <span className="sr-only">: {chip.detail}</span>
+    </span>
+  );
+}
+
 interface FeedbackState {
   vote: 'up' | 'down' | null;
   comment: string;
@@ -206,6 +258,8 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
   const [currentPeriodIdx, setCurrentPeriodIdx] = useState(0);
   const [feedbacks, setFeedbacks] = useState<Record<ActivityKey, FeedbackState>>({});
   const [openComment, setOpenComment] = useState<ActivityKey | null>(null);
+  // Cards whose description is shown in full rather than its first line.
+  const [expandedCards, setExpandedCards] = useState<Record<ActivityKey, boolean>>({});
 
   const activeDay = data.days[activeDayIdx];
   const moments = momentsFor(data);
@@ -262,21 +316,30 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
   const lockedCounts = data.access?.lockedBookingCounts;
   const lockedReservations = lockedCounts ? lockedCounts.high + lockedCounts.medium + lockedCounts.low : 0;
 
-  // Which part of the day is under the jump bar, for its selected state.
+  // Which part of the day is under the jump bar, for its selected state: the
+  // last section whose top has passed the bar, or the last section once the
+  // page can scroll no further (a short final section never reaches the bar).
   useEffect(() => {
-    if (activeTab !== 'days' || typeof IntersectionObserver === 'undefined') return;
-    const sections = Array.from(document.querySelectorAll<HTMLElement>('section[data-period-idx]'));
-    if (sections.length === 0) return;
-    const observer = new IntersectionObserver(entries => {
-      const top = entries
-        .filter(e => e.isIntersecting)
-        .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
-      if (top) setCurrentPeriodIdx(Number((top.target as HTMLElement).dataset.periodIdx));
-    }, {
-      rootMargin: `-${stickyTop() + 64}px 0px -55% 0px`,
-    });
-    sections.forEach(sec => observer.observe(sec));
-    return () => observer.disconnect();
+    if (activeTab !== 'days' || typeof window === 'undefined') return;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const sections = Array.from(document.querySelectorAll<HTMLElement>('section[data-period-idx]'));
+      if (sections.length === 0) return;
+      const line = stickyTop() + 72;
+      const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+      const passed = sections.filter(sec => sec.getBoundingClientRect().top <= line);
+      const current = atBottom && window.scrollY > 0 ? sections[sections.length - 1] : passed[passed.length - 1] ?? sections[0];
+      setCurrentPeriodIdx(Number(current.dataset.periodIdx));
+    };
+    const onScroll = () => { if (!frame) frame = requestAnimationFrame(update); };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll);
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+      if (frame) cancelAnimationFrame(frame);
+    };
   }, [activeTab, activeDayIdx]);
 
   const getFeedback = (key: ActivityKey): FeedbackState =>
@@ -423,14 +486,52 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     return { replacedKeys: replaced, nameOverrides: names };
   }, [feedbacks]);
 
+  // The day's calendar date ("Jan 1"), when the trip shows dates at all.
+  const dayDateLabel = activeDayDate?.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  // Hours notes as a chip per stop, and the stops closed when planned.
+  const dayNotes = useMemo(
+    () => (activeDay && !activeDay.locked ? organizeDayNotes(activeDay, activeDayIdx, notes, { dateLabel: dayDateLabel }) : null),
+    [activeDay, activeDayIdx, notes, dayDateLabel],
+  );
+  // Closed when they are planned for: not shown, numbered or pinned. A stop
+  // swapped through feedback is a different place, and stays.
+  const skipKeys = useMemo(
+    () => new Set([...(dayNotes?.closed ?? [])].filter(k => !replacedKeys.has(k))),
+    [dayNotes, replacedKeys],
+  );
+  const sections = useMemo(
+    () => (activeDay && !activeDay.locked ? daySections(activeDay, activeDayIdx, skipKeys) : []),
+    [activeDay, activeDayIdx, skipKeys],
+  );
   const dayStops = useMemo(
     () => (activeDay && !activeDay.locked
-      ? buildDayStops(activeDay, activeDayIdx, { replaced: replacedKeys, names: nameOverrides })
+      ? buildDayStops(activeDay, activeDayIdx, { replaced: replacedKeys, names: nameOverrides, skip: skipKeys })
       : []),
-    [activeDay, activeDayIdx, replacedKeys, nameOverrides],
+    [activeDay, activeDayIdx, replacedKeys, nameOverrides, skipKeys],
   );
   const stopByKey = useMemo(() => new Map(dayStops.map(s => [s.key, s])), [dayStops]);
+
+  // The day's key facts, under its title in place of prose.
+  const dayFacts = useMemo(() => {
+    if (!activeDay || activeDay.locked || activeDay.periods.length === 0) return [];
+    const facts: { label: string; value: string; hint?: string }[] = [];
+    const checkout = checkoutTime(activeDay, activeDayIdx, skipKeys);
+    if (checkout) facts.push({ label: 'Checkout', value: checkout });
+    const spend = daySpend(activeDay, activeDayIdx, { skip: skipKeys, headCount });
+    if (spend) {
+      facts.push({
+        label: 'Est. spend per person',
+        value: formatSpend(spend),
+        hint: `Activities, meals and local transport this day, not your stay or flights.${spend.uncounted ? ` ${spend.uncounted} stop${spend.uncounted === 1 ? ' has' : 's have'} no price to count.` : ''}`,
+      });
+    }
+    const walking = dayWalking(dayStops);
+    if (walking) facts.push({ label: 'Walking', value: `≈ ${walking.distance} · ${walking.minutes} min` });
+    return facts;
+  }, [activeDay, activeDayIdx, skipKeys, headCount, dayStops]);
   const pinnedCount = dayStops.filter(s => s.coords).length;
+
+  const currentSectionIdx = sections.some(s => s.periodIdx === currentPeriodIdx) ? currentPeriodIdx : sections[0]?.periodIdx;
 
   // A pin was tapped: show its card.
   const handleSelectStop = useCallback((key: string) => {
@@ -492,152 +593,186 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     );
   };
 
-  const renderActivity = (dayIdx: number, periodIdx: number, actIdx: number) => {
-    const activity = data.days[dayIdx].periods[periodIdx].activities[actIdx];
-    const key = activityKey(dayIdx, periodIdx, actIdx);
-    const stop = stopByKey.get(key);
+  // ── Stop cards ─────────────────────────────────────────────────────────
+  // Every stop, activity or meal, is the same card: its number (inside, top
+  // left), a meal's name as a small label, the title, one line of what to do,
+  // then one row of details — duration · cost · rating · hours — with only
+  // the details that apply to this kind of stop.
+  interface CardSpec {
+    key: ActivityKey;
+    stop?: DayStop;
+    eyebrow?: string;
+    /** An alternative to the meal's main pick. */
+    option?: boolean;
+    name: string;
+    description: string;
+    role: StopRole;
+    duration?: string;
+    cost?: string;
+    bookingUrl?: string;
+    linkUrl: string;
+    linkLabel: string;
+    /** Notes about this stop (hours notes are its chip instead). */
+    notes?: string[];
+    /** The raw notes were there: their caveats come out of the prose. */
+    hadNotes: boolean;
+    chip?: HoursChip;
+    footerId?: string;
+    footerName: string;
+    onSubmit: () => void;
+    placeholder: string;
+    downTitle: string;
+  }
+
+  const renderCard = (spec: CardSpec) => {
+    const { key } = spec;
     const fb = getFeedback(key);
     const isOpen = openComment === key;
-    const displayName = fb.updatedName ?? activity.name;
-    // A note on this stop says its booking or fee caveat once, at the foot
-    // of the card; the description and price drop their copy of it.
-    // ...unless the stop was swapped: those notes were about the old place.
-    const stopNotes = fb.updatedName ? undefined : notes.byStop.get(activityNoteKey(dayIdx, periodIdx, actIdx));
-    const description = fb.updatedDescription
-      ? stripMarkdown(fb.updatedDescription)
-      : stopNotes ? withoutLogistics(activity.description) : activity.description;
-    // Once swapped, the card is the new place: its price and a link to find
-    // it; the old place's cost and booking page no longer apply.
     const swapped = !!fb.updatedName;
-    const cost = swapped
-      ? fb.updatedPrice
-      : activity.cost && stopNotes ? priceOnly(activity.cost) : activity.cost;
-    const bookingUrl = swapped ? undefined : activity.bookingUrl;
-    const linkUrl = stopUrl(swapped ? fb.updatedUrl : activity.bookingUrl, displayName, data.days[dayIdx].location);
+    const displayName = fb.updatedName ?? spec.name;
+    const prose = fb.updatedDescription
+      ? stripMarkdown(fb.updatedDescription)
+      : spec.hadNotes ? withoutLogistics(spec.description) : spec.description;
+    const facts = descriptionFacts(prose);
+    const [lead, ...rest] = splitSentences(facts.text);
+    const more = rest.join(' ');
+    const expanded = !!expandedCards[key];
+    // Once swapped, the card is the new place: its price and a link to find
+    // it; the old place's cost, booking page and hours no longer apply.
+    const rawCost = swapped ? fb.updatedPrice : spec.cost && spec.hadNotes ? priceOnly(spec.cost) : spec.cost;
+    const meta = applicableMeta(spec.role, spec.duration, rawCost ?? facts.price);
+    const chip = swapped ? undefined : spec.chip;
+    const bookingUrl = swapped ? undefined : spec.bookingUrl;
+    const details: ReactNode[] = [
+      meta.duration && <span key="duration">{meta.duration}</span>,
+      meta.cost && <span key="cost">{meta.cost}</span>,
+      facts.rating && (
+        <span key="rating" title={facts.rating.count ? `${facts.rating.count} reviews` : undefined}>
+          <span aria-hidden="true">★ </span>{facts.rating.value}
+          <span className="sr-only"> out of 5 stars</span>
+          {facts.rating.count && <span className="text-muted-foreground/80"> ({facts.rating.count})</span>}
+        </span>
+      ),
+      chip ? <HoursChipView key="hours" chip={chip} />
+        : facts.hoursRange && <span key="hours">{facts.hoursRange}</span>,
+      bookingUrl && <span key="book" className="font-medium text-primary group-hover:underline">Book</span>,
+    ].filter(Boolean);
 
     return (
       <div
         key={key}
-        id={stopDomId(key)}
+        id={spec.stop ? stopDomId(key) : undefined}
         className={cn(
-          "group relative bg-card border rounded-2xl p-4 transition-all scroll-mt-24 hover:bg-muted/30",
+          "group relative bg-card border transition-all scroll-mt-24 hover:bg-muted/30",
+          spec.option ? "rounded-xl p-3 border-transparent bg-muted/20" : "rounded-2xl p-4 border-border/60",
           activeStopKey === key && "ring-2 ring-primary/40",
-          "border-border/60"
         )}
       >
-        <CardLink href={linkUrl} label={bookingUrl ? `Book ${displayName}` : displayName} className="rounded-2xl" />
-        {/* Header row */}
-        <div className="flex items-start justify-between gap-2 mb-2">
-          <div className="flex items-start gap-2.5 min-w-0">
-            {stop && <span className="relative">{renderStopBadge(stop)}</span>}
-            <h4 className="font-semibold text-foreground leading-snug">
-              {displayName}
-              <ExternalLink aria-hidden="true" className="inline-block ml-1.5 w-3.5 h-3.5 align-[-2px] text-muted-foreground group-hover:text-foreground transition-colors" />
-            </h4>
-          </div>
-          <div className={cn(
-            "relative flex items-center gap-1 shrink-0 transition-opacity",
-            (fb.vote || isOpen) ? "opacity-100" : "opacity-0 group-hover:opacity-100"
-          )}>
-            {!readOnly && (<>
-            {/* Heart: keep this */}
-            <button
-              onClick={() => handleVote(key, 'up')}
-              className={cn(
-                "p-1.5 rounded-lg transition-colors",
-                fb.vote === 'up'
-                  ? "text-destructive"
-                  : "text-muted-foreground hover:text-destructive hover:bg-accent"
-              )}
-              title="Love this"
-              aria-pressed={fb.vote === 'up'}
-            >
-              <Heart className={cn("w-3.5 h-3.5", fb.vote === 'up' && "fill-current")} />
-            </button>
-            {/* Frown: suggest a change */}
-            <button
-              onClick={() => handleVote(key, 'down')}
-              className={cn(
-                "p-1.5 rounded-lg transition-colors",
-                fb.vote === 'down'
-                  ? "text-destructive"
-                  : "text-muted-foreground hover:text-destructive hover:bg-accent"
-              )}
-              title="Suggest change"
-              aria-pressed={fb.vote === 'down'}
-            >
-              <Frown className="w-3.5 h-3.5" />
-            </button>
-            {/* Chat: a comment without a vote */}
-            <button
-              onClick={() => setOpenComment(key)}
-              className={cn(
-                "p-1.5 rounded-lg transition-colors",
-                isOpen && !fb.vote
-                  ? "bg-foreground text-background"
-                  : "text-muted-foreground hover:text-foreground hover:bg-accent"
-              )}
-              title="Request a change"
-            >
-              <MessageSquare className="w-3.5 h-3.5" />
-            </button>
-            </>)}
+        <CardLink href={spec.linkUrl} label={spec.linkLabel} className={spec.option ? "rounded-xl" : "rounded-2xl"} />
+        <div className="flex items-start gap-3">
+          {spec.stop && <span className="relative mt-0.5">{renderStopBadge(spec.stop)}</span>}
+          <div className="flex-1 min-w-0">
+            {spec.eyebrow && <p className="text-xs font-medium text-muted-foreground mb-0.5">{spec.eyebrow}</p>}
+            <div className="flex items-start justify-between gap-2">
+              <h4 className={cn("font-semibold text-foreground leading-snug", spec.option && "text-sm")}>
+                {spec.option && <span className="font-normal text-muted-foreground">Or </span>}
+                {displayName}
+                {/* A word joiner keeps the link mark with the last word rather than wrapping alone. */}
+                <span aria-hidden="true" className="whitespace-nowrap">{'\u2060'}
+                  <ExternalLink className="inline-block ml-1.5 w-3.5 h-3.5 align-[-2px] text-muted-foreground group-hover:text-foreground transition-colors" />
+                </span>
+              </h4>
+              <div className={cn(
+                "relative flex items-center gap-1 shrink-0 -mt-1 -mr-1 transition-opacity",
+                (fb.vote || isOpen) ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+              )}>
+                {!readOnly && (<>
+                  <button
+                    onClick={() => handleVote(key, 'up')}
+                    className={cn("p-1.5 rounded-lg transition-colors",
+                      fb.vote === 'up' ? "text-destructive" : "text-muted-foreground hover:text-destructive hover:bg-accent")}
+                    title="Love this"
+                    aria-pressed={fb.vote === 'up'}
+                  >
+                    <Heart className={cn("w-3.5 h-3.5", fb.vote === 'up' && "fill-current")} />
+                  </button>
+                  <button
+                    onClick={() => handleVote(key, 'down')}
+                    className={cn("p-1.5 rounded-lg transition-colors",
+                      fb.vote === 'down' ? "text-destructive" : "text-muted-foreground hover:text-destructive hover:bg-accent")}
+                    title={spec.downTitle}
+                    aria-pressed={fb.vote === 'down'}
+                  >
+                    <Frown className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={() => setOpenComment(key)}
+                    className={cn("p-1.5 rounded-lg transition-colors",
+                      isOpen && !fb.vote ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground hover:bg-accent")}
+                    title="Request a change"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                  </button>
+                </>)}
+              </div>
+            </div>
+
+            {lead && (
+              <p className={cn("mt-1 text-sm leading-relaxed", fb.updatedDescription ? "text-foreground" : "text-muted-foreground")}>
+                {lead}
+                {expanded && more && <> {more}</>}
+                {fb.updatedDescription && (
+                  <span className="ml-1.5 text-[10px] bg-success-soft text-success px-1.5 py-0.5 rounded-full font-medium align-middle">
+                    updated
+                  </span>
+                )}
+                {more && (
+                  <button
+                    type="button"
+                    onClick={() => setExpandedCards(prev => ({ ...prev, [key]: !expanded }))}
+                    aria-expanded={expanded}
+                    className="relative ml-1.5 text-xs font-medium text-primary hover:underline"
+                  >
+                    {expanded ? 'Less' : 'More'}
+                  </button>
+                )}
+              </p>
+            )}
+
+            {details.length > 0 && (
+              <p className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-muted-foreground">
+                {details.map((d, i) => (
+                  <Fragment key={i}>
+                    {i > 0 && <span aria-hidden="true">·</span>}
+                    {d}
+                  </Fragment>
+                ))}
+              </p>
+            )}
           </div>
         </div>
 
-        <p className={cn(
-          "text-sm leading-relaxed",
-          fb.updatedDescription ? "text-foreground" : "text-muted-foreground"
-        )}>
-          {description}
-          {fb.updatedDescription && (
-            <span className="ml-1.5 text-[10px] bg-success-soft text-success px-1.5 py-0.5 rounded-full font-medium align-middle">
-              updated
-            </span>
-          )}
-        </p>
-
-        {(activity.duration || cost || bookingUrl) && (
-          <p className="mt-2 text-sm text-muted-foreground">
-            {[activity.duration, cost].filter(Boolean).join(' · ')}
-            {bookingUrl && (
-              <>
-                {(activity.duration || cost) && ' · '}
-                <span className="font-medium text-primary group-hover:underline">Book</span>
-              </>
-            )}
-          </p>
+        {renderStopFooter && spec.footerId && (
+          <div className="relative">{renderStopFooter({ id: spec.footerId, name: spec.footerName })}</div>
         )}
 
-        {renderStopFooter && activity.id && (
-          <div className="relative">{renderStopFooter({ id: activity.id, name: activity.name })}</div>
-        )}
-
-        {/* Inline feedback comment box */}
         {isOpen && (
           <div className="relative mt-3 pt-3 border-t border-border/50 space-y-2">
             <div className="flex items-center justify-between">
               <p className="text-xs font-medium text-foreground">What would you change?</p>
-              <button
-                onClick={() => setOpenComment(null)}
-                className="text-muted-foreground hover:text-foreground"
-              >
+              <button onClick={() => setOpenComment(null)} className="text-muted-foreground hover:text-foreground">
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
             <Textarea
               value={fb.comment}
               onChange={(e) => setFeedback(key, { comment: e.target.value })}
-              placeholder="e.g. 'I'd prefer something more low-key' or 'Replace with a cooking class'"
+              placeholder={spec.placeholder}
               className="min-h-[72px] resize-none text-sm"
               disabled={fb.isSubmitting}
             />
             <div className="flex justify-end">
-              <Button
-                size="sm"
-                onClick={() => handleSubmitFeedback(key, dayIdx, periodIdx, actIdx)}
-                disabled={fb.isSubmitting}
-              >
+              <Button size="sm" onClick={spec.onSubmit} disabled={fb.isSubmitting}>
                 {fb.isSubmitting ? (
                   <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />Updating...</>
                 ) : (
@@ -648,164 +783,76 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
           </div>
         )}
 
-        <StopNotes items={stopNotes} size="card" />
+        {/* Notes on a swapped stop were about the old place. */}
+        {!swapped && <StopNotes items={spec.notes} size={spec.option ? 'option' : 'card'} />}
       </div>
     );
   };
 
-  const renderDiningOption = (dayIdx: number, periodIdx: number, i: number, stop: DayStop | undefined) => {
-    const dining = data.days[dayIdx].periods[periodIdx].dining![i];
-    const key = diningKey(dayIdx, periodIdx, i);
+  const renderActivity = (dayIdx: number, periodIdx: number, actIdx: number) => {
+    const activity = data.days[dayIdx].periods[periodIdx].activities[actIdx];
+    const key = activityKey(dayIdx, periodIdx, actIdx);
     const fb = getFeedback(key);
-    const isOpen = openComment === key;
-    const displayName = fb.updatedName ?? dining.name;
-    // Notes on a swapped restaurant were about the old one.
-    const stopNotes = fb.updatedName ? undefined : notes.byStop.get(diningNoteKey(dayIdx, periodIdx, i));
-    const description = fb.updatedDescription
-      ? stripMarkdown(fb.updatedDescription)
-      : stopNotes ? withoutLogistics(dining.description) : dining.description;
-    // Once swapped, the card is the new restaurant: its price and a link to
-    // find it, never the old restaurant's.
-    const swapped = !!fb.updatedName;
-    const priceRange = swapped
-      ? fb.updatedPrice
-      : dining.priceRange && stopNotes ? priceOnly(dining.priceRange) : dining.priceRange;
-    const linkUrl = stopUrl(swapped ? fb.updatedUrl : dining.url, displayName, data.days[dayIdx].location);
-    return (
-      <div
-        key={key}
-        className={cn(
-          "group relative p-4 rounded-xl border transition-colors hover:bg-muted/30",
-          stop?.key === key && activeStopKey === key && "ring-2 ring-primary/40",
-          dining.isPrimary !== false ? "border-border" : "border-transparent bg-muted/20"
-        )}
-      >
-        <CardLink href={linkUrl} label={displayName} className="rounded-xl" />
-        <div className="flex items-start gap-3">
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              {dining.isPrimary === false && <span className="text-sm text-muted-foreground">Or</span>}
-              <p className="font-semibold text-foreground leading-snug">
-                {displayName}
-                <ExternalLink aria-hidden="true" className="inline-block ml-1.5 w-3.5 h-3.5 align-[-2px] text-muted-foreground group-hover:text-foreground transition-colors" />
-              </p>
-              {fb.updatedDescription && (
-                <span className="text-[10px] bg-success-soft text-success px-1.5 py-0.5 rounded-full font-medium">
-                  updated
-                </span>
-              )}
-            </div>
-            <p className="text-sm text-muted-foreground mt-1 leading-relaxed">{description}</p>
-            {priceRange && (
-              <p className="text-sm text-muted-foreground mt-2">{priceRange}</p>
-            )}
-          </div>
-          <div className={cn(
-            "relative flex items-center gap-1 shrink-0 transition-opacity",
-            (fb.vote || isOpen) ? "opacity-100" : "opacity-0 group-hover:opacity-100"
-          )}>
-            {!readOnly && (<>
-            <button
-              onClick={() => handleVote(key, 'up')}
-              className={cn(
-                "p-1.5 rounded-lg transition-colors",
-                fb.vote === 'up'
-                  ? "text-destructive"
-                  : "text-muted-foreground hover:text-destructive hover:bg-accent"
-              )}
-              title="Love this"
-              aria-pressed={fb.vote === 'up'}
-            >
-              <Heart className={cn("w-3.5 h-3.5", fb.vote === 'up' && "fill-current")} />
-            </button>
-            <button
-              onClick={() => handleVote(key, 'down')}
-              className={cn(
-                "p-1.5 rounded-lg transition-colors",
-                fb.vote === 'down'
-                  ? "text-destructive"
-                  : "text-muted-foreground hover:text-destructive hover:bg-accent"
-              )}
-              title="Suggest another"
-              aria-pressed={fb.vote === 'down'}
-            >
-              <Frown className="w-3.5 h-3.5" />
-            </button>
-            {/* Chat: a comment without a vote */}
-            <button
-              onClick={() => setOpenComment(key)}
-              className={cn(
-                "p-1.5 rounded-lg transition-colors",
-                isOpen && !fb.vote
-                  ? "bg-foreground text-background"
-                  : "text-muted-foreground hover:text-foreground hover:bg-accent"
-              )}
-              title="Request a change"
-            >
-              <MessageSquare className="w-3.5 h-3.5" />
-            </button>
-            </>)}
-          </div>
-        </div>
-
-        {renderStopFooter && dining.id && (
-          <div className="relative">{renderStopFooter({ id: dining.id, name: dining.name })}</div>
-        )}
-
-        {isOpen && (
-          <div className="relative mt-3 pt-3 border-t border-border/50 space-y-2">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-medium text-foreground">What would you change?</p>
-              <button
-                onClick={() => setOpenComment(null)}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <Textarea
-              value={fb.comment}
-              onChange={(e) => setFeedback(key, { comment: e.target.value })}
-              placeholder="e.g. 'Somewhere more casual' or 'I'd prefer seafood'"
-              className="min-h-[64px] resize-none text-sm"
-              disabled={fb.isSubmitting}
-            />
-            <div className="flex justify-end">
-              <Button
-                size="sm"
-                onClick={() => handleSubmitDiningFeedback(key, dayIdx, periodIdx, i)}
-                disabled={fb.isSubmitting}
-              >
-                {fb.isSubmitting ? (
-                  <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />Updating...</>
-                ) : (
-                  <><Send className="w-3.5 h-3.5 mr-1.5" />Submit</>
-                )}
-              </Button>
-            </div>
-          </div>
-        )}
-
-        <StopNotes items={stopNotes} size="option" />
-      </div>
-    );
+    const displayName = fb.updatedName ?? activity.name;
+    const bookingUrl = fb.updatedName ? undefined : activity.bookingUrl;
+    return renderCard({
+      key,
+      stop: stopByKey.get(key),
+      name: activity.name,
+      description: activity.description,
+      role: stopRole(activity),
+      duration: activity.duration,
+      cost: activity.cost,
+      bookingUrl,
+      linkUrl: stopUrl(fb.updatedName ? fb.updatedUrl : activity.bookingUrl, displayName, data.days[dayIdx].location),
+      linkLabel: bookingUrl ? `Book ${displayName}` : displayName,
+      notes: dayNotes?.stopNotes.get(key),
+      hadNotes: notes.byStop.has(activityNoteKey(dayIdx, periodIdx, actIdx)),
+      chip: dayNotes?.chips.get(key),
+      footerId: activity.id,
+      footerName: activity.name,
+      onSubmit: () => handleSubmitFeedback(key, dayIdx, periodIdx, actIdx),
+      placeholder: "e.g. 'I'd prefer something more low-key' or 'Replace with a cooking class'",
+      downTitle: "Suggest change",
+    });
   };
 
-  // A period's meal block: the primary pick is the stop, alternatives sit
-  // under it as options.
-  const renderDining = (dayIdx: number, periodIdx: number) => {
+  // A period's meal: the main pick is the stop, with the meal's name as its
+  // label; any alternative sits under it as a lighter "Or" card.
+  const renderMeal = (dayIdx: number, periodIdx: number) => {
     const period = data.days[dayIdx].periods[periodIdx];
     if (!period.dining || period.dining.length === 0) return null;
-    const stop = stopByKey.get(diningKey(dayIdx, periodIdx, primaryDiningIdx(period.dining)));
+    const skipped = (i: number) => skipKeys.has(diningKey(dayIdx, periodIdx, i));
+    const main = mainDiningIdx(period.dining, skipped);
+    const firstShown = period.dining.findIndex((_, i) => !skipped(i));
     return (
-      <div id={stop ? stopDomId(stop.key) : undefined} className="scroll-mt-24">
-        <div className="flex items-center gap-2.5 mb-2 px-1">
-          {stop ? renderStopBadge(stop) : <Utensils className="w-3.5 h-3.5 text-warning" />}
-          <span className="text-sm font-semibold text-foreground">{MEAL_LABELS[period.label] ?? 'Dining'}</span>
-        </div>
-        <div className="space-y-2">
-          {period.dining.map((_, i) => renderDiningOption(dayIdx, periodIdx, i, stop))}
-        </div>
+      <div className="space-y-2">
+        {period.dining.map((dining, i) => {
+          if (skipped(i)) return null;
+          const key = diningKey(dayIdx, periodIdx, i);
+          const fb = getFeedback(key);
+          const isMain = i === main || (main < 0 && i === firstShown);
+          return renderCard({
+            key,
+            stop: i === main ? stopByKey.get(key) : undefined,
+            eyebrow: isMain ? (MEAL_LABELS[period.label] ?? 'Dining') : undefined,
+            option: !isMain,
+            name: dining.name,
+            description: dining.description,
+            role: 'place',
+            cost: dining.priceRange,
+            linkUrl: stopUrl(fb.updatedName ? fb.updatedUrl : dining.url, fb.updatedName ?? dining.name, data.days[dayIdx].location),
+            linkLabel: fb.updatedName ?? dining.name,
+            notes: dayNotes?.stopNotes.get(key),
+            hadNotes: notes.byStop.has(diningNoteKey(dayIdx, periodIdx, i)),
+            chip: dayNotes?.chips.get(key),
+            footerId: dining.id,
+            footerName: dining.name,
+            onSubmit: () => handleSubmitDiningFeedback(key, dayIdx, periodIdx, i),
+            placeholder: "e.g. 'Somewhere more casual' or 'I'd prefer seafood'",
+            downTitle: "Suggest another",
+          });
+        })}
       </div>
     );
   };
@@ -1057,12 +1104,19 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
               <p className="text-sm text-muted-foreground">
                 {[activeDayDate && dayHeadingDate(activeDayDate), activeDay.location, activeDay.transitNote].filter(Boolean).join(' · ')}
               </p>
-              {activeDay.overview && (
-                <p className="text-sm text-foreground/80 leading-relaxed">{activeDay.overview}</p>
+              {dayFacts.length > 0 && (
+                <dl aria-label="Day at a glance" className="!mt-3 flex flex-wrap gap-x-8 gap-y-2 border-y border-border py-3">
+                  {dayFacts.map(f => (
+                    <div key={f.label} title={f.hint}>
+                      <dt className="text-xs text-muted-foreground">{f.label}</dt>
+                      <dd className="text-sm font-medium text-foreground">{f.value}</dd>
+                    </div>
+                  ))}
+                </dl>
               )}
-              {notes.byDay.has(activeDayIdx) && (
+              {dayNotes && dayNotes.banners.length > 0 && (
                 <div className="pt-1.5">
-                  <InlineNotes items={notes.byDay.get(activeDayIdx)} />
+                  <DayBanners banners={dayNotes.banners} />
                 </div>
               )}
             </div>
@@ -1100,10 +1154,10 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
               <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-1 text-xs text-muted-foreground">
                 {mapOpen ? (
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                    {activeDay.periods.map(period => (
-                      <span key={period.label} className="inline-flex items-center gap-1.5">
-                        <span aria-hidden="true" className={cn("w-2.5 h-2.5 rounded-full", `trv-stop-badge--${periodTone(period.label)}`)} />
-                        {period.label}
+                    {sections.map(section => (
+                      <span key={section.label} className="inline-flex items-center gap-1.5">
+                        <span aria-hidden="true" className={cn("w-2.5 h-2.5 rounded-full", `trv-stop-badge--${periodTone(section.label)}`)} />
+                        {section.label}
                       </span>
                     ))}
                   </div>
@@ -1133,75 +1187,67 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             </div>
           )}
 
-          {/* Jump bar: the whole day is on one page, so morning, afternoon
-              and evening are places to jump to, not tabs that hide the rest. */}
-          {activeDay && activeDay.periods.length > 0 && (
+          {/* Jump links: the whole day is on one page, so its parts are places
+              to scroll to, not filters. Only parts with something in them. */}
+          {sections.length > 1 && (
             <nav
               aria-label="Jump to part of the day"
-              className="sticky top-[var(--itinerary-sticky-top,0px)] z-10 py-2 bg-card border-b border-border/60 flex gap-1 min-[360px]:gap-2"
+              className="sticky top-[var(--itinerary-sticky-top,0px)] z-10 bg-card border-b border-border flex gap-5 sm:gap-6"
             >
-              {activeDay.periods.map((period, i) => {
-                const Icon = PERIOD_ICONS[period.label as keyof typeof PERIOD_ICONS] || Sun;
+              {sections.map(section => {
+                const Icon = PERIOD_ICONS[section.label as keyof typeof PERIOD_ICONS] || Sun;
+                const current = currentSectionIdx === section.periodIdx;
                 return (
-                  <button
-                    key={i}
-                    type="button"
-                    onClick={() => jumpToPeriod(i)}
-                    aria-current={currentPeriodIdx === i ? 'true' : undefined}
+                  <a
+                    key={section.periodIdx}
+                    href={`#${periodDomId(activeDayIdx, section.periodIdx)}`}
+                    onClick={e => { e.preventDefault(); jumpToPeriod(section.periodIdx); }}
+                    aria-current={current ? 'location' : undefined}
                     className={cn(
-                      "flex-auto min-w-0 flex items-center justify-center gap-1.5 px-1.5 min-h-[44px] rounded-lg text-xs min-[360px]:text-[13px] sm:text-sm font-medium transition-all border",
-                      currentPeriodIdx === i
-                        ? "bg-foreground text-background border-foreground"
-                        : "bg-muted/20 text-muted-foreground hover:bg-muted/40 hover:text-foreground border-transparent"
+                      "relative inline-flex items-center gap-1.5 min-h-[44px] text-sm font-medium transition-colors",
+                      current ? "text-foreground" : "text-muted-foreground hover:text-foreground",
                     )}
                   >
-                    {/* Icons only where there is room: three labels must fit a 320px phone. */}
-                    <Icon aria-hidden="true" className="hidden sm:block w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{period.label}</span>
-                  </button>
+                    <Icon aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+                    {section.label}
+                    {current && <span aria-hidden="true" className="absolute left-0 right-0 -bottom-px h-0.5 bg-primary rounded-full" />}
+                  </a>
                 );
               })}
             </nav>
           )}
 
           {/* The day, in visit order, one section per part of the day. */}
-          {activeDay && activeDay.periods.map((period, periodIdx) => {
-            const Icon = PERIOD_ICONS[period.label as keyof typeof PERIOD_ICONS] || Sun;
-            const headingId = `${periodDomId(activeDayIdx, periodIdx)}-h`;
-            const acts = period.activities.map((_, actIdx) => ({
-              id: `a${actIdx}`,
-              stop: stopByKey.get(activityKey(activeDayIdx, periodIdx, actIdx)),
-              node: renderActivity(activeDayIdx, periodIdx, actIdx),
-            }));
-            const meal = period.dining?.length
-              ? [{
-                id: 'dining',
-                stop: stopByKey.get(diningKey(activeDayIdx, periodIdx, primaryDiningIdx(period.dining))),
-                node: renderDining(activeDayIdx, periodIdx),
-              }]
-              : [];
-            const periodNotes = notes.byPeriod.get(periodNoteKey(activeDayIdx, periodIdx));
-            const ordered = mealComesFirst(period.label) ? [...meal, ...acts] : [...acts, ...meal];
+          {activeDay && sections.map(section => {
+            const Icon = PERIOD_ICONS[section.label as keyof typeof PERIOD_ICONS] || Sun;
+            const headingId = `${periodDomId(activeDayIdx, section.periodIdx)}-h`;
+            const periodNotes = section.notePeriods.flatMap(p => dayNotes?.periodNotes.get(p) ?? []);
             return (
               <section
-                key={periodIdx}
-                id={periodDomId(activeDayIdx, periodIdx)}
-                data-period-idx={periodIdx}
+                key={section.periodIdx}
+                id={periodDomId(activeDayIdx, section.periodIdx)}
+                data-period-idx={section.periodIdx}
                 aria-labelledby={headingId}
                 className="scroll-mt-[calc(var(--itinerary-sticky-top,0px)+64px)] pt-3"
               >
                 <div className="flex items-center gap-2 mb-3 pb-2 border-b border-foreground">
                   <Icon className="w-4 h-4 text-muted-foreground" />
-                  <h4 id={headingId} className="font-semibold text-foreground">{period.label}</h4>
+                  <h4 id={headingId} className="font-semibold text-foreground">{section.label}</h4>
                 </div>
                 <div className="space-y-3">
                   <InlineNotes items={periodNotes} />
-                  {ordered.map(({ id, stop, node }) => (
-                    <Fragment key={id}>
-                      {stop && renderLeg(stop)}
-                      {node}
-                    </Fragment>
-                  ))}
+                  {section.items.map(item => {
+                    const p = item.periodIdx;
+                    const stop = item.kind === 'activity'
+                      ? stopByKey.get(activityKey(activeDayIdx, p, item.itemIdx))
+                      : stopByKey.get(diningKey(activeDayIdx, p, mainDiningIdx(activeDay.periods[p].dining, i => skipKeys.has(diningKey(activeDayIdx, p, i)))));
+                    return (
+                      <Fragment key={item.kind === 'activity' ? `p${p}-a${item.itemIdx}` : `p${p}-dining`}>
+                        {stop && renderLeg(stop)}
+                        {item.kind === 'activity' ? renderActivity(activeDayIdx, p, item.itemIdx) : renderMeal(activeDayIdx, p)}
+                      </Fragment>
+                    );
+                  })}
                 </div>
               </section>
             );

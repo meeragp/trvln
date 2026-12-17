@@ -58,15 +58,12 @@ describe("StructuredItinerary design", () => {
     expect(screen.queryByText(/Weather:/)).toBeNull();
   });
 
-  it("explains each day with its overview in the day header", () => {
+  it("leads each day with its title and place, without the overview prose", () => {
     render(<StructuredItinerary data={makeItinerary()} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Days (2)" }));
-    expect(screen.getByText(/A soft landing: check in first/)).toBeInTheDocument();
-
-    // Day 2 has its own explanation
-    fireEvent.click(screen.getByRole("button", { name: /^Day\s?2(?!\d)/ }));
-    expect(screen.getByText(/The big mesa day/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Arrival and Arches at golden hour" })).toBeInTheDocument();
+    expect(screen.queryByText(/A soft landing: check in first/)).not.toBeInTheDocument();
   });
 
   it("still renders a day that has no overview (pre-field itineraries)", () => {

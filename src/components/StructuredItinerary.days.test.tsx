@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import { StructuredItinerary } from "./StructuredItinerary";
 import { makeItinerary } from "@/test/fixtures/itinerary";
+import { makeMontreal } from "@/test/fixtures/montreal";
 import type { DayStop } from "@/lib/dayRoute";
 
 // Leaflet needs a real layout engine; jsdom has none. The stub renders what
@@ -36,7 +37,7 @@ const withCoords = () => {
 };
 
 describe("one-page day", () => {
-  it("shows morning, afternoon and evening together, with a jump bar instead of tabs", () => {
+  it("shows morning, afternoon and evening together, with jump links instead of tabs", () => {
     render(<StructuredItinerary data={makeItinerary()} />);
     openDays();
 
@@ -49,7 +50,10 @@ describe("one-page day", () => {
     expect(screen.getByText("Sunset at Delicate Arch viewpoint")).toBeInTheDocument();
 
     const jump = screen.getByRole("navigation", { name: "Jump to part of the day" });
-    expect(within(jump).getAllByRole("button").map(b => b.textContent)).toEqual(["Morning", "Afternoon", "Evening"]);
+    const links = within(jump).getAllByRole("link");
+    expect(links.map(b => b.textContent)).toEqual(["Morning", "Afternoon", "Evening"]);
+    expect(links[0]).toHaveAttribute("href", "#day-0-period-0");
+    expect(links[0]).toHaveAttribute("aria-current", "location");
 
     // Meals are named by their hour, and breakfast opens the morning.
     expect(screen.getByText("Breakfast")).toBeInTheDocument();
@@ -216,5 +220,94 @@ describe("stop cards", () => {
     const card = screen.getByRole("link", { name: "Moab Diner" }).parentElement as HTMLElement;
     fireEvent.click(within(card).getByTitle("Request a change"));
     expect(within(card).getByRole("textbox")).toBeInTheDocument();
+  });
+});
+
+describe("a holiday departure day (Montréal, Day 4)", () => {
+  const openDay4 = (data = makeMontreal()) => {
+    render(<StructuredItinerary data={data} />);
+    openDays();
+    fireEvent.click(screen.getByRole("button", { name: /^Day\s?4(?!\d)/ }));
+  };
+  const card = (id: string) => document.getElementById(id)!;
+
+  it("shows no intro sentence or hours banner, and no hours caveat in a card", () => {
+    openDay4();
+    expect(screen.queryByText(/Sleep in/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+    expect(screen.queryByText(/keep holiday hours/)).not.toBeInTheDocument();
+    // What the card shows is its chip (the note is only the chip's screen-reader detail).
+    const market = card("stop-d3-p0-a1").cloneNode(true) as HTMLElement;
+    market.querySelectorAll(".sr-only").forEach(el => el.remove());
+    expect(market.textContent).not.toContain("many stalls close early");
+    expect(market.textContent).not.toContain("reduced holiday hours");
+  });
+
+  it("does not suggest a restaurant that is closed, and its alternative takes its place", () => {
+    openDay4();
+    expect(screen.queryByText("Patati Patata")).not.toBeInTheDocument();
+    const lunch = card("stop-d3-p1-dine1");
+    expect(within(lunch).getByText("Lunch")).toBeInTheDocument();
+    expect(within(lunch).getByRole("button", { name: "Stop 4, show on map" })).toBeInTheDocument();
+    expect(within(lunch).queryByText("Or")).not.toBeInTheDocument();
+  });
+
+  it("puts a status chip on each stop the hours are about", () => {
+    openDay4();
+    expect(within(card("stop-d3-p0-dine0")).getByText("Open Jan 1")).toBeInTheDocument();
+    expect(within(card("stop-d3-p0-a1")).getByText("Hours may change")).toBeInTheDocument();
+    expect(within(card("stop-d3-p0-a0")).queryByText(/Open|Closed|Hours may change/)).not.toBeInTheDocument();
+  });
+
+  it("shows no cost or duration that does not apply", () => {
+    openDay4();
+    const checkout = card("stop-d3-p0-a0").textContent ?? "";
+    expect(checkout).not.toMatch(/Free|2 hours/);
+    const flight = card("stop-d3-p2-a0").textContent ?? "";
+    expect(flight).not.toContain("Free");
+    // A real fare stays.
+    expect(card("stop-d3-p1-a0").textContent).toContain("C$11.25");
+  });
+
+  it("shows the rating as a detail, not a sentence", () => {
+    openDay4();
+    const market = card("stop-d3-p0-a1");
+    expect(market.textContent).not.toContain("Rated 4.7");
+    expect(within(market).getByText("4.7", { exact: false })).toBeInTheDocument();
+  });
+
+  it("puts the meal's name inside its card, and gives the flight no section of its own", () => {
+    openDay4();
+    expect(within(card("stop-d3-p0-dine0")).getByText("Breakfast")).toBeInTheDocument();
+    const jump = screen.getByRole("navigation", { name: "Jump to part of the day" });
+    expect(within(jump).getAllByRole("link").map(a => a.textContent)).toEqual(["Morning", "Afternoon"]);
+    expect(screen.queryByRole("heading", { name: "Evening" })).not.toBeInTheDocument();
+    // The flight still ends the day.
+    const afternoon = screen.getByRole("region", { name: "Afternoon" }).textContent ?? "";
+    expect(afternoon.indexOf("STM 747 Bus to YUL")).toBeLessThan(afternoon.indexOf("Flight home from YUL"));
+  });
+
+  it("leads the day with its key facts instead of prose", () => {
+    openDay4();
+    const facts = document.querySelector('dl[aria-label="Day at a glance"]')!;
+    const read = Array.from(facts.querySelectorAll("div")).map(d => `${d.querySelector("dt")!.textContent}: ${d.querySelector("dd")!.textContent}`);
+    expect(read).toEqual(["Checkout: Morning", "Est. spend per person: C$28–52"]);
+  });
+
+  it("does not talk about how the plan was made", () => {
+    openDay4();
+    expect(card("stop-d3-p0-dine0").textContent).not.toContain("trimmed");
+    expect(within(card("stop-d3-p0-dine0")).getByText(/^Grab a warm sesame bagel straight from the wood-fired oven\.$/)).toBeInTheDocument();
+  });
+
+  it("shows the first line of a description, and the rest on request", () => {
+    const data = makeMontreal();
+    data.days[3].periods[0].activities[1].description += " Pick up ice cider at the Québec producers' row.";
+    openDay4(data);
+    const market = card("stop-d3-p0-a1");
+    expect(market.textContent).not.toContain("ice cider at the");
+    fireEvent.click(within(market).getByRole("button", { name: "More" }));
+    expect(within(market).getByRole("button", { name: "Less" })).toHaveAttribute("aria-expanded", "true");
+    expect(market.textContent).toContain("Pick up ice cider at the Québec producers' row.");
   });
 });

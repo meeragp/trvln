@@ -227,7 +227,7 @@ export const REVISION_TOOL = {
               properties: {
                 kind: { type: "string", enum: ["activity", "restaurant"] },
                 name: { type: "string" },
-                description: { type: "string", description: "One or two sentences, in the plan's own voice." },
+                description: { type: "string", description: "One or two sentences to the traveler about the place, in the plan's own voice. Never about the change." },
                 map_query: { type: "string", description: "What Google Maps finds it by: \"Name, City\"." },
                 duration: { type: "string" },
                 cost: { type: "string" },
@@ -303,6 +303,7 @@ export function revisionPrompt(args: {
     "- add: put new_stop at `to`.",
     `At most ${MAX_CHANGES} changes, each to a different stop. Never touch a day marked LOCKED.`,
     "New stops must be real places you're confident exist, open at that time of day, and a sensible distance from the stops around them.",
+    "A new stop's description speaks to the traveler about the place, as if it had always been on the trip: never what it replaces, the change, the feedback, \"we\", \"the plan\" or \"this itinerary\". Reasons are where the change is explained.",
     "Book-ahead: if a new stop needs booking ahead, add it to book_ahead.add. If a stop you cut or swap out is on the book-ahead list, put that item's exact text in book_ahead.remove.",
     "feedback_refs: the [keys] of the feedback behind each change, from the feedback below. Every change needs at least one.",
     "",

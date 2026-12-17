@@ -6,6 +6,7 @@ import { type Coords, geocodeDays, restoreCoords, takeCoords } from "../_shared/
 import { checkStaySafety, describeChanges } from "../_shared/staySafety.ts";
 import { getBudgetLabel, getFlightBudget } from "../_shared/tripPreferences.ts";
 import { scaleTokens, sonnetModel, sonnetProfile } from "../_shared/anthropic.ts";
+import { TRAVELER_VOICE_RULE } from "../_shared/planningTalk.ts";
 
 // Same Sonnet as generation (SONNET_MODEL), with its own edit settings: on
 // Sonnet 5 and later the model plans the edit in its thinking, so the prompt
@@ -219,6 +220,7 @@ Rules for the JSON output:
 - Every day that has content keeps exactly 3 periods: Morning, Afternoon, Evening
 - A day carrying "locked": true or "generationFailed": true intentionally has no periods (or empty periods) — copy such days through EXACTLY as received, flags included. NEVER invent content for them.
 - All string values are plain text — no markdown asterisks, no HTML
+${TRAVELER_VOICE_RULE} An edit is no exception: a changed or new item never mentions the edit, what it replaced, or the request behind it.
 - New places need real URLs: Google Maps search links for restaurants and attractions (https://www.google.com/maps/search/?api=1&query=NAME+CITY), booking.com search links for hotels, Airbnb search links for vacation rentals (https://www.airbnb.com/s/NEIGHBORHOOD--CITY/homes), getyourguide.com search links for tours
 - Never invent a restaurant or hotel to fill a slot — only add places you are confident exist
 - A vacation rental ("type": "Vacation rental") is named by the kind of place and its area ("Whole apartment in Alfama"), never as a specific listing, with "area" set to "NEIGHBORHOOD, CITY". If the traveler asks for an Airbnb, VRBO or apartment, add or swap in one of these

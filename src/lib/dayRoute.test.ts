@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildDayStops, describeLeg, directionsUrl, formatDistance, regraftCoords, routeSegments } from "./dayRoute";
+import { buildDayStops, describeLeg, directionsUrl, formatDistance, regraftCoords, routeSegments, splitFarStops, edgeAnchor } from "./dayRoute";
 import { makeItinerary } from "@/test/fixtures/itinerary";
 import { mergeEditedItinerary } from "./itineraryEdit";
 
@@ -128,5 +128,63 @@ describe("routeSegments", () => {
     d.periods[1].activities[0].coords = pin(38.4);
     d.periods[2].dining![0].coords = pin(38.6);
     expect(routeSegments(buildDayStops(d, 0))).toEqual([]);
+  });
+});
+
+describe("skipping closed stops", () => {
+  it("numbers the day without them, and lets a closed lunch's alternative stand in", () => {
+    const data = makeItinerary();
+    data.days[0].periods[1].dining!.push({ name: "Moab Brewery", description: "Pub lunch.", isPrimary: false });
+    const stops = buildDayStops(data.days[0], 0, { skip: new Set(["d0-p1-dine0", "d0-p0-a0"]) });
+    expect(stops.map(s => s.name)).toEqual([
+      "Moab Diner", "Moab Brewery", "Arches scenic drive", "Sunset at Delicate Arch viewpoint", "Desert Bistro",
+    ]);
+    expect(stops.map(s => s.number)).toEqual([1, 2, 3, 4, 5]);
+  });
+  it("gives a closed meal with no alternative no stop", () => {
+    const stops = buildDayStops(makeItinerary().days[0], 0, { skip: new Set(["d0-p1-dine0"]) });
+    expect(stops.map(s => s.name)).not.toContain("Quesadilla Mobilla");
+  });
+});
+
+describe("splitFarStops", () => {
+  const at = (lat: number, lng: number) => ({ coords: { lat, lng } });
+  it("leaves the airport out of a Montréal day's cluster", () => {
+    const bagel = at(45.5226, -73.6033), hotel = at(45.5004, -73.5745), market = at(45.5363, -73.6147);
+    const lunch = at(45.5187, -73.5794), airport = at(45.4706, -73.7408);
+    const { near, far } = splitFarStops([bagel, hotel, market, lunch, airport, { coords: undefined }]);
+    expect(near).toEqual([bagel, hotel, market, lunch]);
+    expect(far).toEqual([airport]);
+  });
+  it("leaves the airport out even when two stops are pinned there", () => {
+    const bagel = at(45.5226, -73.6033), hotel = at(45.5004, -73.5745), market = at(45.5363, -73.6147);
+    const lunch = at(45.5187, -73.5794), bus = at(45.4706, -73.7408), flight = at(45.4706, -73.7408);
+    expect(splitFarStops([bagel, hotel, market, lunch, bus, flight]).far).toEqual([bus, flight]);
+  });
+  it("keeps everything when there is no cluster to frame", () => {
+    const a = at(45.5, -73.57), b = at(45.47, -73.74);
+    expect(splitFarStops([a, b]).far).toEqual([]);
+  });
+  it("keeps a day that is spread out on purpose", () => {
+    // Three stops a few km apart along a coast: nothing is "far".
+    const stops = [at(38.57, -109.55), at(38.6858, -109.5374), at(38.7436, -109.4993)];
+    expect(splitFarStops(stops).far).toEqual([]);
+  });
+});
+
+describe("edgeAnchor", () => {
+  it("is in view inside the padded frame", () => {
+    expect(edgeAnchor(400, 300, { x: 200, y: 150 }, 20)).toMatchObject({ inView: true });
+  });
+  it("sits on the edge toward a point off to the west", () => {
+    const a = edgeAnchor(400, 300, { x: -600, y: 150 }, 20);
+    expect(a).toMatchObject({ inView: false, x: 20, y: 150 });
+    expect(Math.abs(a.angle)).toBe(180);
+  });
+  it("sits on the nearer edge toward a point off to the south-west", () => {
+    const a = edgeAnchor(400, 300, { x: 0, y: 1150 }, 20);
+    expect(a.inView).toBe(false);
+    expect(a.y).toBeCloseTo(280);
+    expect(a.x).toBeCloseTo(200 - 200 * (130 / 1000));
   });
 });

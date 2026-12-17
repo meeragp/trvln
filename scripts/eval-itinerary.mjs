@@ -6,6 +6,7 @@
 //   C2  disconnected days (location ping-pong across the trip)
 //   C3  within-day proximity (stops scattered beyond the day's area)
 //   C4  flat descriptions (generic labels, no why-this-why-now)
+//   C5  planning talk (copy about how the plan was made, not about the trip)
 //
 // Structural checks run offline on the itinerary JSON alone. C3 and the softer
 // halves of C2/C4 need judgment, so `--judge` adds an LLM pass when
@@ -14,6 +15,9 @@
 // Usage: node scripts/eval-itinerary.mjs <itinerary.json> [--judge]
 
 import { readFileSync } from "node:fs";
+// Shared with the edge functions, so the check and the prompt rule agree.
+// Node runs a .ts import with no build step (type stripping, Node 22.18+).
+import { findPlanningTalk } from "../supabase/functions/_shared/planningTalk.ts";
 
 const [, , filePath, ...flags] = process.argv;
 if (!filePath) {
@@ -170,6 +174,38 @@ const activitiesOf = day =>
     "C4 description quality (structural)",
     problems.length === 0 ? "PASS" : "FAIL",
     problems.length ? problems.join("; ") : `${descs.length} descriptions, mean ${mean.toFixed(1)} words, no generic phrases`,
+  );
+}
+
+// ── C5: planning talk ───────────────────────────────────────────────────────
+// Copy speaks to the traveler about the trip, never about how it was put
+// together ("trimmed to a single stop", "the plan", "we've kept…").
+{
+  const fields = [];
+  const add = (where, text) => { if (typeof text === "string" && text) fields.push({ where, text }); };
+  (itinerary.summary?.highlights ?? []).forEach((h, i) => add(`highlight ${i + 1}`, h));
+  (itinerary.summary?.assumptions ?? []).forEach((a, i) => add(`note ${i + 1}`, a));
+  add("vibe", itinerary.summary?.vibeSummary);
+  for (const loc of itinerary.accommodation ?? []) {
+    for (const o of loc.options ?? []) add(`stay "${o.name}"`, o.why);
+  }
+  for (const day of days) {
+    add(`day ${day.dayNumber} title`, day.title);
+    add(`day ${day.dayNumber} overview`, day.overview);
+    add(`day ${day.dayNumber} transit note`, day.transitNote);
+    for (const p of day.periods ?? []) {
+      for (const a of p.activities ?? []) add(`day ${day.dayNumber} "${a.name}"`, `${a.name ?? ""}. ${a.description ?? ""}`);
+      for (const x of p.dining ?? []) add(`day ${day.dayNumber} "${x.name}"`, x.description);
+    }
+  }
+  const hits = fields.flatMap(({ where, text }) => {
+    const found = findPlanningTalk(text);
+    return found.length ? [`${where}: "${found.join('", "')}"`] : [];
+  });
+  report(
+    "C5 planning talk",
+    hits.length === 0 ? "PASS" : "FAIL",
+    hits.length ? hits.slice(0, 6).join("; ") + (hits.length > 6 ? `; +${hits.length - 6} more` : "") : `${fields.length} pieces of copy, none about the planning`,
   );
 }
 

@@ -4,6 +4,7 @@ import { GROUP_SIZE_MAX, travelersLabelFor } from "../_shared/party.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { HAIKU_REQUEST, responseText } from "../_shared/anthropic.ts";
 import { feedbackInstruction, parseReplacement } from "../_shared/itemUpdate.ts";
+import { TRAVELER_VOICE_RULE } from "../_shared/planningTalk.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -129,7 +130,9 @@ RULES:
 3. Suggest a real, specific, different establishment — never a reworded version of the one being replaced.
 4. Do NOT suggest the OTHER restaurant already recommended for this same meal slot (see "OTHER OPTION THIS SLOT"). It is perfectly fine to suggest a place that appears on a different day — only this one meal slot must stay distinct.
 5. Match the meal period in "${itemContext}" (breakfast/café for Morning, lunch for Afternoon, dinner for Evening) and pick somewhere near that period's activities so it's convenient.
-6. The user's request in FEEDBACK comes first: if they ask for somewhere fancier, cheaper, more casual, a cuisine, etc., the new place must clearly be that, even when it departs from the trip's general budget. Otherwise respect the traveler's budget and food preferences.`
+6. The user's request in FEEDBACK comes first: if they ask for somewhere fancier, cheaper, more casual, a cuisine, etc., the new place must clearly be that, even when it departs from the trip's general budget. Otherwise respect the traveler's budget and food preferences.
+7. The description is about the new place, never the swap: not what it replaces, not "instead of", not the feedback.
+${TRAVELER_VOICE_RULE}`
       : isStructured
       ? `You are a travel itinerary editor. Replace ONE activity with a smarter alternative based on user feedback, keeping the day coherent.
 
@@ -141,7 +144,9 @@ RULES:
 5. NEVER suggest something that already appears anywhere in the plan (see "ALREADY IN THE PLAN"). Duplicates are the most common failure — double-check the name and the underlying place/experience against that list before answering.
 6. PREFER pulling from the "ALMOST ADDED / ALTERNATIVES" list when one of those fits the slot — those were vetted for this trip but left out. Only invent something new if none of them fit.
 7. FIT THE DAY: the replacement must suit this time slot (${itemContext}) and flow naturally with the other activities that day — similar or complementary type, in or near the same area, and easy to reach from the activities immediately before and after it (minimize backtracking and long transit).
-8. The user's request in FEEDBACK comes first and must be clearly satisfied, even when it departs from the trip's general budget or preferences. Otherwise respect the traveler's budget, interests, and adventure level.`
+8. The user's request in FEEDBACK comes first and must be clearly satisfied, even when it departs from the trip's general budget or preferences. Otherwise respect the traveler's budget, interests, and adventure level.
+9. The description is about the new activity, never the swap: not what it replaces, not "instead of", not the feedback.
+${TRAVELER_VOICE_RULE}`
       : `You are a travel itinerary editor. You will be given a single itinerary item and feedback.
 Your job is to provide an updated version of JUST that one item.
 
