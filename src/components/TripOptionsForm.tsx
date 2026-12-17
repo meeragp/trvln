@@ -191,6 +191,7 @@ export function TripOptionsForm({
                       <CalendarComponent
                         mode="single"
                         selected={startDate}
+                        defaultMonth={startDate ?? endDate}
                         onSelect={onStartDateChange}
                         initialFocus
                         className="pointer-events-auto"
@@ -248,6 +249,7 @@ export function TripOptionsForm({
                       <CalendarComponent
                         mode="single"
                         selected={endDate}
+                        defaultMonth={endDate ?? startDate}
                         onSelect={onEndDateChange}
                         initialFocus
                         className="pointer-events-auto"
