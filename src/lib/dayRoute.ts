@@ -8,6 +8,11 @@ import type { GeoPoint, ItineraryData, ItineraryDay } from "@/types/itinerary";
 // generation prompt routes by: breakfast and lunch open their periods, dinner
 // closes the evening. Only a period's primary meal is a stop; alternatives
 // are options, not places the traveler also goes.
+//
+// The one exception is a period that moves the traveler. A meal that sits at
+// the far end of a transit leg (a flight, coach, train or drive in the same
+// period) is eaten on arrival, so it follows that leg rather than opening the
+// period: lunch in Whistler comes after the coach to Whistler, not before.
 
 export type StopKind = "activity" | "dining";
 
@@ -41,6 +46,34 @@ export const periodTone = (label: string): "morning" | "afternoon" | "evening" =
 export const primaryDiningIdx = (dining: { isPrimary?: boolean }[] | null | undefined): number =>
   (dining ?? []).findIndex(d => d.isPrimary !== false);
 
+const isTransit = (a: { tags?: string[] }) =>
+  (a.tags ?? []).some(t => t.toLowerCase() === "transit");
+
+/**
+ * Where an opening meal goes among its period's activities: 0 to open the
+ * period, or just after the transit leg whose destination it sits at. Only
+ * moved when the pins prove it — the meal is nearer that leg's end than the
+ * place the traveler set out from.
+ */
+function openingMealSlot(
+  acts: Omit<DayStop, "number">[],
+  transit: boolean[],
+  mealCoords: GeoPoint | undefined,
+  setOutFrom: GeoPoint | undefined,
+): number {
+  if (!mealCoords) return 0;
+  let from = setOutFrom;
+  let slot = 0;
+  acts.forEach((a, i) => {
+    if (transit[i] && a.coords && from &&
+        distanceKm(mealCoords, a.coords) < distanceKm(mealCoords, from)) {
+      slot = i + 1;
+    }
+    if (a.coords) from = a.coords;
+  });
+  return slot;
+}
+
 /**
  * @param replaced Keys of items the traveler swapped for something else in
  *   this session. Their name still shows, but their old coordinates belong to
@@ -53,6 +86,9 @@ export function buildDayStops(
   opts: { replaced?: ReadonlySet<string>; names?: Readonly<Record<string, string | undefined>> } = {},
 ): DayStop[] {
   const stops: Omit<DayStop, "number">[] = [];
+  // The last place an activity put the traveler. Meals are left out: they are
+  // where the plan says to eat, not proof of where the traveler is.
+  let lastActivityPin: GeoPoint | undefined;
   day.periods.forEach((period, p) => {
     const acts = (period.activities ?? []).map((a, i): Omit<DayStop, "number"> => {
       const key = activityKey(dayIdx, p, i);
@@ -73,7 +109,14 @@ export function buildDayStops(
         coords: opts.replaced?.has(key) ? undefined : d.coords,
       });
     }
-    stops.push(...(mealComesFirst(period.label) ? [...meal, ...acts] : [...acts, ...meal]));
+    if (!mealComesFirst(period.label)) {
+      stops.push(...acts, ...meal);
+    } else {
+      const slot = openingMealSlot(
+        acts, (period.activities ?? []).map(isTransit), meal[0]?.coords, lastActivityPin);
+      stops.push(...acts.slice(0, slot), ...meal, ...acts.slice(slot));
+    }
+    for (const a of acts) if (a.coords) lastActivityPin = a.coords;
   });
   return stops.map((s, i) => ({ ...s, number: i + 1 }));
 }

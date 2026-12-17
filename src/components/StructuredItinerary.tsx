@@ -1168,7 +1168,12 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
               }]
               : [];
             const periodNotes = notes.byPeriod.get(periodNoteKey(activeDayIdx, periodIdx));
-            const ordered = mealComesFirst(period.label) ? [...meal, ...acts] : [...acts, ...meal];
+            // Visit order comes from the day's route, which can move a meal
+            // after the trip that gets the traveler to it.
+            const items = mealComesFirst(period.label) ? [...meal, ...acts] : [...acts, ...meal];
+            const ordered = items.every(i => i.stop)
+              ? [...items].sort((a, b) => a.stop!.number - b.stop!.number)
+              : items;
             return (
               <section
                 key={periodIdx}

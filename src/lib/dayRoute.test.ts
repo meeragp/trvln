@@ -38,6 +38,45 @@ describe("buildDayStops", () => {
   });
 });
 
+describe("buildDayStops on a travel day", () => {
+  const yvr = { lat: 49.1951, lng: -123.1779 };
+  const whistler = { lat: 50.1163, lng: -122.9574 };
+  const nearWhistler = { lat: 50.1150, lng: -122.9540 };
+
+  const travelDay = () => {
+    const day = makeItinerary().days[0];
+    day.periods[0].activities = [
+      { name: "Fly to Vancouver", description: "", tags: ["transit"], coords: yvr },
+    ];
+    day.periods[1].activities = [
+      { name: "Coach to Whistler", description: "", tags: ["transit"], coords: whistler },
+    ];
+    return day;
+  };
+
+  it("puts lunch after the coach when the lunch is at the coach's destination", () => {
+    const day = travelDay();
+    day.periods[1].dining = [{ name: "Peaked Pies", description: "", isPrimary: true, coords: nearWhistler }];
+    const names = buildDayStops(day, 0).filter(s => s.periodIdx === 1).map(s => s.name);
+    expect(names).toEqual(["Coach to Whistler", "Peaked Pies"]);
+  });
+
+  it("keeps lunch first when it is where the traveler sets out from", () => {
+    const day = travelDay();
+    day.periods[1].dining = [{ name: "Airport café", description: "", isPrimary: true, coords: yvr }];
+    const names = buildDayStops(day, 0).filter(s => s.periodIdx === 1).map(s => s.name);
+    expect(names).toEqual(["Airport café", "Coach to Whistler"]);
+  });
+
+  it("does not move a meal past an ordinary activity", () => {
+    const day = travelDay();
+    day.periods[1].activities[0].tags = ["walking"];
+    day.periods[1].dining = [{ name: "Peaked Pies", description: "", isPrimary: true, coords: nearWhistler }];
+    const names = buildDayStops(day, 0).filter(s => s.periodIdx === 1).map(s => s.name);
+    expect(names).toEqual(["Peaked Pies", "Coach to Whistler"]);
+  });
+});
+
 describe("legs", () => {
   const a = { lat: 38.5733, lng: -109.5498 };
   const nearby = { lat: 38.5775, lng: -109.5498 }; // ~470 m north
