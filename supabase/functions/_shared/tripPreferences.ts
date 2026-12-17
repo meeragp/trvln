@@ -4,6 +4,7 @@
 // in exactly the same words.
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { groupPlanningNotes, GROUP_SIZE_MAX, type Party, partyFor, stayBudgetFor, travelersLabelFor } from "./party.ts";
+import { calendarDay, dayLabel } from "./commitments.ts";
 
 export const PreferencesSchema = z.object({
   media: z.array(z.object({
@@ -125,11 +126,12 @@ export function describeTrip(preferences: TripPreferences): TripContext {
   // Build duration context
   const computeInclusiveDays = (startISO?: string, endISO?: string) => {
     if (!startISO || !endISO) return null;
-    const start = new Date(startISO);
-    const end = new Date(endISO);
-    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null;
-    const diffMs = end.getTime() - start.getTime();
-    const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+    // Calendar days, not elapsed time: a Date the client sends is local
+    // midnight, and a span across a clock change is an hour short of whole days.
+    const start = calendarDay(startISO);
+    const end = calendarDay(endISO);
+    if (!start || !end) return null;
+    const diffDays = Math.round((Date.parse(end) - Date.parse(start)) / (1000 * 60 * 60 * 24));
     return diffDays + 1; // inclusive
   };
 
@@ -175,23 +177,31 @@ export function describeTrip(preferences: TripPreferences): TripContext {
     }
   }
 
-  // Build date context
+  // Build date context. Dates are written as the calendar day with its
+  // weekday — the raw value is a UTC timestamp of the traveler's local
+  // midnight, which reads as the day before for anyone east of UTC.
+  const shown = (d: unknown) => {
+    const day = calendarDay(d);
+    return day ? `${dayLabel(day)}, ${day.slice(0, 4)} (${day})` : String(d);
+  };
   let dateContext = "";
   switch (dateFlexibility) {
     case "strict":
       if (startDate && endDate) {
         if (flexibleDays && flexibleDays > 0) {
           // Exact dates with flexibility - AI can extend trip by ± N days on either end
-          dateContext = `Target dates: ${startDate} to ${endDate} (±${flexibleDays} days flexible on either end). You may start up to ${flexibleDays} days earlier or end up to ${flexibleDays} days later if it improves the trip. Choose what works best for the destination and activities.`;
+          // Day 1 stays on the start date: flights, stays and the trip
+          // calendar are all dated from it. The flexibility is in the length.
+          dateContext = `Target dates: ${shown(startDate)} to ${shown(endDate)}. Day 1 is ${shown(startDate)}; the trip may end up to ${flexibleDays} days earlier or later if it improves the trip. Choose what works best for the destination and activities.`;
         } else {
-          dateContext = `Fixed dates: ${startDate} to ${endDate}`;
+          dateContext = `Fixed dates: ${shown(startDate)} to ${shown(endDate)}`;
         }
       } else {
         dateContext = "Specific dates (not provided)";
       }
       break;
     case "flexible-days":
-      dateContext = startDate ? `Around ${startDate} (±few days flexible)` : "Flexible around specific dates";
+      dateContext = startDate ? `Around ${shown(startDate)} (±few days flexible)` : "Flexible around specific dates";
       break;
     case "month":
       dateContext = targetMonth ? `Target: ${targetMonth}` : "Specific month/season";

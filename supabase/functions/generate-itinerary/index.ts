@@ -25,6 +25,7 @@ import { checkStaySafety, describeChanges } from "../_shared/staySafety.ts";
 import { handleCreateCheckoutSession, handleConfirmCheckout, handleStripeWebhook } from "../_shared/stripeHttp.ts";
 import { completeTripDetails, settleBy } from "../_shared/tripDetails.ts";
 import { dedupeAnchors, reconcileStayNights, type PlanStay } from "../_shared/planChecks.ts";
+import { calendarBlock, commitmentKeeper, pinCommitments, tripCalendar, tripDayCount } from "../_shared/commitments.ts";
 import { readAnthropicStream } from "../_shared/anthropicStream.ts";
 import { HAIKU_REQUEST, responseText, scaleTokens, sonnetModel, sonnetProfile } from "../_shared/anthropic.ts";
 // deploy-v3
@@ -1117,7 +1118,7 @@ function formatDateForBooking(dateStr: string | undefined): string {
 type ResumeState = {
   // area/anchors are absent on rosters banked before they existed — every
   // consumer treats them as optional.
-  roster?: { dayNumber: number; title?: string; location?: string; area?: string; anchors?: string[]; transitNote?: string; dining?: Record<string, string[]> }[];
+  roster?: { dayNumber: number; date?: string; title?: string; location?: string; area?: string; anchors?: string[]; transitNote?: string; dining?: Record<string, string[]> }[];
   lockedDayNumbers?: number[];
   takenList?: string[];
   planFindings?: string[];
@@ -1631,6 +1632,17 @@ serve(async (req) => {
     });
     const { resolvedCities, destinationWasResolved, sourcePlan } = reading;
 
+    // Which date each day falls on, and the dated events the traveler is
+    // going to (a wedding, a welcome dinner). Only exact dates pin Day 1; with
+    // "around" or a month there is no calendar to place events on, and the
+    // events still reach the planner through the block below.
+    const commitments = sourcePlan?.commitments ?? [];
+    const baseDays = dateFlexibility === "strict" ? tripDayCount(startDate, endDate) : 0;
+    const calendar = baseDays > 0 ? tripCalendar(startDate, baseDays + (flexibleDays ?? 0)) : [];
+    const minTripDays = Math.max(1, baseDays - (flexibleDays ?? 0));
+    const calendarText = calendarBlock(calendar, commitments, minTripDays);
+    if (commitments.length) console.log("[commitments] " + JSON.stringify(commitments));
+
     // Build inspiration context
     let inspirationContext = "";
     if (resolvedCities.length > 0) {
@@ -1670,7 +1682,7 @@ ${themeDestination
 ${flightContext}
 - Date flexibility: ${dateContext}
 - Duration: ${durationContext}
-
+${calendarText ? `\n${calendarText}\n` : ""}
 **VIBE**:
 - Traveling as: ${travelersLabel}
 - Atmosphere: ${atmosphere?.length > 0 ? atmosphere.join(", ") : "No preference"}
@@ -2056,7 +2068,8 @@ Call the \`emit_trip_plan\` tool. Its input takes these fields — and **there i
 **stays decides where the traveler sleeps; a later pass picks the hotels within it.** One entry per base, in trip order, nights adding up to the trip's nights, matching the days' locations. area is the safe, established neighborhood that suits the days spent there — never one the research calls unsafe. Set fixedStay (the establishment's name) only when the trip must sleep at one specific place — a hut, refuge, lodge, camp, boat, or a hotel where meals are included or nothing else is within reach — and use that same name wherever the dayPlan has the traveler eat there. notes is optional: short sentences the traveler must act on or accept that come from how you planned the days, following the summary.assumptions rules (name the day, say what to do, nothing about the research itself).
 
 **dayPlan replaces the "days" array for this pass:**
-- One entry per day of the trip. The number of entries IS the trip length — decide it from the duration constraints above.
+- One entry per day of the trip. The number of entries IS the trip length — decide it from the duration constraints above.${calendar.length ? `
+- **Each day falls on the date in the TRIP CALENDAR above.**${commitments.length ? " Before choosing anything else, put every FIXED event on the day of its date — on each of its days if it spans several — as that day's first anchor, and name it in the day's title. Then plan the free days around them." : ""}` : ""}
 - dayNumber, title, location and transitNote are the same fields as in the days[] schema. Omit transitNote on days with no travel.
 - **area is the one neighborhood, zone or valley the day clusters in** — a few words. A day lives in its area. Sequence the days so the trip flows through the destination: consecutive days sit in adjacent areas or along the route, and once the trip leaves an area it does not double back (returning to the gateway for departure is the exception). This ordering cannot be fixed later — the day passes write days independently and cannot move them.
 - **anchors are the 2-4 activities that define the day** — short names copied from the research, each with a word on where it sits (e.g. "Jerónimos cloisters, Belém"). THIS IS ALSO WHERE ACTIVITY UNIQUENESS IS DECIDED: the day passes cannot see each other's days, so an activity that anchors two days will be written twice. Before finishing, read back over the whole array exactly as with restaurants — no anchor may repeat across days, and every anchor must sit in or near its day's area.
@@ -2596,7 +2609,13 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
         // bases they are given).
         const anchorFindings: string[] = [];
         if (Array.isArray(skeleton.dayPlan) && skeleton.dayPlan.length > 0) {
-          anchorFindings.push(...dedupeAnchors(skeleton.dayPlan));
+          // Dated events first: each goes on the day its date falls on, so the
+          // dedupe below sees them where they belong and leaves a multi-day
+          // event on every one of its days.
+          const commitmentFindings = pinCommitments(skeleton.dayPlan, commitments, calendar);
+          if (commitmentFindings.length) console.log("[plan-check] fixed events: " + JSON.stringify(commitmentFindings));
+          anchorFindings.push(...commitmentFindings);
+          anchorFindings.push(...dedupeAnchors(skeleton.dayPlan, commitmentKeeper(commitments, calendar)));
           if (anchorFindings.length) console.log("[plan-check] repeated anchors: " + JSON.stringify(anchorFindings));
           const stays = Array.isArray(skeleton.stays) ? skeleton.stays as PlanStay[] : [];
           const fixedStays = stays.length ? reconcileStayNights(skeleton.dayPlan, stays) : null;
@@ -2741,6 +2760,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
             // title-level repeats.
             const rosterForReview = plan.map((e, i) => ({
               day: i + 1,
+              date: calendar[i]?.label,
               title: e.title,
               location: e.location,
               area: e.area,
@@ -2766,7 +2786,8 @@ Look for these specifically:
 2. **Geography** — a day whose stops are scattered across the map, or a move that costs more of the day than it gives back.
 3. **Fit** — anything on the canned list above, or an inclusion that contradicts something the traveler explicitly asked for.
 4. **Omission** — something they said they came for that appears nowhere, or lands so late that one bad weather day would take it from them.
-5. **Repetition** — two days that would read almost identically to the person living them.
+5. **Repetition** — two days that would read almost identically to the person living them.${commitments.length ? `
+6. **Fixed events** — the traveler is attending ${commitments.map(c => c.name).join("; ")} on the dates given. Each plan entry carries its date: an event day with a long hike, a big outing or a far-off anchor around the event, or a free day crammed so full that the event day pays for it.` : ""}
 
 Report **at most the three most significant** problems, worst first. Each must name its day number and the concrete fix, in ONE sentence of AT MOST 250 characters — anything longer is cut off mid-word before the writer sees it, so edit yourself down rather than being truncated. A plan with nothing wrong is a normal outcome — say so rather than filling the quota.
 
@@ -2848,6 +2869,7 @@ or
         // dayNumber must be 1..N regardless of what the model wrote.
         const roster = dayPlan.map((entry, i) => ({
           dayNumber: i + 1,
+          date: calendar[i]?.label,
           title: typeof entry.title === "string" ? entry.title : `Day ${i + 1}`,
           location: typeof entry.location === "string" ? entry.location : "",
           area: typeof entry.area === "string" ? entry.area : undefined,
