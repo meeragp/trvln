@@ -4,7 +4,7 @@ import { Loader2 } from "lucide-react";
 import type { ItineraryVariant } from "@/pages/Index";
 import { TripPhoto } from "@/components/TripPhoto";
 import { momentsFor, variantCover, variantPlace } from "@/lib/tripPictures";
-import { FindingOptionCard, PassOptionButton, type PassAction } from "@/components/TripOptionControls";
+import { AddOptionButton, FindingOptionCard, PassOptionButton, type PassAction } from "@/components/TripOptionControls";
 
 interface ItinerarySwitcherProps {
   variants: ItineraryVariant[];
@@ -21,6 +21,8 @@ interface ItinerarySwitcherProps {
   replacing?: Record<string, boolean>;
   // New options being found, each shown as a placeholder card.
   adding?: number;
+  // Asking for one more: a small + after the last card. Left out at the cap.
+  onAdd?: (ask: string) => void;
   // A short note under a card, by variant id ("★ Your pick").
   marks?: Record<string, string>;
 }
@@ -37,6 +39,7 @@ export function ItinerarySwitcher({
   onPass,
   replacing = {},
   adding = 0,
+  onAdd,
   marks,
 }: ItinerarySwitcherProps) {
   // On a phone the cards scroll sideways: keep the open trip's card in view.
@@ -48,10 +51,19 @@ export function ItinerarySwitcher({
     row.scrollTo?.({ left: card.offsetLeft - row.offsetLeft, behavior: "smooth" });
   }, [activeIndex]);
 
+  // From a tablet up the + sits just outside the last card, in the page's
+  // margin; on a phone it ends the sideways row.
+  const lastIndex = variants.length + adding - 1;
+  const besideLast = (index: number) => onAdd && index === lastIndex && (
+    <AddOptionButton onAdd={onAdd} className="absolute left-full top-1/2 ml-1 hidden -translate-y-1/2 md:flex lg:ml-2.5" />
+  );
+
   return (
-    <div ref={rowRef} className="flex gap-2.5 overflow-x-auto pb-1 snap-x md:grid md:grid-cols-3 md:overflow-visible" style={{ scrollbarWidth: 'none' }}>
+    <div ref={rowRef} className="group/options flex gap-2.5 overflow-x-auto pb-1 snap-x md:grid md:grid-cols-3 md:overflow-visible" style={{ scrollbarWidth: 'none' }}>
       {variants.map((variant, index) => {
-        if (replacing[variant.id]) return <FindingOptionCard key={variant.id} label="Finding a new option…" />;
+        if (replacing[variant.id]) {
+          return <FindingOptionCard key={variant.id} label="Finding a new option…">{besideLast(index)}</FindingOptionCard>;
+        }
         const isActive = !noneActive && index === activeIndex;
         const isLoading = loadingVariants[variant.id];
         const hasContent = variant.content.length > 0;
@@ -111,10 +123,14 @@ export function ItinerarySwitcher({
               className="absolute right-0.5 top-0.5"
             />
           )}
+          {besideLast(index)}
           </div>
         );
       })}
-      {Array.from({ length: adding }, (_, i) => <FindingOptionCard key={`adding-${i}`} />)}
+      {Array.from({ length: adding }, (_, i) => (
+        <FindingOptionCard key={`adding-${i}`}>{besideLast(variants.length + i)}</FindingOptionCard>
+      ))}
+      {onAdd && <AddOptionButton onAdd={onAdd} className="shrink-0 self-center md:hidden" />}
     </div>
   );
 }
