@@ -486,17 +486,9 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     return { replacedKeys: replaced, nameOverrides: names };
   }, [feedbacks]);
 
-  // The day's calendar date, when the trip is on fixed dates: "Jan 1".
-  const dayDateLabel = useMemo(() => {
-    const start = tripPreferences?.startDate;
-    if (!hasFormDates || !start || !activeDay) return undefined;
-    const d = typeof start === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(start) ? new Date(`${start}T12:00:00`) : new Date(start);
-    if (Number.isNaN(d.getTime())) return undefined;
-    d.setDate(d.getDate() + activeDay.dayNumber - 1);
-    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  }, [hasFormDates, tripPreferences?.startDate, activeDay]);
-  // Warnings said once (a banner per kind, a chip per stop), and the parts of
-  // the day that get a section.
+  // The day's calendar date ("Jan 1"), when the trip shows dates at all.
+  const dayDateLabel = activeDayDate?.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  // Hours notes as a chip per stop, and the stops closed when planned.
   const dayNotes = useMemo(
     () => (activeDay && !activeDay.locked ? organizeDayNotes(activeDay, activeDayIdx, notes, { dateLabel: dayDateLabel }) : null),
     [activeDay, activeDayIdx, notes, dayDateLabel],
