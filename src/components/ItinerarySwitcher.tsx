@@ -21,6 +21,8 @@ interface ItinerarySwitcherProps {
   replacing?: Record<string, boolean>;
   // New options being found, each shown as a placeholder card.
   adding?: number;
+  // A short note under a card, by variant id ("★ Your pick").
+  marks?: Record<string, string>;
 }
 
 /** One card per trip option: a photo of it, its name and where it goes. The
@@ -35,6 +37,7 @@ export function ItinerarySwitcher({
   onPass,
   replacing = {},
   adding = 0,
+  marks,
 }: ItinerarySwitcherProps) {
   // On a phone the cards scroll sideways: keep the open trip's card in view.
   const rowRef = useRef<HTMLDivElement>(null);
@@ -96,6 +99,7 @@ export function ItinerarySwitcher({
                   <span className="sr-only">Your note: </span>“{variant.note}”
                 </span>
               )}
+              {marks?.[variant.id] && <span className="truncate text-[13px] font-semibold text-primary">{marks[variant.id]}</span>}
             </div>
           </button>
           {onPass && (

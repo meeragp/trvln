@@ -33,6 +33,19 @@ describe("StructuredItinerary design", () => {
     expect(screen.getByText("Arches timed entry")).toBeInTheDocument();
   });
 
+  it("says what weather to expect at the top of the overview", () => {
+    render(<StructuredItinerary data={makeItinerary()} />);
+    expect(screen.getByText(/Warm, dry days around 75°F \(24°C\)/)).toBeInTheDocument();
+  });
+
+  it("leaves the weather line out on trips generated before it existed", () => {
+    const data = makeItinerary();
+    delete data.summary.weather;
+    render(<StructuredItinerary data={data} />);
+    expect(screen.getByRole("heading", { name: "Moab, Utah" })).toBeInTheDocument();
+    expect(screen.queryByText(/Weather:/)).toBeNull();
+  });
+
   it("explains each day with its overview in the day header", () => {
     render(<StructuredItinerary data={makeItinerary()} />);
 

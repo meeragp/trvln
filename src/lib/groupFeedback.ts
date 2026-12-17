@@ -3,9 +3,10 @@ import type { SharedTripPreferences } from "@/lib/share";
 import { functionHeaders } from "@/lib/supabase";
 import { getDeviceToken } from "@/lib/device";
 
-// Group feedback links: /t/<token>. One link per theme of a saved trip; the
-// invitee page reads it through the trip-link function, and the organizer
-// creates it through share-trip. See supabase/functions/_shared/tripLink.ts
+// Group feedback links: /t/<token>. A link shares one theme of a saved trip,
+// or the whole trip (every theme, to compare and pick between); the invitee
+// page reads it through the trip-link function, and the organizer creates it
+// through share-trip. See supabase/functions/_shared/tripLink.ts
 // for what each call returns and the privacy rules on it.
 
 export const FEEDBACK_PATH_PREFIX = "/t/";
@@ -50,6 +51,22 @@ export const shareTheme = async (tripId: string, variantId: string, organizerNam
 export const unshareTheme = async (tripId: string, variantId: string) =>
   post<{ ok: true }>("share-trip", { action: "unshare", tripId, variantId }, await functionHeaders());
 
+export type ShareWholeTripResult = {
+  token: string;
+  organizerName: string | null;
+  /** The themes the link carries: every one written out when it was shared. */
+  variantIds: string[];
+  /** Themes whose stop ids the server minted: adopt each as that theme's structuredData. */
+  itineraries?: Record<string, ItineraryData>;
+};
+
+/** One link for every written-out theme. Sharing again adds any written since. */
+export const shareWholeTrip = async (tripId: string, organizerName: string | null) =>
+  post<ShareWholeTripResult>("share-trip", { action: "share", tripId, variantId: null, organizerName }, await functionHeaders());
+
+export const unshareWholeTrip = async (tripId: string) =>
+  post<{ ok: true }>("share-trip", { action: "unshare", tripId, variantId: null }, await functionHeaders());
+
 // What the group said about one shared theme, for its organizer only.
 export type CrewSummary = {
   verdict: string;
@@ -85,7 +102,8 @@ export type CrewIdea = {
 };
 
 export type CrewFeedback = {
-  version: { number: number; isCurrent: boolean; publishedAt: string | null };
+  /** changelog: what this version changed from the one before (empty for the first). */
+  version: { number: number; isCurrent: boolean; publishedAt: string | null; changelog?: ChangelogEntry[] };
   versions: { number: number; publishedAt: string | null }[];
   linkToken: string | null;
   counts: { opened: number; joined: number; weighedIn: number };
@@ -100,6 +118,8 @@ export type CrewFeedback = {
   };
   /** Every idea friends sent for this version, with who sent it. */
   ideas?: CrewIdea[];
+  /** Which theme each friend would pick, for every theme of the trip (whole-trip links). */
+  picks?: { variantId: string; names: string[] }[];
   summary: CrewSummary | null;
   hasFeedback: boolean;
   /** The pending "Revise with feedback" proposal on the current version. */
@@ -161,7 +181,24 @@ export type LinkHeader = {
   dates: string | null;
   organizerName: string | null;
   hasCover: boolean;
+  /** Present on a whole-trip link: how many options it carries. */
+  optionCount?: number;
 };
+
+/** One option on a whole-trip link, at its current version. */
+export type LinkOption = {
+  id: string;
+  name: string;
+  emoji: string;
+  tagline: string | null;
+  versionNumber: number;
+  itinerary: unknown;
+  /** Whether you've given your take on it. */
+  weighedIn: boolean;
+};
+
+/** A whole-trip link's options: the one on screen, and the one you'd pick (yours only). */
+export type LinkOptions = { active: string; myPick: string | null; list: LinkOption[] };
 
 export type ChangelogEntry = { changeType: string | null; summary: string; reason: string };
 
@@ -216,6 +253,8 @@ export type JoinedView = {
     changelog: ChangelogEntry[];
   };
   versions: { number: number; publishedAt: string | null }[];
+  /** Whole-trip links only. `version` and `feedback` are then about options.active. */
+  options?: LinkOptions;
   me: { name: string };
   feedback: FeedbackState & {
     /** False on an earlier version: feedback goes on the latest only. */
@@ -238,38 +277,55 @@ const inviteeHeaders = (): Record<string, string> => ({
   "x-device-token": getDeviceToken(),
 });
 
-export const viewLink = (token: string, version?: number) =>
-  post<LinkView>("trip-link", { action: "view", token, ...(version ? { version } : {}) }, inviteeHeaders());
+/**
+ * Which link, and on a whole-trip link which option, a call is about. A plain
+ * token is a one-theme link (or, for view, the whole trip's default option).
+ */
+export type LinkTarget = string | { token: string; variantId: string };
 
-export const joinLink = (token: string, name: string) =>
-  post<JoinedView>("trip-link", { action: "join", token, name }, inviteeHeaders());
+const on = (target: LinkTarget) =>
+  (typeof target === "string" ? { token: target } : { token: target.token, variantId: target.variantId });
 
-export const sendOverall = (token: string, sentiment: Sentiment, note: string | null) =>
-  post<FeedbackState>("trip-link", { action: "overall", token, sentiment, note }, inviteeHeaders());
+/** The token alone, for keys and per-link state. */
+export const linkKey = (target: LinkTarget) =>
+  (typeof target === "string" ? target : `${target.token}:${target.variantId}`);
 
-export const sendVibes = (token: string, vibes: Partial<Record<VibeKey, VibeDirection>>) =>
-  post<FeedbackState>("trip-link", { action: "vibes", token, vibes }, inviteeHeaders());
+export const viewLink = (target: LinkTarget, version?: number) =>
+  post<LinkView>("trip-link", { action: "view", ...on(target), ...(version ? { version } : {}) }, inviteeHeaders());
+
+export const joinLink = (target: LinkTarget, name: string) =>
+  post<JoinedView>("trip-link", { action: "join", ...on(target), name }, inviteeHeaders());
+
+export const sendOverall = (target: LinkTarget, sentiment: Sentiment, note: string | null) =>
+  post<FeedbackState>("trip-link", { action: "overall", ...on(target), sentiment, note }, inviteeHeaders());
+
+export const sendVibes = (target: LinkTarget, vibes: Partial<Record<VibeKey, VibeDirection>>) =>
+  post<FeedbackState>("trip-link", { action: "vibes", ...on(target), vibes }, inviteeHeaders());
 
 /** A null reaction takes the reaction back. */
 export const sendReaction = (
-  token: string,
+  target: LinkTarget,
   stopId: string,
   reaction: Reaction | null,
   details: { reasons?: ReactionReason[]; note?: string | null } = {},
-) => post<FeedbackState>("trip-link", { action: "react", token, stopId, reaction, ...details }, inviteeHeaders());
+) => post<FeedbackState>("trip-link", { action: "react", ...on(target), stopId, reaction, ...details }, inviteeHeaders());
+
+/** Which option you'd pick on a whole-trip link; null takes it back. Only the organizer sees it. */
+export const pickOption = (token: string, variantId: string | null) =>
+  post<{ myPick: string | null }>("trip-link", { action: "pick", token, variantId }, inviteeHeaders());
 
 export type IdeasState = { ideas: MyIdea[] };
 
 /** Anything pasted: a TikTok, Instagram or Google Maps link, any link, a sentence with a link, or a place's name. */
-export const addIdea = (token: string, text: string, details: { note?: string | null; stopId?: string | null } = {}) =>
-  post<IdeasState>("trip-link", { action: "idea", token, text, ...details }, inviteeHeaders());
+export const addIdea = (target: LinkTarget, text: string, details: { note?: string | null; stopId?: string | null } = {}) =>
+  post<IdeasState>("trip-link", { action: "idea", ...on(target), text, ...details }, inviteeHeaders());
 
-export const removeIdea = (token: string, ideaId: string) =>
-  post<IdeasState>("trip-link", { action: "idea_remove", token, ideaId }, inviteeHeaders());
+export const removeIdea = (target: LinkTarget, ideaId: string) =>
+  post<IdeasState>("trip-link", { action: "idea_remove", ...on(target), ideaId }, inviteeHeaders());
 
 /** This person's ideas again, while some are still being read. */
-export const myIdeas = (token: string) =>
-  post<IdeasState>("trip-link", { action: "ideas", token }, inviteeHeaders());
+export const myIdeas = (target: LinkTarget) =>
+  post<IdeasState>("trip-link", { action: "ideas", ...on(target) }, inviteeHeaders());
 
 export type CoverInfo = { imageUrl: string; attributions: { displayName: string; uri?: string }[] };
 

@@ -23,7 +23,7 @@ import {
 import {
   ExternalLink, Sunrise, Sun, Moon, Utensils, ChevronRight, Info,
   Heart, Frown, MessageSquare, Loader2, Send, X, AlertCircle, Lock,
-  Footprints, Navigation, Square
+  Footprints, Navigation, Square, CloudSun
 } from "lucide-react";
 
 // Leaflet is ~150 kB and only needed once a day has something to pin.
@@ -73,6 +73,25 @@ const stripMarkdown = (text: string): string =>
 
 type ActivityKey = string; // "d{dayIdx}-p{periodIdx}-a{actIdx}"
 
+// Every stop opens somewhere: its own or booking page, else a map search for it.
+const stopUrl = (url: string | undefined, name: string, where: string): string =>
+  url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${name} ${where}`.trim())}`;
+
+// The whole card is the link. It is drawn first and laid over the card, so
+// anything placed after it with `relative` (votes, the comment box, the stop
+// badge) sits above it and keeps its own clicks.
+function CardLink({ href, label, className }: { href: string; label: string; className: string }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={label}
+      className={cn("absolute inset-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary", className)}
+    />
+  );
+}
+
 // A planning note shown on the part of the day, or the day, it is about.
 // Shown on that day, so its "Day 3:" label is dropped.
 function InlineNotes({ items }: { items?: string[] }) {
@@ -80,7 +99,7 @@ function InlineNotes({ items }: { items?: string[] }) {
   return (
     <div className="space-y-1.5">
       {items.map((text, i) => (
-        <p key={i} className="flex gap-2 rounded-lg bg-warning-soft px-3 py-2 text-xs leading-relaxed text-warning">
+        <p key={i} className="flex gap-2 rounded-lg bg-warning-soft px-3 py-2 text-sm leading-relaxed text-warning">
           <Info className="w-3.5 h-3.5 shrink-0 mt-px" aria-hidden="true" />
           <span>{withoutDayLabel(text)}</span>
         </p>
@@ -98,11 +117,11 @@ function StopNotes({ items, size }: { items?: string[]; size: 'card' | 'option' 
     <div
       className={cn(
         "border-t border-warning/20 bg-warning-soft/50 space-y-1",
-        size === 'card' ? "-mx-4 -mb-4 mt-3 rounded-b-2xl px-4 py-2.5" : "-mx-3 -mb-3 mt-2.5 rounded-b-xl px-3 py-2",
+        size === 'card' ? "-mx-4 -mb-4 mt-3 rounded-b-2xl px-4 py-2.5" : "-mx-4 -mb-4 mt-3 rounded-b-xl px-4 py-2.5",
       )}
     >
       {items.map((text, i) => (
-        <p key={i} className="flex gap-1.5 text-xs leading-relaxed text-warning">
+        <p key={i} className="flex gap-1.5 text-sm leading-relaxed text-warning">
           <Info className="w-3 h-3 shrink-0 mt-[3px]" aria-hidden="true" />
           <span>{withoutDayLabel(text)}</span>
         </p>
@@ -436,7 +455,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     if (!from?.coords || !to.coords) return null;
     const leg = describeLeg(from.coords, to.coords);
     return (
-      <div className="flex items-center gap-2 pl-[11px] -my-1 text-xs text-muted-foreground">
+      <div className="flex items-center gap-2 pl-[11px] -my-1 text-sm text-muted-foreground">
         <span aria-hidden="true" className="h-6 border-l-2 border-dotted border-primary/50 mr-2" />
         {leg.walkable
           ? <Footprints aria-hidden="true" className="w-3.5 h-3.5" />
@@ -476,27 +495,31 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     const cost = swapped
       ? fb.updatedPrice
       : activity.cost && stopNotes ? priceOnly(activity.cost) : activity.cost;
-    const linkUrl = swapped ? fb.updatedUrl : activity.bookingUrl;
     const bookingUrl = swapped ? undefined : activity.bookingUrl;
+    const linkUrl = stopUrl(swapped ? fb.updatedUrl : activity.bookingUrl, displayName, data.days[dayIdx].location);
 
     return (
       <div
         key={key}
         id={stopDomId(key)}
         className={cn(
-          "group bg-card border rounded-2xl p-4 transition-all scroll-mt-24",
+          "group relative bg-card border rounded-2xl p-4 transition-all scroll-mt-24 hover:bg-muted/30",
           activeStopKey === key && "ring-2 ring-primary/40",
           "border-border/60"
         )}
       >
+        <CardLink href={linkUrl} label={bookingUrl ? `Book ${displayName}` : displayName} className="rounded-2xl" />
         {/* Header row */}
         <div className="flex items-start justify-between gap-2 mb-2">
           <div className="flex items-start gap-2.5 min-w-0">
-            {stop && renderStopBadge(stop)}
-            <h4 className="font-semibold text-foreground leading-snug">{displayName}</h4>
+            {stop && <span className="relative">{renderStopBadge(stop)}</span>}
+            <h4 className="font-semibold text-foreground leading-snug">
+              {displayName}
+              <ExternalLink aria-hidden="true" className="inline-block ml-1.5 w-3.5 h-3.5 align-[-2px] text-muted-foreground group-hover:text-foreground transition-colors" />
+            </h4>
           </div>
           <div className={cn(
-            "flex items-center gap-1 shrink-0 transition-opacity",
+            "relative flex items-center gap-1 shrink-0 transition-opacity",
             (fb.vote || isOpen) ? "opacity-100" : "opacity-0 group-hover:opacity-100"
           )}>
             {!readOnly && (<>
@@ -557,30 +580,25 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
           )}
         </p>
 
-        {(activity.duration || cost || linkUrl) && (
-          <p className="mt-2 text-xs text-muted-foreground">
+        {(activity.duration || cost || bookingUrl) && (
+          <p className="mt-2 text-sm text-muted-foreground">
             {[activity.duration, cost].filter(Boolean).join(' · ')}
-            {linkUrl && (
+            {bookingUrl && (
               <>
                 {(activity.duration || cost) && ' · '}
-                <a
-                  href={linkUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-medium text-primary hover:underline"
-                >
-                  {bookingUrl ? 'Book' : 'Find it'}
-                </a>
+                <span className="font-medium text-primary group-hover:underline">Book</span>
               </>
             )}
           </p>
         )}
 
-        {renderStopFooter && activity.id && renderStopFooter({ id: activity.id, name: activity.name })}
+        {renderStopFooter && activity.id && (
+          <div className="relative">{renderStopFooter({ id: activity.id, name: activity.name })}</div>
+        )}
 
         {/* Inline feedback comment box */}
         {isOpen && (
-          <div className="mt-3 pt-3 border-t border-border/50 space-y-2">
+          <div className="relative mt-3 pt-3 border-t border-border/50 space-y-2">
             <div className="flex items-center justify-between">
               <p className="text-xs font-medium text-foreground">What would you change?</p>
               <button
@@ -635,38 +653,38 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     const priceRange = swapped
       ? fb.updatedPrice
       : dining.priceRange && stopNotes ? priceOnly(dining.priceRange) : dining.priceRange;
-    const linkUrl = swapped ? fb.updatedUrl : dining.url;
+    const linkUrl = stopUrl(swapped ? fb.updatedUrl : dining.url, displayName, data.days[dayIdx].location);
     return (
       <div
         key={key}
         className={cn(
-          "group p-3 rounded-xl border transition-colors",
+          "group relative p-4 rounded-xl border transition-colors hover:bg-muted/30",
           stop?.key === key && activeStopKey === key && "ring-2 ring-primary/40",
           dining.isPrimary !== false ? "border-border" : "border-transparent bg-muted/20"
         )}
       >
+        <CardLink href={linkUrl} label={displayName} className="rounded-xl" />
         <div className="flex items-start gap-3">
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              {dining.isPrimary === false && <span className="text-xs text-muted-foreground">Or</span>}
-              {linkUrl ? (
-                <a href={linkUrl} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-foreground underline-offset-2 hover:underline">{displayName}</a>
-              ) : (
-                <p className="text-sm font-medium text-foreground">{displayName}</p>
-              )}
+              {dining.isPrimary === false && <span className="text-sm text-muted-foreground">Or</span>}
+              <p className="font-semibold text-foreground leading-snug">
+                {displayName}
+                <ExternalLink aria-hidden="true" className="inline-block ml-1.5 w-3.5 h-3.5 align-[-2px] text-muted-foreground group-hover:text-foreground transition-colors" />
+              </p>
               {fb.updatedDescription && (
                 <span className="text-[10px] bg-success-soft text-success px-1.5 py-0.5 rounded-full font-medium">
                   updated
                 </span>
               )}
             </div>
-            <p className="text-xs text-muted-foreground mt-0.5 leading-snug">{description}</p>
+            <p className="text-sm text-muted-foreground mt-1 leading-relaxed">{description}</p>
             {priceRange && (
-              <p className="text-xs text-muted-foreground mt-0.5">{priceRange}</p>
+              <p className="text-sm text-muted-foreground mt-2">{priceRange}</p>
             )}
           </div>
           <div className={cn(
-            "flex items-center gap-1 shrink-0 transition-opacity",
+            "relative flex items-center gap-1 shrink-0 transition-opacity",
             (fb.vote || isOpen) ? "opacity-100" : "opacity-0 group-hover:opacity-100"
           )}>
             {!readOnly && (<>
@@ -713,10 +731,12 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
           </div>
         </div>
 
-        {renderStopFooter && dining.id && renderStopFooter({ id: dining.id, name: dining.name })}
+        {renderStopFooter && dining.id && (
+          <div className="relative">{renderStopFooter({ id: dining.id, name: dining.name })}</div>
+        )}
 
         {isOpen && (
-          <div className="mt-3 pt-3 border-t border-border/50 space-y-2">
+          <div className="relative mt-3 pt-3 border-t border-border/50 space-y-2">
             <div className="flex items-center justify-between">
               <p className="text-xs font-medium text-foreground">What would you change?</p>
               <button
@@ -764,7 +784,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
       <div id={stop ? stopDomId(stop.key) : undefined} className="scroll-mt-24">
         <div className="flex items-center gap-2.5 mb-2 px-1">
           {stop ? renderStopBadge(stop) : <Utensils className="w-3.5 h-3.5 text-warning" />}
-          <span className="text-xs font-semibold text-foreground">{MEAL_LABELS[period.label] ?? 'Dining'}</span>
+          <span className="text-sm font-semibold text-foreground">{MEAL_LABELS[period.label] ?? 'Dining'}</span>
         </div>
         <div className="space-y-2">
           {period.dining.map((_, i) => renderDiningOption(dayIdx, periodIdx, i, stop))}
@@ -811,6 +831,12 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             <p className="text-sm text-muted-foreground">
               {[data.summary.duration, data.summary.recommendedDates, data.summary.totalBudget].filter(Boolean).join(' · ')}
             </p>
+            {data.summary.weather && (
+              <p className="flex items-start gap-2 pt-2 text-sm text-foreground/80 leading-relaxed">
+                <CloudSun className="w-4 h-4 shrink-0 mt-0.5 text-muted-foreground" aria-hidden="true" />
+                <span><span className="sr-only">Weather: </span>{data.summary.weather}</span>
+              </p>
+            )}
           </div>
 
           {/* The trip's signature moments: photos once they have been looked
