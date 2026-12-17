@@ -68,7 +68,11 @@ const NO_REVERT: ReadonlySet<InferableField> = new Set(['departureCity']);
 
 // Slider positions for a tier named in words: the middle of that tier's
 // quarter of the track (Moderate is 25–50, so about $70 a night for a stay)
-const TIER_VALUE: Record<string, number> = { budget: 13, moderate: 38, comfortable: 63, luxury: 88 };
+// Where a tier named only in words lands on the slider. Mid-band, except
+// "budget": the middle of the cheapest band is about $30 a night and $180
+// flights, which almost nothing costs, so it sits near the top of its band
+// instead (about $45 a night, $260 flights).
+const TIER_VALUE: Record<string, number> = { budget: 22, moderate: 38, comfortable: 63, luxury: 88 };
 
 const union = (a: string[], b: string[]) => [...new Set([...a, ...b])];
 

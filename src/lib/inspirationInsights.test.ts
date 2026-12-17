@@ -42,7 +42,7 @@ describe("readingTargets", () => {
       noFlight: true, departureAirport: "JFK", travelers: "couple", guidedPreference: "self-guided",
     }, coastal))).toEqual({
       dateFlexibility: 'month', targetMonth: 'February', durationFlexibility: 'long-weekend',
-      budgetAccommodation: 88, budgetFlight: 13, noFlight: true, departureCity: 'JFK',
+      budgetAccommodation: 88, budgetFlight: 22, noFlight: true, departureCity: 'JFK',
       travelers: 'couple', guidedPreference: 'self-guided',
       atmosphere: ["nature", "off-beaten-path"], adventureLevel: "none", foodDrink: ["local"], interests: ["nature"],
     });
@@ -59,6 +59,14 @@ describe("readingTargets", () => {
     const t = readingTargets(notes({ stayTier: "moderate" }));
     expect(stayPerNight(t.budgetAccommodation!)).toBeGreaterThan(50);
     expect(stayPerNight(t.budgetAccommodation!)).toBeLessThan(100);
+  });
+
+  it("puts a budget tier named in words at prices that exist", () => {
+    const t = readingTargets(notes({ stayTier: "budget", flightTier: "budget" }));
+    expect(stayPerNight(t.budgetAccommodation!)).toBeGreaterThanOrEqual(40);
+    expect(stayPerNight(t.budgetAccommodation!)).toBeLessThan(50);
+    expect(flightCost(t.budgetFlight!)).toBeGreaterThanOrEqual(250);
+    expect(flightCost(t.budgetFlight!)).toBeLessThan(300);
   });
 
   it("carries a group's head count", () => {
