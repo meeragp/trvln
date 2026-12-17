@@ -131,6 +131,22 @@ describe("routeSegments", () => {
   });
 });
 
+describe("skipping closed stops", () => {
+  it("numbers the day without them, and lets a closed lunch's alternative stand in", () => {
+    const data = makeItinerary();
+    data.days[0].periods[1].dining!.push({ name: "Moab Brewery", description: "Pub lunch.", isPrimary: false });
+    const stops = buildDayStops(data.days[0], 0, { skip: new Set(["d0-p1-dine0", "d0-p0-a0"]) });
+    expect(stops.map(s => s.name)).toEqual([
+      "Moab Diner", "Moab Brewery", "Arches scenic drive", "Sunset at Delicate Arch viewpoint", "Desert Bistro",
+    ]);
+    expect(stops.map(s => s.number)).toEqual([1, 2, 3, 4, 5]);
+  });
+  it("gives a closed meal with no alternative no stop", () => {
+    const stops = buildDayStops(makeItinerary().days[0], 0, { skip: new Set(["d0-p1-dine0"]) });
+    expect(stops.map(s => s.name)).not.toContain("Quesadilla Mobilla");
+  });
+});
+
 describe("splitFarStops", () => {
   const at = (lat: number, lng: number) => ({ coords: { lat, lng } });
   it("leaves the airport out of a Montréal day's cluster", () => {

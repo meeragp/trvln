@@ -231,24 +231,31 @@ describe("a holiday departure day (Montréal, Day 4)", () => {
   };
   const card = (id: string) => document.getElementById(id)!;
 
-  it("says the holiday hours once, as one banner, and nowhere else in prose", () => {
+  it("shows no intro sentence or hours banner, and no hours caveat in a card", () => {
     openDay4();
-    expect(screen.getAllByRole("note", { name: "Holiday hours" })).toHaveLength(1);
-    // The overview keeps its plan and drops the hours caveat the banner says.
-    expect(screen.getByText("Sleep in: nothing is planned before 10am.")).toBeInTheDocument();
-    // No card repeats it as a sentence or a callout: what the card shows is
-    // its chip (the note itself is only the chip's screen-reader detail).
+    expect(screen.queryByText(/Sleep in/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+    expect(screen.queryByText(/keep holiday hours/)).not.toBeInTheDocument();
+    // What the card shows is its chip (the note is only the chip's screen-reader detail).
     const market = card("stop-d3-p0-a1").cloneNode(true) as HTMLElement;
     market.querySelectorAll(".sr-only").forEach(el => el.remove());
     expect(market.textContent).not.toContain("many stalls close early");
     expect(market.textContent).not.toContain("reduced holiday hours");
   });
 
+  it("does not suggest a restaurant that is closed, and its alternative takes its place", () => {
+    openDay4();
+    expect(screen.queryByText("Patati Patata")).not.toBeInTheDocument();
+    const lunch = card("stop-d3-p1-dine1");
+    expect(within(lunch).getByText("Lunch")).toBeInTheDocument();
+    expect(within(lunch).getByRole("button", { name: "Stop 4, show on map" })).toBeInTheDocument();
+    expect(within(lunch).queryByText("Or")).not.toBeInTheDocument();
+  });
+
   it("puts a status chip on each stop the hours are about", () => {
     openDay4();
     expect(within(card("stop-d3-p0-dine0")).getByText("Open Jan 1")).toBeInTheDocument();
     expect(within(card("stop-d3-p0-a1")).getByText("Hours may change")).toBeInTheDocument();
-    expect(within(card("stop-d3-p1-dine0")).getByText("Closed")).toBeInTheDocument();
     expect(within(card("stop-d3-p0-a0")).queryByText(/Open|Closed|Hours may change/)).not.toBeInTheDocument();
   });
 

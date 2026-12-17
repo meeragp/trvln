@@ -42,6 +42,23 @@ export const primaryDiningIdx = (dining: { isPrimary?: boolean }[] | null | unde
   (dining ?? []).findIndex(d => d.isPrimary !== false);
 
 /**
+ * The meal the traveler goes to: the main pick, or, when it is skipped
+ * (closed at that hour), the first alternative that is not. -1 for none.
+ */
+export function mainDiningIdx(
+  dining: { isPrimary?: boolean }[] | null | undefined,
+  skipped: (i: number) => boolean = () => false,
+): number {
+  const list = dining ?? [];
+  const primary = list.findIndex((d, i) => d.isPrimary !== false && !skipped(i));
+  if (primary >= 0) return primary;
+  // Only stand in for a main pick that is there but skipped.
+  return primaryDiningIdx(list) >= 0 ? list.findIndex((_, i) => !skipped(i)) : -1;
+}
+
+/**
+ * @param skip Keys of stops not to suggest (closed when they are planned):
+ *   they get no number and no pin, and a skipped meal's alternative stands in.
  * @param replaced Keys of items the traveler swapped for something else in
  *   this session. Their name still shows, but their old coordinates belong to
  *   the place that was replaced, so they lose their pin.
@@ -50,19 +67,20 @@ export const primaryDiningIdx = (dining: { isPrimary?: boolean }[] | null | unde
 export function buildDayStops(
   day: ItineraryDay,
   dayIdx: number,
-  opts: { replaced?: ReadonlySet<string>; names?: Readonly<Record<string, string | undefined>> } = {},
+  opts: { replaced?: ReadonlySet<string>; names?: Readonly<Record<string, string | undefined>>; skip?: ReadonlySet<string> } = {},
 ): DayStop[] {
   const stops: Omit<DayStop, "number">[] = [];
   day.periods.forEach((period, p) => {
-    const acts = (period.activities ?? []).map((a, i): Omit<DayStop, "number"> => {
+    const acts = (period.activities ?? []).flatMap((a, i): Omit<DayStop, "number">[] => {
       const key = activityKey(dayIdx, p, i);
-      return {
+      if (opts.skip?.has(key)) return [];
+      return [{
         key, periodIdx: p, periodLabel: period.label, kind: "activity", itemIdx: i,
         name: opts.names?.[key] ?? a.name,
         coords: opts.replaced?.has(key) ? undefined : a.coords,
-      };
+      }];
     });
-    const mealIdx = primaryDiningIdx(period.dining);
+    const mealIdx = mainDiningIdx(period.dining, i => !!opts.skip?.has(diningKey(dayIdx, p, i)));
     const meal: Omit<DayStop, "number">[] = [];
     if (mealIdx >= 0) {
       const d = period.dining![mealIdx];

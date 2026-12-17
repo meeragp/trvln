@@ -79,8 +79,79 @@ export const HOLIDAY = /\b(holidays?|statutory|new year'?s?|christmas|boxing day
 
 /** A sentence about when a place is open. */
 export function isHoursText(text: string): boolean {
-  return HOURS_WORD.test(text) && !NOT_A_VENUE.test(text) &&
-    (TIME.test(text) || HOLIDAY.test(text) || /\b(daily|every day|hours|year-round|24\/7)\b/i.test(text));
+  return (HOURS_WORD.test(text) && !NOT_A_VENUE.test(text) &&
+    (TIME.test(text) || HOLIDAY.test(text) || MEAL_SERVICE.test(text) || /\b(daily|every day|hours|year-round|24\/7)\b/i.test(text))) ||
+    MEAL_ONLY.test(text);
+}
+
+// ── Open at the hour it is planned for ─────────────────────────────────────
+// A lunch pick that opens at 5 p.m. is closed for lunch, however good it is.
+
+const MEAL_SERVICE = /\b(for|at|during|over)\s+(breakfast|brunch|lunch|dinner)\b|\b(breakfast|brunch|lunch|dinner)\s+(service|hours)\b/i;
+const MEAL_ONLY = /\b(breakfast|brunch|lunch|dinner)\s+only\b|\bonly\s+(open\s+)?(for|serves?)\s+(breakfast|brunch|lunch|dinner)\b|\bno\s+(breakfast|brunch|lunch|dinner)(\s+service)?\b/i;
+
+/** When each meal and each part of the day happens, in minutes after midnight. */
+const MEAL_WINDOWS: Record<string, [number, number]> = {
+  morning: [8 * 60, 10 * 60 + 30],
+  afternoon: [12 * 60, 14 * 60],
+  evening: [18 * 60, 21 * 60],
+};
+const PERIOD_WINDOWS: Record<string, [number, number]> = {
+  morning: [9 * 60, 12 * 60],
+  afternoon: [12 * 60, 17 * 60],
+  evening: [17 * 60, 22 * 60],
+};
+const MEAL_OF: Record<string, RegExp> = {
+  morning: /\b(breakfast|brunch)\b/i,
+  afternoon: /\b(lunch|brunch)\b/i,
+  evening: /\b(dinner|supper)\b/i,
+};
+
+const CLOCK = String.raw`(\d{1,2}(?::\d{2})?\s?(?:a\.?m\.?|p\.?m\.?)|\d{1,2}:\d{2}|noon|midnight)`;
+const OPENS_AT = new RegExp(String.raw`\b(?:opens?|open\s+(?:only\s+)?from|doors\s+at|from)\s+(?:at\s+)?${CLOCK}`, "i");
+const CLOSES_AT = new RegExp(String.raw`\b(?:closes?|closing|until|till)\s+(?:at\s+)?${CLOCK}`, "i");
+const RANGE = new RegExp(String.raw`${CLOCK}\s?(?:–|-|to)\s?${CLOCK}`, "i");
+
+/** "5 p.m." → 1020; "17:30" → 1050; "noon" → 720. */
+export function clockMinutes(text: string): number | null {
+  const t = text.trim().toLowerCase();
+  if (t === "noon") return 12 * 60;
+  if (t === "midnight") return 24 * 60;
+  const m = t.match(/^(\d{1,2})(?::(\d{2}))?\s?(a\.?m\.?|p\.?m\.?)?$/);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const min = Number(m[2] ?? 0);
+  if (m[3]?.startsWith("p") && h < 12) h += 12;
+  if (m[3]?.startsWith("a") && h === 12) h = 0;
+  return h > 24 || min > 59 ? null : h * 60 + min;
+}
+
+/**
+ * Whether what a sentence says about a place's hours rules out the part of
+ * the day it is planned for: a meal it does not serve ("dinner only", "closed
+ * for lunch"), or opening after that meal or part of the day is over, or
+ * closing before it starts.
+ */
+export function closedAtHour(text: string, periodLabel: string, kind: "activity" | "dining"): boolean {
+  const part = periodLabel.toLowerCase();
+  const meal = MEAL_OF[part];
+  if (kind === "dining" && meal) {
+    const closedFor = text.match(/\b(?:closed|shut)\s+(?:for|at|during|over)\s+(breakfast|brunch|lunch|dinner)\b|\bno\s+(breakfast|brunch|lunch|dinner)\b/i);
+    if (closedFor && meal.test(closedFor[1] ?? closedFor[2])) return true;
+    const only = text.match(/\b(breakfast|brunch|lunch|dinner)\s+only\b|\bonly\s+(?:open\s+)?(?:for|serves?)\s+(breakfast|brunch|lunch|dinner)\b/i);
+    if (only && !meal.test(only[1] ?? only[2])) return true;
+  }
+  const window = (kind === "dining" ? MEAL_WINDOWS : PERIOD_WINDOWS)[part];
+  if (!window) return false;
+  const range = text.match(RANGE);
+  let open = range ? clockMinutes(range[1]) : null;
+  let close = range ? clockMinutes(range[2]) : null;
+  if (open === null) { const o = text.match(OPENS_AT); open = o ? clockMinutes(o[1]) : null; }
+  if (close === null) { const c = text.match(CLOSES_AT); close = c ? clockMinutes(c[1]) : null; }
+  if (open !== null && close !== null && close <= open) close += 24 * 60;
+  if (open !== null && open >= window[1]) return true;
+  if (close !== null && close <= window[0]) return true;
+  return false;
 }
 
 export interface Rating {
@@ -228,10 +299,6 @@ const HOLIDAY_DATES: [RegExp, string][] = [
   [/\bchristmas\b|\bdec(?:ember)?\.?\s+25\b/i, "Dec 25"],
   [/\bboxing\s+day\b|\bdec(?:ember)?\.?\s+26\b/i, "Dec 26"],
 ];
-const HOLIDAY_NAMES: Record<string, string> = {
-  "Dec 31": "New Year's Eve", "Jan 1": "New Year's Day", "Dec 24": "Christmas Eve",
-  "Dec 25": "Christmas Day", "Dec 26": "Boxing Day",
-};
 
 /** The calendar date a holiday mention names ("New Year's Day" → "Jan 1"). */
 export function holidayDate(text: string): string | undefined {
@@ -268,7 +335,7 @@ function clauseAbout(text: string, name: string): string {
 }
 
 export interface DayBanner {
-  id: AssumptionGroupId | "hours";
+  id: AssumptionGroupId;
   label: string;
   items: string[];
 }
@@ -276,6 +343,8 @@ export interface DayBanner {
 export interface DayStopRef {
   /** Route key (activityKey / diningKey): how the card and the map name it. */
   key: string;
+  kind: "activity" | "dining";
+  periodLabel: string;
   name: string;
   description: string;
 }
@@ -289,27 +358,28 @@ export interface DayNotesView {
   stopNotes: Map<string, string[]>;
   /** An opening-hours status per stop, by route key. */
   chips: Map<string, HoursChip>;
-  /** The day's overview, without what the hours banner already says. */
-  overview?: string;
+  /** Stops not to suggest, by route key: closed that day, or at the hour
+   *  they are planned for. */
+  closed: Set<string>;
 }
 
 export function dayStopRefs(day: ItineraryDay, dayIdx: number): (DayStopRef & { noteKey: string })[] {
   const refs: (DayStopRef & { noteKey: string })[] = [];
   (day.periods ?? []).forEach((period, p) => {
     (period.activities ?? []).forEach((a, i) => refs.push({
-      key: activityKey(dayIdx, p, i), noteKey: activityNoteKey(dayIdx, p, i), name: a.name, description: a.description ?? "",
+      key: activityKey(dayIdx, p, i), kind: "activity", periodLabel: period.label, noteKey: activityNoteKey(dayIdx, p, i), name: a.name, description: a.description ?? "",
     }));
     (period.dining ?? []).forEach((o, i) => refs.push({
-      key: diningKey(dayIdx, p, i), noteKey: diningNoteKey(dayIdx, p, i), name: o.name, description: o.description ?? "",
+      key: diningKey(dayIdx, p, i), kind: "dining", periodLabel: period.label, noteKey: diningNoteKey(dayIdx, p, i), name: o.name, description: o.description ?? "",
     }));
   });
   return refs;
 }
 
 /**
- * Sort one day's notes for display. An opening-hours warning reaches the page
- * once: as the day's one hours banner, and as a status chip on each stop it is
- * about — never again in the overview, a part of the day, or a card's foot.
+ * Sort one day's notes for display. An opening-hours note is shown only as a
+ * status chip on the stop it is about — never as a banner, in a part of the
+ * day, or at a card's foot — and a stop it says is closed then is not shown.
  *
  * @param dateLabel The day's calendar date ("Jan 1"), when the trip has fixed
  *   dates. Without it, a holiday the notes name supplies the date.
@@ -375,26 +445,16 @@ export function organizeDayNotes(
     if (own && status && (holiday || status !== "open")) chips.set(ref.key, chipFor(status, own, dateLabel));
   }
 
-  const banners: DayBanner[] = [];
-  const hoursItems = groupAssumptions(hoursNotes).flatMap(g => g.items);
-  if (hoursItems.length) {
-    banners.push({ id: "hours", label: holiday ? "Holiday hours" : "Opening hours", items: hoursItems });
-  } else if (holiday && chips.size > 0) {
-    const name = (dateLabel && HOLIDAY_NAMES[dateLabel]) ?? "It's a holiday";
-    banners.push({
-      id: "hours",
-      label: "Holiday hours",
-      items: [`${name}: some places keep shorter hours or close. Each stop below shows whether it's open.`],
-    });
-  }
-  for (const g of groupAssumptions(otherDayNotes)) banners.push({ id: g.id, label: g.label, items: g.items });
-
-  let overview = day.overview;
-  if (overview && banners.some(b => b.id === "hours")) {
-    overview = splitSentences(overview).filter(s => !isHoursText(s)).join(" ") || undefined;
+  // Closed that day, or at the hour it is planned for: not a suggestion.
+  const closed = new Set<string>();
+  for (const ref of refs) {
+    if (chips.get(ref.key)?.status === "closed") closed.add(ref.key);
+    const said = [...(stopHours.get(ref.key) ?? []), fromDescription.get(ref.key) ?? ""];
+    if (said.some(t => t && closedAtHour(t, ref.periodLabel, ref.kind))) closed.add(ref.key);
   }
 
-  return { banners, periodNotes, stopNotes, chips, overview };
+  const banners: DayBanner[] = groupAssumptions(otherDayNotes).map(g => ({ id: g.id, label: g.label, items: g.items }));
+  return { banners, periodNotes, stopNotes, chips, closed };
 }
 
 // ── Which parts of the day get a section ───────────────────────────────────
@@ -419,16 +479,17 @@ export interface DaySection {
  * the day worth a heading: it closes the section before it (or opens the
  * next, when it comes first). The visit order is unchanged.
  */
-export function daySections(day: ItineraryDay): DaySection[] {
+export function daySections(day: ItineraryDay, dayIdx = 0, skip: ReadonlySet<string> = new Set()): DaySection[] {
   const sections: DaySection[] = [];
   let carried: { items: SectionItem[]; notePeriods: number[] } | null = null;
 
   (day.periods ?? []).forEach((period, p) => {
-    const acts: SectionItem[] = (period.activities ?? []).map((_, i) => ({ kind: "activity", periodIdx: p, itemIdx: i }));
-    const meal: SectionItem[] = period.dining?.length ? [{ kind: "dining", periodIdx: p }] : [];
+    const shown = (period.activities ?? []).map((a, i) => ({ a, i })).filter(({ i }) => !skip.has(activityKey(dayIdx, p, i)));
+    const acts: SectionItem[] = shown.map(({ i }) => ({ kind: "activity", periodIdx: p, itemIdx: i }));
+    const meal: SectionItem[] = (period.dining ?? []).some((_, i) => !skip.has(diningKey(dayIdx, p, i)))
+      ? [{ kind: "dining", periodIdx: p }] : [];
     const items = mealComesFirst(period.label) ? [...meal, ...acts] : [...acts, ...meal];
-    const departureOnly = meal.length === 0 && acts.length > 0 &&
-      (period.activities ?? []).every(a => stopRole(a) === "departure");
+    const departureOnly = meal.length === 0 && acts.length > 0 && shown.every(({ a }) => stopRole(a) === "departure");
 
     if (items.length === 0 || departureOnly) {
       const prev = sections[sections.length - 1];

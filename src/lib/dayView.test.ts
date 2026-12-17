@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  applicableMeta, daySections, descriptionFacts, hoursStatus, isHoursText, organizeDayNotes, stopRole,
+  applicableMeta, closedAtHour, daySections, descriptionFacts, hoursStatus, isHoursText, organizeDayNotes, stopRole,
 } from "./dayView";
 import { organizeAssumptions } from "./assumptions";
 import { makeMontreal } from "@/test/fixtures/montreal";
@@ -91,35 +91,32 @@ describe("organizeDayNotes on a holiday departure day", () => {
   const d = 3;
   const view = organizeDayNotes(data.days[d], d, organizeAssumptions(data));
 
-  it("says the holiday hours once, as one banner", () => {
-    const hours = view.banners.filter(b => b.id === "hours");
-    expect(hours).toHaveLength(1);
-    expect(hours[0].label).toBe("Holiday hours");
-    // Nothing about hours left anywhere else on the day.
+  it("shows hours only as chips: no banner, and nowhere else on the day", () => {
+    expect(view.banners).toEqual([]);
     expect([...view.periodNotes.values()].flat().some(isHoursText)).toBe(false);
     expect([...view.stopNotes.values()].flat().some(isHoursText)).toBe(false);
-    expect(view.overview).toBe("Sleep in: nothing is planned before 10am.");
   });
 
   it("puts a status chip on each stop the hours are about", () => {
     expect(view.chips.get("d3-p0-dine0")).toMatchObject({ status: "open", label: "Open Jan 1" });
     expect(view.chips.get("d3-p0-a1")).toMatchObject({ status: "changed", label: "Hours may change" });
-    expect(view.chips.get("d3-p1-dine0")).toMatchObject({ status: "closed", label: "Closed" });
     expect(view.chips.has("d3-p0-a0")).toBe(false);
+  });
+
+  it("does not suggest a place that is closed that day", () => {
+    expect([...view.closed]).toEqual(["d3-p1-dine0"]);
+  });
+
+  it("does not suggest a lunch that opens for dinner", () => {
+    const late = makeMontreal();
+    late.summary.assumptions = ["Day 4: Schwartz's Deli opens at 5 p.m. on New Year's Day."];
+    const v = organizeDayNotes(late.days[d], d, organizeAssumptions(late));
+    expect(v.closed.has("d3-p1-dine1")).toBe(true);
   });
 
   it("uses the trip's own date when it has one", () => {
     const dated = organizeDayNotes(data.days[d], d, organizeAssumptions(data), { dateLabel: "Jan 1" });
     expect(dated.chips.get("d3-p0-dine0")?.label).toBe("Open Jan 1");
-  });
-
-  it("gives a holiday banner even when only the stops mention the holiday", () => {
-    const quiet = makeMontreal();
-    quiet.summary.assumptions = [];
-    const v = organizeDayNotes(quiet.days[d], d, organizeAssumptions(quiet));
-    expect(v.banners.map(b => b.label)).toEqual(["Holiday hours"]);
-    expect(v.banners[0].items[0]).toMatch(/^New Year's Day:/);
-    expect(v.chips.get("d3-p0-dine0")?.status).toBe("open");
   });
 
   it("leaves a day without hours notes as it was", () => {
@@ -128,8 +125,25 @@ describe("organizeDayNotes on a holiday departure day", () => {
     const v = organizeDayNotes(moab.days[0], 0, organizeAssumptions(moab));
     expect(v.banners).toEqual([]);
     expect(v.chips.size).toBe(0);
+    expect(v.closed.size).toBe(0);
     expect(v.stopNotes.get("d0-p1-a0")).toHaveLength(1);
-    expect(v.overview).toBe(moab.days[0].overview);
+  });
+});
+
+describe("closedAtHour", () => {
+  it.each([
+    ["Opens at 5 p.m.", "Afternoon", "dining", true],
+    ["Open 11:30 a.m.–3 p.m.", "Afternoon", "dining", false],
+    ["Open 5 p.m.–11 p.m.", "Evening", "dining", false],
+    ["Dinner only.", "Afternoon", "dining", true],
+    ["Dinner only.", "Evening", "dining", false],
+    ["Closed for lunch on Mondays.", "Afternoon", "dining", true],
+    ["Open 7 a.m.–2 p.m.", "Evening", "dining", true],
+    ["Opens at 1 p.m.", "Afternoon", "activity", false],
+    ["Opens at 6 p.m.", "Afternoon", "activity", true],
+    ["Open 24 hours, including New Year's Day.", "Morning", "dining", false],
+  ] as const)("%s in the %s (%s) → %s", (text, period, kind, closed) => {
+    expect(closedAtHour(text, period, kind)).toBe(closed);
   });
 });
 
@@ -153,6 +167,14 @@ describe("daySections", () => {
 
   it("keeps all three parts of an ordinary day", () => {
     expect(daySections(makeItinerary().days[0]).map(s => s.label)).toEqual(["Morning", "Afternoon", "Evening"]);
+  });
+
+  it("leaves out a closed stop, and a part of the day that is then empty", () => {
+    const day = makeItinerary().days[0];
+    const skip = new Set(["d0-p1-a0", "d0-p1-dine0"]);
+    expect(daySections(day, 0, skip).map(s => s.label)).toEqual(["Morning", "Evening"]);
+    const lunchOnly = new Set(["d0-p1-dine0"]);
+    expect(daySections(day, 0, lunchOnly)[1].items).toEqual([{ kind: "activity", periodIdx: 1, itemIdx: 0 }]);
   });
 
   it("opens the next part with a morning flight", () => {

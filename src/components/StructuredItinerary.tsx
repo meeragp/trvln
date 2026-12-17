@@ -18,7 +18,7 @@ import {
   priceOnly, splitSentences, withoutDayLabel, withoutLogistics,
 } from "@/lib/assumptions";
 import {
-  activityKey, diningKey, buildDayStops, describeLeg, periodTone, primaryDiningIdx,
+  activityKey, diningKey, buildDayStops, describeLeg, mainDiningIdx, periodTone,
   type DayStop,
 } from "@/lib/dayRoute";
 import {
@@ -473,15 +473,6 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     return { replacedKeys: replaced, nameOverrides: names };
   }, [feedbacks]);
 
-  const dayStops = useMemo(
-    () => (activeDay && !activeDay.locked
-      ? buildDayStops(activeDay, activeDayIdx, { replaced: replacedKeys, names: nameOverrides })
-      : []),
-    [activeDay, activeDayIdx, replacedKeys, nameOverrides],
-  );
-  const stopByKey = useMemo(() => new Map(dayStops.map(s => [s.key, s])), [dayStops]);
-  const pinnedCount = dayStops.filter(s => s.coords).length;
-
   // The day's calendar date, when the trip is on fixed dates: "Jan 1".
   const dayDateLabel = useMemo(() => {
     const start = tripPreferences?.startDate;
@@ -497,7 +488,25 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     () => (activeDay && !activeDay.locked ? organizeDayNotes(activeDay, activeDayIdx, notes, { dateLabel: dayDateLabel }) : null),
     [activeDay, activeDayIdx, notes, dayDateLabel],
   );
-  const sections = useMemo(() => (activeDay && !activeDay.locked ? daySections(activeDay) : []), [activeDay]);
+  // Closed when they are planned for: not shown, numbered or pinned. A stop
+  // swapped through feedback is a different place, and stays.
+  const skipKeys = useMemo(
+    () => new Set([...(dayNotes?.closed ?? [])].filter(k => !replacedKeys.has(k))),
+    [dayNotes, replacedKeys],
+  );
+  const sections = useMemo(
+    () => (activeDay && !activeDay.locked ? daySections(activeDay, activeDayIdx, skipKeys) : []),
+    [activeDay, activeDayIdx, skipKeys],
+  );
+  const dayStops = useMemo(
+    () => (activeDay && !activeDay.locked
+      ? buildDayStops(activeDay, activeDayIdx, { replaced: replacedKeys, names: nameOverrides, skip: skipKeys })
+      : []),
+    [activeDay, activeDayIdx, replacedKeys, nameOverrides, skipKeys],
+  );
+  const stopByKey = useMemo(() => new Map(dayStops.map(s => [s.key, s])), [dayStops]);
+  const pinnedCount = dayStops.filter(s => s.coords).length;
+
   const currentSectionIdx = sections.some(s => s.periodIdx === currentPeriodIdx) ? currentPeriodIdx : sections[0]?.periodIdx;
 
   // A pin was tapped: show its card.
@@ -789,16 +798,19 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
   const renderMeal = (dayIdx: number, periodIdx: number) => {
     const period = data.days[dayIdx].periods[periodIdx];
     if (!period.dining || period.dining.length === 0) return null;
-    const primary = primaryDiningIdx(period.dining);
+    const skipped = (i: number) => skipKeys.has(diningKey(dayIdx, periodIdx, i));
+    const main = mainDiningIdx(period.dining, skipped);
+    const firstShown = period.dining.findIndex((_, i) => !skipped(i));
     return (
       <div className="space-y-2">
         {period.dining.map((dining, i) => {
+          if (skipped(i)) return null;
           const key = diningKey(dayIdx, periodIdx, i);
           const fb = getFeedback(key);
-          const isMain = i === primary || (primary < 0 && i === 0);
+          const isMain = i === main || (main < 0 && i === firstShown);
           return renderCard({
             key,
-            stop: i === primary ? stopByKey.get(key) : undefined,
+            stop: i === main ? stopByKey.get(key) : undefined,
             eyebrow: isMain ? (MEAL_LABELS[period.label] ?? 'Dining') : undefined,
             option: !isMain,
             name: dining.name,
@@ -1067,9 +1079,6 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
               <p className="text-sm text-muted-foreground">
                 {[activeDay.location, activeDay.transitNote].filter(Boolean).join(' · ')}
               </p>
-              {(dayNotes ? dayNotes.overview : activeDay.overview) && (
-                <p className="text-sm text-foreground/80 leading-relaxed">{dayNotes ? dayNotes.overview : activeDay.overview}</p>
-              )}
               {dayNotes && dayNotes.banners.length > 0 && (
                 <div className="pt-1.5">
                   <DayBanners banners={dayNotes.banners} />
@@ -1196,7 +1205,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                     const p = item.periodIdx;
                     const stop = item.kind === 'activity'
                       ? stopByKey.get(activityKey(activeDayIdx, p, item.itemIdx))
-                      : stopByKey.get(diningKey(activeDayIdx, p, primaryDiningIdx(activeDay.periods[p].dining)));
+                      : stopByKey.get(diningKey(activeDayIdx, p, mainDiningIdx(activeDay.periods[p].dining, i => skipKeys.has(diningKey(activeDayIdx, p, i)))));
                     return (
                       <Fragment key={item.kind === 'activity' ? `p${p}-a${item.itemIdx}` : `p${p}-dining`}>
                         {stop && renderLeg(stop)}

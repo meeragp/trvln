@@ -86,6 +86,13 @@ export const makeMontreal = (): ItineraryData => {
                 priceRange: "C$12–C$20/person",
                 isPrimary: true,
               },
+              {
+                name: "Schwartz's Deli",
+                coords: { lat: 45.5161, lng: -73.5776 },
+                description: "Smoked-meat sandwiches on rye at the Main's century-old counter.",
+                priceRange: "C$15–C$25/person",
+                isPrimary: false,
+              },
             ],
           },
           {
