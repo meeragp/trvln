@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import type { ItineraryVariant } from "@/pages/Index";
 import { TripPhoto } from "@/components/TripPhoto";
 import { momentsFor, variantCover, variantPlace } from "@/lib/tripPictures";
-import { FindingOptionCard, PassOptionButton, type PassAction } from "@/components/TripOptionControls";
+import { AddOptionButton, FindingOptionCard, PassOptionButton, type PassAction } from "@/components/TripOptionControls";
 
 interface ItinerarySwitcherProps {
   variants: ItineraryVariant[];
@@ -21,6 +21,8 @@ interface ItinerarySwitcherProps {
   replacing?: Record<string, boolean>;
   // New options being found, each shown as a placeholder card.
   adding?: number;
+  // Asking for one more: a small + at the end of the row. Left out at the cap.
+  onAdd?: (ask: string) => void;
   // A short note under a card, by variant id ("★ Your pick").
   marks?: Record<string, string>;
 }
@@ -37,6 +39,7 @@ export function ItinerarySwitcher({
   onPass,
   replacing = {},
   adding = 0,
+  onAdd,
   marks,
 }: ItinerarySwitcherProps) {
   // The cards sit in one row that scrolls sideways: keep the open trip's
@@ -51,9 +54,13 @@ export function ItinerarySwitcher({
 
   // On a wider screen three cards fit across. Past three, each is a little
   // narrower so the next one peeks in, and arrows scroll the row for anyone
-  // without a trackpad.
+  // without a trackpad. The + ends the row, so three cards leave room for it.
   const count = variants.length + adding;
-  const cardWidth = count > 3 ? "w-[72%] md:w-[30%]" : "w-[72%] md:w-[calc((100%-1.25rem)/3)]";
+  const cardWidth = count > 3
+    ? "w-[72%] md:w-[30%]"
+    : onAdd
+      ? "w-[72%] md:w-[calc((100%-3*0.625rem-1.75rem)/3)]"
+      : "w-[72%] md:w-[calc((100%-1.25rem)/3)]";
   const [canScroll, setCanScroll] = useState({ left: false, right: false });
   const measure = useCallback(() => {
     const row = rowRef.current;
@@ -89,7 +96,7 @@ export function ItinerarySwitcher({
         <ChevronRight className="h-4 w-4" />
       </button>
     )}
-    <div ref={rowRef} onScroll={measure} className="flex gap-2.5 overflow-x-auto p-px pb-1 snap-x" style={{ scrollbarWidth: 'none' }}>
+    <div ref={rowRef} onScroll={measure} className="group/options flex gap-2.5 overflow-x-auto p-px pb-1 snap-x" style={{ scrollbarWidth: 'none' }}>
       {variants.map((variant, index) => {
         if (replacing[variant.id]) return <FindingOptionCard key={variant.id} label="Finding a new option…" className={cardWidth} />;
         const isActive = !noneActive && index === activeIndex;
@@ -155,6 +162,7 @@ export function ItinerarySwitcher({
         );
       })}
       {Array.from({ length: adding }, (_, i) => <FindingOptionCard key={`adding-${i}`} className={cardWidth} />)}
+      {onAdd && <AddOptionButton onAdd={onAdd} className="shrink-0 self-center" />}
     </div>
     </div>
   );

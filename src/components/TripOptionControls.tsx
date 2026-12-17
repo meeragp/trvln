@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Loader2, X } from "lucide-react";
+import { Loader2, Plus, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -116,12 +116,13 @@ export function PassOptionButton({ name, unbuilt, canRemove, onPass, className }
 
 interface AddOptionProps {
   onAdd: (ask: string) => void;
-  // What opens it: a link in the sentence above the options.
+  // What opens it.
   children: ReactNode;
+  align?: "start" | "end";
 }
 
 /** Asks for one more option, optionally saying what kind. */
-export function AddOption({ onAdd, children }: AddOptionProps) {
+export function AddOption({ onAdd, children, align = "start" }: AddOptionProps) {
   const [open, setOpen] = useState(false);
   const [ask, setAsk] = useState("");
   const submit = () => {
@@ -132,7 +133,7 @@ export function AddOption({ onAdd, children }: AddOptionProps) {
   return (
     <Popover open={open} onOpenChange={o => { setOpen(o); if (!o) setAsk(""); }}>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent align="start" collisionPadding={16} className={POPOVER}>
+      <PopoverContent align={align} collisionPadding={16} className={POPOVER}>
         <form className="flex gap-2" onSubmit={e => { e.preventDefault(); submit(); }}>
           <Input
             autoFocus
@@ -147,6 +148,32 @@ export function AddOption({ onAdd, children }: AddOptionProps) {
         </form>
       </PopoverContent>
     </Popover>
+  );
+}
+
+/**
+ * The small + after the last option, for one more. Like the cards' ✕, with a
+ * mouse it shows only while the options are hovered (the row is
+ * group/options); on a touch screen it's always there.
+ */
+export function AddOptionButton({ onAdd, className }: { onAdd: (ask: string) => void; className?: string }) {
+  return (
+    <AddOption onAdd={onAdd} align="end">
+      <button
+        type="button"
+        aria-label="Add another option"
+        title="Add another option"
+        className={cn(
+          "flex h-11 w-7 items-center justify-center transition-opacity",
+          "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/options:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100",
+          className,
+        )}
+      >
+        <span className="flex h-7 w-7 items-center justify-center rounded-full border border-input bg-card text-foreground transition-colors hover:border-foreground">
+          <Plus className="h-3.5 w-3.5" />
+        </span>
+      </button>
+    </AddOption>
   );
 }
 
