@@ -32,7 +32,7 @@ import { applyTripPictures, buildPicturesRequest, coverKey, coverOption, fetchTr
 import type { Json } from "@/integrations/supabase/types";
 import { tripWish, inspirationItems, withItemPlaces } from "@/lib/tripPrompt";
 import { TripWish } from "@/components/TripWish";
-import { AddOption, type PassAction } from "@/components/TripOptionControls";
+import type { PassAction } from "@/components/TripOptionControls";
 import { addPassed, currentOptions, MAX_OPTIONS, passedFrom, uniqueOptionId, withoutOption } from "@/lib/tripOptions";
 import {
   changedFields, fillFromReading, mergeReadings, readingTargets, syncNotePlaces,
@@ -2085,11 +2085,6 @@ const Index = () => {
   // Asking for another option, from the sentence above the options.
   const canAddOption = itineraries.length + addingOptions < MAX_OPTIONS;
   const inlineLink = "font-medium text-primary underline underline-offset-4 hover:text-foreground transition-colors";
-  const addOptionLink = (label: string) => (
-    <AddOption onAdd={ask => { void handleAddOption(ask); }}>
-      <button type="button" className={inlineLink}>{label}</button>
-    </AddOption>
-  );
 
   // First name for the personalized greeting
   const firstName = firstNameOf(user);
@@ -2219,7 +2214,7 @@ const Index = () => {
                         {itineraries.length} ways to do this trip
                       </h1>
                       <p className="mt-0.5 text-sm text-muted-foreground">
-                        Pick one to see its plan,{canAddOption ? " " : " or "}
+                        Pick one to see its plan, or{" "}
                         <button
                           onClick={() => setComparing(c => !c)}
                           aria-pressed={comparing}
@@ -2227,7 +2222,6 @@ const Index = () => {
                         >
                           {comparing ? "go back to one trip" : "compare them side by side"}
                         </button>
-                        {canAddOption && <>, or {addOptionLink("add another")}</>}
                       </p>
                     </div>
                     {comparing && tripActions}
@@ -2242,10 +2236,8 @@ const Index = () => {
                   onPass={(i, action, reason) => { void handlePassOption(i, action, reason); }}
                   replacing={replacingOptions}
                   adding={addingOptions}
+                  onAdd={canAddOption ? ask => { void handleAddOption(ask); } : undefined}
                 />
-                {itineraries.length === 1 && canAddOption && (
-                  <p className="text-sm">{addOptionLink("Add another option")}</p>
-                )}
               </div>
             )}
 

@@ -5,7 +5,6 @@ import { applyTripPictures, buildPicturesRequest } from "@/lib/tripPictures";
 import { StructuredItinerary } from "@/components/StructuredItinerary";
 import { ItinerarySwitcher } from "@/components/ItinerarySwitcher";
 import { TripCompare } from "@/components/TripCompare";
-import { AddOption } from "@/components/TripOptionControls";
 import type { ItineraryVariant } from "@/pages/Index";
 import type { PlacePhoto } from "@/types/itinerary";
 
@@ -202,13 +201,50 @@ describe("trip chooser", () => {
     expect(screen.getAllByRole("status").map(s => s.textContent)).toEqual(["Finding a new option…", "Finding another option…"]);
   });
 
-  it("adds an option, with what they'd like in it", () => {
+  it("adds an option from the + after the last card, with what they'd like in it", () => {
     const onAdd = vi.fn();
-    render(<AddOption onAdd={onAdd}><button>add another</button></AddOption>);
-    fireEvent.click(screen.getByRole("button", { name: "add another" }));
+    render(
+      <ItinerarySwitcher
+        variants={[variant("a", "Desert", pictured()), variant("b", "Coast"), variant("c", "Glaciers")]}
+        activeIndex={0}
+        onSelect={vi.fn()}
+        loadingVariants={{}}
+        onPass={vi.fn()}
+        onAdd={onAdd}
+      />,
+    );
+    // One + beside the last card (tablet up), one ending the row (phone); CSS shows one.
+    const pluses = screen.getAllByRole("button", { name: "Add another option" });
+    expect(pluses).toHaveLength(2);
+    const lastCard = screen.getByRole("button", { name: /Glaciers/, pressed: false }).parentElement!;
+    expect(lastCard).toContainElement(pluses[0]);
+    fireEvent.click(pluses[0]);
     fireEvent.change(screen.getByRole("textbox", { name: "Anything in particular?" }), { target: { value: "somewhere warm " } });
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     expect(onAdd).toHaveBeenCalledWith("somewhere warm");
+  });
+
+  it("puts the + after the option being found, and leaves it out at the cap", () => {
+    const { rerender } = render(
+      <ItinerarySwitcher
+        variants={[variant("a", "Desert", pictured()), variant("b", "Coast")]}
+        activeIndex={0}
+        onSelect={vi.fn()}
+        loadingVariants={{}}
+        adding={1}
+        onAdd={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("status")).toContainElement(screen.getAllByRole("button", { name: "Add another option" })[0]);
+    rerender(
+      <ItinerarySwitcher
+        variants={[variant("a", "Desert", pictured()), variant("b", "Coast")]}
+        activeIndex={0}
+        onSelect={vi.fn()}
+        loadingVariants={{}}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Add another option" })).not.toBeInTheDocument();
   });
 
   it("gives a shared trip's viewer no way to pass on or add options", () => {
@@ -221,6 +257,7 @@ describe("trip chooser", () => {
       />,
     );
     expect(screen.queryByRole("button", { name: /^Not feeling/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add another option" })).not.toBeInTheDocument();
   });
 });
 
