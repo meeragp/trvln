@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { makeItinerary } from "@/test/fixtures/itinerary";
 import { mergeEditedItinerary, buildEditableItinerary } from "@/lib/itineraryEdit";
 import {
-  applyTripPictures, buildPicturesRequest, coverPhoto, dayPictureFor, momentsFor, needsPictures,
+  applyTripPictures, buildPicturesRequest, coverPhoto, dayPictureFor, momentsFor, momentTarget, needsPictures,
   photoSrc, readPicturesResponse, type PicturesResponse,
   coverKey, coverOption, needsCover, variantCover, PICTURES_VERSION,
 } from "@/lib/tripPictures";
@@ -99,6 +99,36 @@ describe("trip pictures", () => {
     expect(sent.pictures).toBeUndefined();
     const merged = mergeEditedItinerary(JSON.stringify(sent), data);
     expect(merged?.pictures).toEqual(data.pictures);
+  });
+
+  it("names each day's meals apart from its stops", () => {
+    const request = buildPicturesRequest(makeItinerary());
+    expect(request.days[0].meals).toEqual(["Moab Diner", "Quesadilla Mobilla", "Desert Bistro"]);
+    expect(request.days[0].stops).not.toContain("Moab Diner");
+  });
+
+  it("keeps where a moment is planned only when the answer gives a day", () => {
+    const read = readPicturesResponse({
+      moments: [
+        { title: "Sunrise", dayNumber: 2, stop: "Mesa Arch sunrise" },
+        { title: "Stars", stop: "Stargazing at Dead Horse Point" },
+        { title: "Odd", dayNumber: "2" },
+      ],
+      days: [],
+    });
+    expect(read?.moments.map(m => [m.dayNumber, m.stop])).toEqual([[2, "Mesa Arch sunrise"], [undefined, undefined], [undefined, undefined]]);
+  });
+
+  it("links a moment to its day and stop, a meal included", () => {
+    const data = makeItinerary();
+    expect(momentTarget(data, { title: "Sunrise", dayNumber: 2, stop: "mesa arch sunrise" })).toEqual({ dayIdx: 1, stopKey: "d1-p0-a0" });
+    expect(momentTarget(data, { title: "Dinner", dayNumber: 1, stop: "Desert Bistro" })).toEqual({ dayIdx: 0, stopKey: "d0-p2-dine0" });
+    // The day as a whole, or a stop an edit has since removed: the day.
+    expect(momentTarget(data, { title: "Day two", dayNumber: 2 })).toEqual({ dayIdx: 1 });
+    expect(momentTarget(data, { title: "Gone", dayNumber: 2, stop: "Fiery Furnace" })).toEqual({ dayIdx: 1 });
+    // No day, or a day the trip no longer has: nowhere to go.
+    expect(momentTarget(data, { title: "Unplaced" })).toBeNull();
+    expect(momentTarget(data, { title: "Day nine", dayNumber: 9 })).toBeNull();
   });
 
   it("loads a photo through the place-photo function by its name", () => {

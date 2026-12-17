@@ -7,6 +7,7 @@
 // and day titles it was made for, so a trip is looked up once, and again only
 // when an edit changes those.
 
+import { activityKey, diningKey } from "@/lib/dayRoute";
 import type { DayPicture, ItineraryData, ItineraryDay, PlacePhoto, TravelMode, TripMoment, TripPictures } from "@/types/itinerary";
 
 const MAX_MOMENTS = 5;
@@ -16,8 +17,9 @@ const MAX_MOMENTS = 5;
 // attraction whatever its name, and moments and days at one place get
 // different photos of it. 3: that search again finds a sight Google names in
 // another language ("Valley of the Moon"), once the first search showed the
-// name is a real place.
-export const PICTURES_VERSION = 3;
+// name is a real place. 4: each moment says which day and stop it is, and a
+// highlight no day contains is dropped.
+export const PICTURES_VERSION = 4;
 
 // Pictures made the current way, or nothing.
 const currentPictures = (data: ItineraryData | undefined): TripPictures | undefined =>
@@ -27,7 +29,7 @@ const MAX_STOPS = 10;
 export type PicturesRequest = {
   destination: string;
   highlights: string[];
-  days: { dayNumber: number; title: string; location: string; transitNote?: string; overview?: string; stops: string[] }[];
+  days: { dayNumber: number; title: string; location: string; transitNote?: string; overview?: string; stops: string[]; meals?: string[] }[];
   near?: { lat: number; lng: number };
 };
 
@@ -78,6 +80,32 @@ export function needsPictures(data: ItineraryData | undefined): boolean {
   return days.some(d => !dayPictureFor(data, d));
 }
 
+// How a stop is named to the pictures lookup, and so how a moment's stop
+// comes back.
+const stopLabel = (stop: { name?: string; mapQuery?: string }) =>
+  (stop.mapQuery || stop.name || "").trim().slice(0, 200);
+
+/** Where the trip plans a moment: the day's index and, when the moment is one
+ *  stop on it, that stop's key (lib/dayRoute.ts). Null when the moment has no
+ *  day, or an edit has since removed it. */
+export function momentTarget(data: ItineraryData, moment: TripMoment): { dayIdx: number; stopKey?: string } | null {
+  if (moment.dayNumber === undefined) return null;
+  const dayIdx = (data.days ?? []).findIndex(d => d.dayNumber === moment.dayNumber);
+  const day = data.days?.[dayIdx];
+  if (!day) return null;
+  const wanted = moment.stop?.trim().toLowerCase();
+  if (!wanted) return { dayIdx };
+  const same = (s: { name?: string; mapQuery?: string }) =>
+    stopLabel(s).toLowerCase() === wanted || (s.name ?? "").trim().toLowerCase() === wanted;
+  for (const [p, period] of (day.periods ?? []).entries()) {
+    const a = (period.activities ?? []).findIndex(same);
+    if (a >= 0) return { dayIdx, stopKey: activityKey(dayIdx, p, a) };
+    const o = (period.dining ?? []).findIndex(same);
+    if (o >= 0) return { dayIdx, stopKey: diningKey(dayIdx, p, o) };
+  }
+  return { dayIdx };
+}
+
 const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b);
   return s[Math.floor(s.length / 2)];
@@ -87,11 +115,16 @@ export function buildPicturesRequest(data: ItineraryData): PicturesRequest {
   const points: { lat: number; lng: number }[] = [];
   const days = picturable(data).slice(0, 30).map(d => {
     const stops: string[] = [];
+    const meals: string[] = [];
     for (const period of d.periods ?? []) {
       for (const a of period.activities ?? []) {
         if (a.coords) points.push(a.coords);
-        const stop = (a.mapQuery || a.name || "").trim();
-        if (stop && !stops.includes(stop)) stops.push(stop.slice(0, 200));
+        const stop = stopLabel(a);
+        if (stop && !stops.includes(stop)) stops.push(stop);
+      }
+      for (const o of period.dining ?? []) {
+        const meal = stopLabel(o);
+        if (meal && !meals.includes(meal)) meals.push(meal);
       }
     }
     return {
@@ -101,6 +134,7 @@ export function buildPicturesRequest(data: ItineraryData): PicturesRequest {
       ...(d.transitNote ? { transitNote: d.transitNote.slice(0, 400) } : {}),
       ...(d.overview ? { overview: d.overview.slice(0, 800) } : {}),
       stops: stops.slice(0, MAX_STOPS),
+      ...(meals.length ? { meals: meals.slice(0, MAX_STOPS) } : {}),
     };
   });
   return {
@@ -150,7 +184,16 @@ export function readPicturesResponse(body: unknown): PicturesResponse | null {
     if (!m || typeof m !== "object") return [];
     const r = m as Record<string, unknown>;
     const title = str(r.title);
-    return title ? [{ title, effort: str(r.effort), photo: isPhoto(r.photo) ? r.photo : null }] : [];
+    if (!title) return [];
+    const dayNumber = typeof r.dayNumber === "number" && Number.isInteger(r.dayNumber) ? r.dayNumber : undefined;
+    const stop = dayNumber !== undefined ? str(r.stop) : undefined;
+    return [{
+      title,
+      effort: str(r.effort),
+      photo: isPhoto(r.photo) ? r.photo : null,
+      ...(dayNumber !== undefined ? { dayNumber } : {}),
+      ...(stop ? { stop } : {}),
+    }];
   });
   const days = b.days.flatMap((d): PicturesResponse["days"] => {
     if (!d || typeof d !== "object") return [];
