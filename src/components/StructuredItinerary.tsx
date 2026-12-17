@@ -11,7 +11,7 @@ import { TripMoments } from "./TripMoments";
 import { TripPhoto } from "./TripPhoto";
 import { DayArt } from "./DayArt";
 import { dayPictureFor, momentsFor } from "@/lib/tripPictures";
-import { adultsFor, buildStayLinks, isVacationRental, hotelPages, monthStart, perRoomFor, stayCardUrl, stayDates } from "@/lib/stayLinks";
+import { adultsFor, buildStayLinks, isVacationRental, hotelPages, monthStart, perRoomFor, stayCardUrl, stayDates, dayDates } from "@/lib/stayLinks";
 import { partySize } from "@/lib/party";
 import {
   activityNoteKey, diningNoteKey, organizeAssumptions, periodNoteKey,
@@ -190,6 +190,9 @@ const shortDate = (iso: string) => {
   return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 };
 
+const dayCardDate = (d: Date) => d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+const dayHeadingDate = (d: Date) => d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+
 export function StructuredItinerary({ data, rawItinerary, tripPreferences, editButton, editPanel, onUnlockRequest, lockedLabel, lockedNote, renderStopFooter, readOnly, stayPagesLoading }: Props) {
   const [activeTab, setActiveTab] = useState<Tab>('overview');
   const [activeDayIdx, setActiveDayIdx] = useState(0);
@@ -231,6 +234,15 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     return { stayDatesByLocation: stayDates(data.accommodation, start), exampleDates: !!start };
   }, [data.accommodation, hasFormDates, recommendedDates, tripPreferences?.dateFlexibility, tripPreferences?.targetMonth,
       tripPreferences?.startDate, tripPreferences?.endDate, tripPreferences?.flexibleDays]);
+  // A trip planned on exact dates shows each day's date. Flexible days (± a
+  // few) mean the start isn't settled, so those trips keep day numbers only.
+  const datesByDay = useMemo(
+    () => hasFormDates && !tripPreferences?.flexibleDays
+      ? dayDates(data.days, tripPreferences?.startDate, tripPreferences?.endDate)
+      : data.days.map(() => undefined),
+    [data.days, hasFormDates, tripPreferences?.flexibleDays, tripPreferences?.startDate, tripPreferences?.endDate],
+  );
+  const activeDayDate = datesByDay[activeDayIdx];
   const firstStay = stayDatesByLocation.find(Boolean);
   const lastStay = [...stayDatesByLocation].reverse().find(Boolean);
   const stayAdults = adultsFor(tripPreferences?.travelers, tripPreferences?.groupSize);
@@ -1025,6 +1037,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                   <span className="flex flex-col gap-0.5 px-2.5 pb-2.5 pt-2">
                     <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
                       Day {day.dayNumber}
+                      {datesByDay[i] && ` · ${dayCardDate(datesByDay[i]!)}`}
                       {day.locked && <Lock className="h-3 w-3" aria-label="Locked" />}
                     </span>
                     <span className="text-[13px] font-medium leading-snug text-foreground line-clamp-2">{day.title}</span>
@@ -1042,7 +1055,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             <div className="space-y-1.5">
               <h3 className="text-2xl font-display text-foreground leading-tight">{activeDay.title}</h3>
               <p className="text-sm text-muted-foreground">
-                {[activeDay.location, activeDay.transitNote].filter(Boolean).join(' · ')}
+                {[activeDayDate && dayHeadingDate(activeDayDate), activeDay.location, activeDay.transitNote].filter(Boolean).join(' · ')}
               </p>
               {activeDay.overview && (
                 <p className="text-sm text-foreground/80 leading-relaxed">{activeDay.overview}</p>

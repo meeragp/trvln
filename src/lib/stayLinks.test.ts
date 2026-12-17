@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adultsFor, buildStayLinks, hotelPages, isVacationRental, monthStart, perRoomFor, stayCardUrl, stayDates } from "./stayLinks";
+import { adultsFor, buildStayLinks, hotelPages, isVacationRental, monthStart, perRoomFor, stayCardUrl, stayDates, dayDates } from "./stayLinks";
 
 describe("isVacationRental", () => {
   it("recognises rental types and leaves hotels alone", () => {
@@ -83,6 +83,29 @@ describe("stayDates", () => {
 
   it("gives no dates without a start date", () => {
     expect(stayDates([{ nights: 3 }], undefined)).toEqual([undefined]);
+  });
+});
+
+describe("dayDates", () => {
+  const local = (d: Date | undefined) => d && `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+
+  it("dates each day from the trip start", () => {
+    const days = [{ dayNumber: 1 }, { dayNumber: 2 }, { dayNumber: 3 }];
+    expect(dayDates(days, "2027-07-30T12:00:00", "2027-08-01T12:00:00").map(local))
+      .toEqual(["2027-7-30", "2027-7-31", "2027-8-1"]);
+  });
+
+  it("reads a bare date as a calendar date, not UTC midnight", () => {
+    expect(dayDates([{ dayNumber: 1 }], "2027-07-15").map(local)).toEqual(["2027-7-15"]);
+  });
+
+  it("leaves undated the days that fall after the trip's end", () => {
+    const days = [{ dayNumber: 1 }, { dayNumber: 2 }, { dayNumber: 3 }];
+    expect(dayDates(days, "2027-07-15", "2027-07-16").map(local)).toEqual(["2027-7-15", "2027-7-16", undefined]);
+  });
+
+  it("gives no dates without a start date", () => {
+    expect(dayDates([{ dayNumber: 1 }], undefined)).toEqual([undefined]);
   });
 });
 

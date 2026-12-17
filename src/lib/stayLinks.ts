@@ -55,7 +55,12 @@ const isoDate = (d: Date) =>
 
 function toDate(value: Date | string | undefined): Date | null {
   if (!value) return null;
-  const d = value instanceof Date ? new Date(value.getTime()) : new Date(value);
+  // A bare "2027-07-15" is a calendar date; new Date() would read it as UTC
+  // midnight, the day before anywhere west of Greenwich.
+  const plain = typeof value === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value) : null;
+  const d = value instanceof Date ? new Date(value.getTime())
+    : plain ? new Date(Number(plain[1]), Number(plain[2]) - 1, Number(plain[3]))
+    : new Date(value);
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
@@ -117,6 +122,28 @@ export function stayDates(
     if (nights === 0) return undefined;
     if (end && checkout.getTime() > end.getTime() + 24 * 60 * 60 * 1000) return undefined;
     return { checkin: isoDate(checkin), checkout: isoDate(checkout) };
+  });
+}
+
+// Each day's own date on a trip planned on fixed dates: day 1 is the start
+// date. Days that would fall after the trip's end get none — the plan no
+// longer lines up with the dates, and a wrong date is worse than none.
+export function dayDates(
+  days: Pick<{ dayNumber: number }, "dayNumber">[],
+  startDate: Date | string | undefined,
+  endDate?: Date | string | undefined,
+): (Date | undefined)[] {
+  const start = toDate(startDate);
+  if (!start) return days.map(() => undefined);
+  start.setHours(0, 0, 0, 0);
+  const end = toDate(endDate);
+  if (end) end.setHours(0, 0, 0, 0);
+  return days.map(day => {
+    if (!Number.isFinite(day.dayNumber) || day.dayNumber < 1) return undefined;
+    const date = new Date(start);
+    date.setDate(start.getDate() + Math.round(day.dayNumber) - 1);
+    if (end && date.getTime() > end.getTime()) return undefined;
+    return date;
   });
 }
 
