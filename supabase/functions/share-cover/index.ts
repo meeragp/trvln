@@ -3,6 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { supabaseFeedbackStore } from "../_shared/feedbackStore.ts";
 import { isShareToken } from "../_shared/shareLink.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
+import { pickPhoto } from "../_shared/placePhotos.ts";
 
 // The cover photo of a feedback link, from Google Places.
 //
@@ -33,7 +34,8 @@ async function lookupPhoto(placeId: string, apiKey: string, costs: CostTracker) 
   });
   costs.addGooglePlaces("share_cover_details", 1);
   if (!details.ok) return null;
-  const photo = (await details.json())?.photos?.[0];
+  // The same photo of the place the trip shows: a landscape one first.
+  const photo = pickPhoto((await details.json())?.photos) as { name?: unknown; authorAttributions?: unknown } | null;
   if (typeof photo?.name !== "string") return null;
 
   const media = await fetch(

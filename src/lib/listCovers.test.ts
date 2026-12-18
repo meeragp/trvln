@@ -20,6 +20,7 @@ describe("list covers", () => {
       .toEqual({ id: "t1", name: "Mezcal & Markets", tagline: "Slow days of food", place: "Oaxaca, Mexico" });
     expect(listCoverOption(trip("t2", "Oaxaca, Mexico"))?.name).toBe("Oaxaca, Mexico");
     expect(listCoverOption(trip("t3", " "))).toBeNull();
+    expect(listCoverOption({ ...trip("t4", "Whistler, Canada"), when: "Aug 2027" })?.when).toBe("Aug 2027");
   });
 
   it("keeps found photos in this browser, in batches of six, and not misses", async () => {
