@@ -30,7 +30,7 @@ export function TripSummaryCard({ data, departureCity, startDate, endDate, durat
     cities: data.summary.destination
       ? data.summary.destination.split(/\s*(?:,|&|\band\b|\/)\s*/).map(c => c.trim()).filter(Boolean)
       : [],
-    budget: (data.budget?.perPerson ? totalLabel(data.summary.totalBudget, true, null) : data.summary.totalBudget) || null,
+    budget: totalLabel(data.summary.totalBudget, data.budget?.perPerson, null) || null,
     duration: data.summary.duration || (durationDays ? `${durationDays} days` : null),
     highlights: (data.summary.highlights ?? []).slice(0, 4),
   };

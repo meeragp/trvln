@@ -29,7 +29,7 @@ import { toast } from "@/hooks/use-toast";
 import type { ItineraryData, PlacePhoto } from "@/types/itinerary";
 import { parseStructuredItinerary, stripPlanningSection, buildEditableItinerary, mergeEditedItinerary } from "@/lib/itineraryEdit";
 import { applyStayPages, fetchStayPages, staysToLookUp, type FoundStayPages } from "@/lib/stayPagesLookup";
-import { applyTripPictures, buildPicturesRequest, coverKey, coverOption, fetchTripCovers, fetchTripPictures, needsCover, needsPictures } from "@/lib/tripPictures";
+import { applyTripPictures, buildPicturesRequest, coverKey, coverOption, fetchTripCovers, fetchTripPictures, needsCover, needsPictures, tripMonth } from "@/lib/tripPictures";
 import type { Json } from "@/integrations/supabase/types";
 import { tripWish, inspirationItems, withItemPlaces } from "@/lib/tripPrompt";
 import { TripWish } from "@/components/TripWish";
@@ -1513,7 +1513,7 @@ const Index = () => {
     const asked = (v: ItineraryVariant) => `${v.id}\u0000${coverKey(v)}`;
     const pending = itineraries.filter(v => needsCover(v) && !coversAskedRef.current.has(asked(v)));
     const options = pending
-      .map(v => coverOption(v, preferences.cities[0] ?? ''))
+      .map(v => coverOption(v, preferences.cities[0] ?? '', tripMonth(preferences.startDate, preferences.endDate, preferences.targetMonth)))
       .filter((o): o is NonNullable<typeof o> => !!o);
     if (options.length === 0) return;
     const keyById = new Map(pending.map(v => [v.id, coverKey(v)]));
@@ -1529,7 +1529,7 @@ const Index = () => {
         return { ...it, cover: { for: key, photo: found.get(it.id) ?? null } };
       }));
     })();
-  }, [itineraries, preferences.cities, getHeaders]);
+  }, [itineraries, preferences.cities, preferences.startDate, preferences.endDate, preferences.targetMonth, getHeaders]);
 
   // What can be shared: the theme on screen once it's written out and not
   // still going, and the whole trip once any theme is.

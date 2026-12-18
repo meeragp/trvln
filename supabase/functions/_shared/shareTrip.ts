@@ -36,6 +36,25 @@ function findShareableVariant(variants: unknown, variantId: string): { index: nu
   return { index, variant, itinerary };
 }
 
+/**
+ * A place the trip itself pictures: its first highlight's photo, else its
+ * first day's (the pictures the app looks up for a written trip). They show
+ * what the plan does on its dates, so they look like the trip's season: a
+ * summer trip to Whistler is a lake or a gondola, not the ski runs a search
+ * for "Whistler" shows first.
+ */
+export function tripCoverPlace(itinerary: unknown): string | null {
+  const pictures = isObj(itinerary) && isObj(itinerary.pictures) ? itinerary.pictures : null;
+  if (!pictures) return null;
+  for (const list of [pictures.moments, pictures.days]) {
+    for (const entry of Array.isArray(list) ? list : []) {
+      const placeId = isObj(entry) && isObj(entry.photo) ? entry.photo.placeId : undefined;
+      if (typeof placeId === "string" && placeId) return placeId;
+    }
+  }
+  return null;
+}
+
 export const latestPublished = (versions: TripVersionRow[]): TripVersionRow | null =>
   [...versions].reverse().find(v => v.status === "published" || v.status === "locked") ?? null;
 
@@ -111,10 +130,13 @@ export async function handleShareTrip(
   }
 
   const organizerName = cleanDisplayName(input.organizerName);
+  // The cover: a place from the trip's own pictures (the first option's, on
+  // a whole-trip link), else a search for where it goes.
+  const ownCover = tripCoverPlace(shared[0].current.itinerary) ?? tripCoverPlace(shared[0].itinerary);
   let link = await store.getLiveLink(trip.id, input.variantId);
   if (!link) {
-    let coverPlaceId: string | null = null;
-    if (deps.findCoverPlace) {
+    let coverPlaceId: string | null = ownCover;
+    if (!coverPlaceId && deps.findCoverPlace) {
       // A whole-trip link is headed by where the trip goes, not one option's take on it.
       const { title } = tripHeadline(trip.title, trip.preferences, wholeTrip ? null : shared[0].current.itinerary);
       coverPlaceId = await deps.findCoverPlace(title).catch(() => null);
@@ -138,9 +160,16 @@ export async function handleShareTrip(
         ? { scope: "trip", variant_ids: shared.map(s => s.variantId) }
         : { variant_id: input.variantId },
     });
-  } else if (organizerName && organizerName !== link.organizer_name) {
-    await store.updateLink(link.id, { organizer_name: organizerName });
-    link = { ...link, organizer_name: organizerName };
+  } else {
+    // Sharing again also moves an older link onto the trip's own picture,
+    // so a link made from a search (or before the pictures landed) follows.
+    const patch: { organizer_name?: string; cover_place_id?: string } = {};
+    if (organizerName && organizerName !== link.organizer_name) patch.organizer_name = organizerName;
+    if (ownCover && ownCover !== link.cover_place_id) patch.cover_place_id = ownCover;
+    if (Object.keys(patch).length) {
+      await store.updateLink(link.id, patch);
+      link = { ...link, ...patch };
+    }
   }
 
   // Ids minted here come back, so the browser adopts them and its next edit

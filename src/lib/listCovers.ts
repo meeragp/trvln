@@ -49,6 +49,7 @@ export function listCoverOption(trip: TripSummary): CoverOption | null {
     name: (theme?.name || place).slice(0, 200),
     ...(theme?.tagline ? { tagline: theme.tagline.slice(0, 400) } : {}),
     place: place.slice(0, 200),
+    ...(trip.when?.trim() ? { when: trip.when.trim().slice(0, 80) } : {}),
   };
 }
 

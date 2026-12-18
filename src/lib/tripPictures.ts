@@ -246,9 +246,12 @@ type CoverVariant = {
 
 /** What a cover is found from: the option's name and tagline. A cover is
  *  kept only for the option it was found for, so one that landed on another
- *  trip's option of the same id (ids repeat across trips) is not shown. */
+ *  trip's option of the same id (ids repeat across trips) is not shown.
+ *  "when" marks covers found knowing the trip's month: ones found before
+ *  could show the wrong season (ski runs on a summer trip), so they no
+ *  longer count, and a written trip shows its own highlights instead. */
 export const coverKey = (variant: { name: string; tagline?: string }): string =>
-  JSON.stringify([variant.name, variant.tagline ?? ""]);
+  JSON.stringify([variant.name, variant.tagline ?? "", "when"]);
 
 const ownCover = (variant: CoverVariant) =>
   variant.cover && variant.cover.for === coverKey(variant) ? variant.cover : undefined;
@@ -267,11 +270,25 @@ export function needsCover(variant: CoverVariant): boolean {
   return !ownCover(variant)?.photo && !coverPhoto(variant.structuredData) && !!variant.name;
 }
 
-export type CoverOption = { id: string; name: string; tagline?: string; place: string };
+export type CoverOption = { id: string; name: string; tagline?: string; place: string; when?: string };
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** The trip's month, for picking a cover that looks like its season:
+ *  "August", "August–September", or the month the traveler typed. */
+export function tripMonth(startDate?: Date | null, endDate?: Date | null, targetMonth?: string): string | undefined {
+  const valid = (d?: Date | null): d is Date => d instanceof Date && !Number.isNaN(d.getTime());
+  if (valid(startDate)) {
+    const from = MONTHS[startDate.getMonth()];
+    const to = valid(endDate) ? MONTHS[endDate.getMonth()] : from;
+    return to === from ? from : `${from}–${to}`;
+  }
+  return targetMonth?.trim() ? targetMonth.trim().slice(0, 80) : undefined;
+}
 
 /** What to ask trip-covers about an option, or null without a place. The
  *  place is the option's own, else the trip's destination. */
-export function coverOption(variant: CoverVariant, destination: string): CoverOption | null {
+export function coverOption(variant: CoverVariant, destination: string, when?: string): CoverOption | null {
   const place = (variantPlace(variant) || destination).trim();
   if (!place || !variant.name) return null;
   return {
@@ -279,6 +296,7 @@ export function coverOption(variant: CoverVariant, destination: string): CoverOp
     name: variant.name.slice(0, 200),
     ...(variant.tagline ? { tagline: variant.tagline.slice(0, 400) } : {}),
     place: place.slice(0, 200),
+    ...(when ? { when: when.slice(0, 80) } : {}),
   };
 }
 

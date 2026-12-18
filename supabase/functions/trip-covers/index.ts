@@ -20,6 +20,7 @@ const RequestSchema = z.object({
     name: z.string().min(1).max(200),
     tagline: z.string().max(400).optional(),
     place: z.string().min(1).max(200),
+    when: z.string().max(80).optional(),
   })).min(1).max(MAX_OPTIONS),
   near: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).optional(),
 });

@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- these tests poke at untyped JSON payloads */
 import { deepStrictEqual as assertEquals, ok as assert, strictEqual } from "node:assert/strict";
-import { handleShareTrip } from "./shareTrip.ts";
+import { handleShareTrip, tripCoverPlace } from "./shareTrip.ts";
 import { isShareToken } from "./shareLink.ts";
 import { isStopId, listStops } from "./stopIds.ts";
 import { fixtureTrip, memoryFeedbackStore } from "./testing/memoryFeedbackStore.ts";
@@ -88,4 +88,46 @@ Deno.test("a cover lookup failure doesn't stop the share", async () => {
   const res = await handleShareTrip({ store, findCoverPlace: () => Promise.reject(new Error("down")) }, ORGANIZER, share());
   strictEqual(res.status, 200);
   strictEqual(store.links[0].cover_place_id, null);
+});
+
+// A trip whose "slow" option has its pictures looked up: a summer trip's
+// highlight, as add-trip-pictures saves it.
+const picturedTrip = () => {
+  const trip = fixtureTrip();
+  const variants = trip.variants as any[];
+  variants[0].structuredData.pictures = {
+    version: 4,
+    forHighlights: [],
+    moments: [{ title: "Swim at Lost Lake", photo: null }, { title: "Peak 2 Peak", photo: { name: "places/p2p/photos/x", placeId: "place-p2p", attributions: [] } }],
+    days: [{ dayNumber: 1, for: "Day 1", photo: { name: "places/day1/photos/y", placeId: "place-day1", attributions: [] } }],
+  };
+  return trip;
+};
+
+Deno.test("tripCoverPlace: the first highlight with a photo, else the first day's", () => {
+  strictEqual(tripCoverPlace({ pictures: { moments: [{ photo: { placeId: "m" } }], days: [{ photo: { placeId: "d" } }] } }), "m");
+  strictEqual(tripCoverPlace({ pictures: { moments: [{ photo: null }], days: [{ photo: { placeId: "d" } }] } }), "d");
+  strictEqual(tripCoverPlace({ pictures: { moments: [], days: [] } }), null);
+  strictEqual(tripCoverPlace({}), null);
+});
+
+Deno.test("the cover is a place the trip pictures, not a search for the destination", async () => {
+  const store = memoryFeedbackStore([picturedTrip()]);
+  let searched = false;
+  const res = await handleShareTrip({ store, findCoverPlace: async () => { searched = true; return "place-lisbon"; } }, ORGANIZER, share());
+  strictEqual(res.status, 200);
+  strictEqual(store.links[0].cover_place_id, "place-p2p");
+  strictEqual(searched, false);
+});
+
+Deno.test("sharing again moves a searched cover onto the trip's own picture", async () => {
+  const store = memoryFeedbackStore([fixtureTrip()]);
+  await handleShareTrip({ store, findCoverPlace: async () => "place-lisbon" }, ORGANIZER, share());
+  strictEqual(store.links[0].cover_place_id, "place-lisbon");
+  // The pictures land on the saved trip and on the shared version.
+  const pictured = (picturedTrip().variants as any[])[0].structuredData.pictures;
+  (store.trips[0].variants as any[])[0].structuredData.pictures = pictured;
+  (store.versions[0].itinerary as any).pictures = pictured;
+  await handleShareTrip({ store }, ORGANIZER, share());
+  strictEqual(store.links[0].cover_place_id, "place-p2p");
 });

@@ -38,10 +38,25 @@ describe("StructuredItinerary design", () => {
     expect(screen.getByText(/Warm, dry days around 75°F \(24°C\)/)).toBeInTheDocument();
   });
 
-  it("says how many people the budget and its total are for", () => {
+  it("splits an older whole-party budget into each person's share", () => {
     render(<StructuredItinerary data={makeItinerary()} tripPreferences={{ travelers: "friends", groupSize: 6 }} />);
     expect(screen.getByText(/Estimated for 6 people: each line is the cost for everyone/)).toBeInTheDocument();
-    expect(screen.getByText("Total").textContent).toBe("Total for 6 people");
+    expect(screen.getByText("Total").textContent).toBe("Total per person");
+    expect(screen.getByText("≈ $230–$350")).toBeInTheDocument();
+    expect(screen.getByText("$1,400–$2,100 for all 6")).toBeInTheDocument();
+    expect(screen.getByText(/≈ \$230–\$350 per person/)).toBeInTheDocument();
+  });
+
+  it("gives a total in two currencies and parts as one share in dollars", () => {
+    const data = makeItinerary();
+    data.budget.total = "C$4,150–$6,050 plus $2,000–$2,800 flights";
+    data.summary.totalBudget = data.budget.total;
+    data.budget.items = [{ category: "Accommodation", range: "C$2,000–C$3,000" }];
+    render(<StructuredItinerary data={data} tripPreferences={{ travelers: "friends", groupSize: 4 }} />);
+    expect(screen.getByText("≈ $1,250–$1,790")).toBeInTheDocument();
+    expect(screen.getByText("≈ $4,990–$7,160 for all 4")).toBeInTheDocument();
+    expect(screen.getByText("≈ $1,440–$2,160")).toBeInTheDocument();
+    expect(screen.queryByText(/C\$/)).toBeNull();
   });
 
   it("shows a per-person budget per person, with the group's total beside it", () => {
@@ -53,6 +68,14 @@ describe("StructuredItinerary design", () => {
     expect(screen.getByText("≈ $8,400–$12,600 for all 6")).toBeInTheDocument();
     expect(screen.getByText(/\$1,400–\$2,100 per person/)).toBeInTheDocument();
     expect(screen.queryByText(/each line is the cost for everyone/)).toBeNull();
+  });
+
+  it("leaves out Before you go when every note is on a day", () => {
+    const data = makeItinerary();
+    data.summary.assumptions = ["Day 1: Arrive and check in early, since the timed-entry slot starts at 4 PM."];
+    render(<StructuredItinerary data={data} />);
+    expect(screen.queryByText("Before you go")).toBeNull();
+    expect(screen.queryByText(/on the days they apply to/)).toBeNull();
   });
 
   it("says nothing about head count when who is going is unknown", () => {

@@ -13,7 +13,7 @@ import { DayArt } from "./DayArt";
 import { dayPictureFor, momentTarget, momentsFor } from "@/lib/tripPictures";
 import { adultsFor, buildStayLinks, isVacationRental, hotelPages, monthStart, perRoomFor, stayCardUrl, stayDates, dayDates } from "@/lib/stayLinks";
 import { partySize } from "@/lib/party";
-import { partyTotal, totalLabel } from "@/lib/budgetTotals";
+import { budgetTotals, inDollars, totalLabel } from "@/lib/budgetTotals";
 import {
   activityNoteKey, diningNoteKey, organizeAssumptions,
   priceOnly, splitSentences, withoutDayLabel, withoutLogistics,
@@ -332,11 +332,12 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
   const stayPerRoom = perRoomFor(tripPreferences?.travelers, tripPreferences?.groupSize);
   // Who the budget is for. A trip planned now prices every line per person,
   // with the party's total worked out beside the total; an older trip priced
-  // the whole party. Null when who is going was never said.
+  // the whole party, and its total is split to say each person's share.
+  // Null when who is going was never said.
   const headCount = partySize(tripPreferences?.travelers, tripPreferences?.groupSize);
   const perPerson = !!data.budget.perPerson;
   const forWhom = headCount === null ? null : `for ${headCount} ${headCount === 1 ? 'person' : 'people'}`;
-  const groupTotal = partyTotal(data.budget.total, perPerson, headCount);
+  const totals = budgetTotals(data.budget.total, perPerson, headCount);
 
   // Flights and stays have their own sections on the Bookings tab; the
   // checklist keeps only what they don't cover.
@@ -971,26 +972,28 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
               {data.budget.items.map((item, i) => (
                 <div key={i} className="flex items-baseline justify-between gap-4 py-2 border-b border-border/40">
                   <dt className="text-muted-foreground">{item.category}</dt>
-                  <dd className="text-foreground whitespace-nowrap">{item.range}</dd>
+                  <dd className="text-foreground whitespace-nowrap">{inDollars(item.range)}</dd>
                 </div>
               ))}
               <div className="flex items-baseline justify-between gap-4 pt-2 font-semibold text-foreground">
                 <dt>
-                  Total{perPerson
+                  Total{totals.each
                     ? <span className="font-normal text-muted-foreground"> per person</span>
                     : forWhom && <span className="font-normal text-muted-foreground"> {forWhom}</span>}
                 </dt>
-                <dd className="whitespace-nowrap">{data.budget.total}</dd>
+                <dd className="whitespace-nowrap">{totals.each ?? data.budget.total}</dd>
               </div>
-              {groupTotal && (
-                <p className="pt-1 text-right text-xs text-muted-foreground">{groupTotal}</p>
+              {totals.party && (
+                <p className="pt-1 text-right text-xs text-muted-foreground">{totals.party}</p>
               )}
             </dl>
           </div>
 
           {/* Assumptions: trip-wide ones grouped here; ones about a single
               stop or day sit on that day, linked from the foot of the card. */}
-          {(assumptionGroups.length > 0 || notes.placedDays.length > 0) && (
+          {/* Only with notes of its own: links to the days alone made an
+              empty box, and each day shows its notes anyway. */}
+          {assumptionGroups.length > 0 && (
             <div className="bg-warning-soft border border-warning/30 rounded-xl p-4 space-y-4">
               <div className="flex items-center gap-2">
                 <Info className="w-3.5 h-3.5 text-warning" />
@@ -1013,7 +1016,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
               ))}
               {notes.placedDays.length > 0 && (
                 <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-warning">
-                  <span>{assumptionGroups.length > 0 ? 'More notes' : 'Notes'} are on the days they apply to:</span>
+                  <span>More notes are on the days they apply to:</span>
                   {notes.placedDays.map(d => (
                     <button
                       key={d}
