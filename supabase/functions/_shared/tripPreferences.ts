@@ -28,10 +28,10 @@ export const PreferencesSchema = z.object({
   durationFlexibility: z.string().max(50).default('1-week'),
   durationDays: z.number().min(1).max(90).default(7),
   noFlight: z.boolean().default(false),
-  departureCity: z.string().max(100).default(''),
+  departureCity: z.string().max(100).default('').transform(departureOf),
   // Where the rest of the party flies from, when not everyone leaves from
   // departureCity. Empty for a trip with one starting point.
-  extraDepartures: z.array(z.string().max(100)).max(8).default([]),
+  extraDepartures: z.array(z.string().max(100).transform(departureOf)).max(8).default([]),
   flightDirectness: z.string().max(50).default('short-layover'),
   atmosphere: z.array(z.string().max(50)).max(10).default([]),
   adventureLevel: z.string().max(50).default('active'),
@@ -89,12 +89,23 @@ export const flightBudgetText = (flightBudget: string, set: boolean): string =>
     ? `${flightBudget} round trip, per person`
     : "Not set by the traveler. Look for good-value fares; never quote a flight budget.";
 
+// The airport picker once stored the San Francisco Bay Area as SFB, which is
+// Orlando Sanford's code: research and fares would have flown from Florida.
+// Mirrors LEGACY_VALUES in src/components/AirportSelector.tsx.
+const LEGACY_DEPARTURES: Record<string, string> = { SFB: "San Francisco Bay Area (SFO, OAK, SJC)" };
+
+/** A departure as the planner should read it: an old picker code made current. */
+export function departureOf(raw?: string | null): string {
+  const d = typeof raw === "string" ? raw.trim() : "";
+  return LEGACY_DEPARTURES[d.toUpperCase()] ?? d;
+}
+
 /** Every airport the party leaves from: the main one first, blanks and
  *  repeats dropped. */
 export function originsOf(departureCity?: string | null, extraDepartures?: readonly string[] | null): string[] {
   const out: string[] = [];
   for (const raw of [departureCity ?? "", ...(extraDepartures ?? [])]) {
-    const d = typeof raw === "string" ? raw.trim() : "";
+    const d = departureOf(raw);
     if (d && !out.some((o) => o.toLowerCase() === d.toLowerCase())) out.push(d);
   }
   return out;

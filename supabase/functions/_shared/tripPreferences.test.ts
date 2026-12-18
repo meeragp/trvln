@@ -47,3 +47,11 @@ Deno.test("the trip says where everyone flies from, unless there is no flight", 
   assert(trip.originsNotes.length > 0);
   assertEquals(describeTrip(prefs({ departureCity: "Boston", extraDepartures: ["Chicago"], noFlight: true })).originsNotes, "");
 });
+
+Deno.test("the picker's old Bay Area code is read as the Bay Area, not Orlando Sanford", () => {
+  const bay = "San Francisco Bay Area (SFO, OAK, SJC)";
+  const p = prefs({ departureCity: "SFB", extraDepartures: ["sfb", "JFK"] });
+  assertEquals(p.departureCity, bay);
+  assertEquals(describeTrip(p).origins, [bay, "JFK"]);
+  assertEquals(prefs({ departureCity: "HOU" }).departureCity, "HOU");
+});

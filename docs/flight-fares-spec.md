@@ -1,54 +1,63 @@
 # Live flight fares (SerpApi → Google Flights)
 
-Status: sketch. `supabase/functions/_shared/flightFares.ts` and its tests exist. Nothing calls them yet.
+Status: wired into `generate-itinerary`. Live fares are used only when the `SERPAPI_API_KEY` edge function secret is set. Without it, plans are written exactly as before.
+
+Code: `supabase/functions/_shared/flightFares.ts` (tests next to it).
 
 ## Why
 
-Flight options in a plan are written by the model from a Perplexity search (`research.ts`, the `flights` query). The airline and route are usually right. The price and the departure time are the model's reading of web pages, not fares anyone can buy. The options already link to Google Flights, so reading Google Flights directly puts in the plan the same fares the traveler finds when they click through.
+Without live fares, the model writes flight options from a Perplexity search. The airline and route are usually right, but the price and the departure time are its reading of web pages, not fares anyone can buy. The options link to Google Flights, so reading Google Flights directly means the plan shows the fares the traveler finds when they click through.
 
 ## Flow
 
 ```
-research (Perplexity, as today; still names the gateway airports)
+research (Perplexity, as before; still names the gateway airports)
    │
-pass 1: emit_trip_plan  ── + gatewayAirports { arrive: ["PDL"], leave: ["PDL"] }
+pass 1: emit_trip_plan ── + gateways { arrive: ["PDL"], leave: ["PDL"], month: "March 2027" }
    │
-   ├── day writers ───────────────────────────────────────────────┐
-   ├── fares: one SerpApi search per origin (≤4), 8s timeout ──┐   │
-   │                                                          ▼   │
-   ├── details "overview" part: writes flights.context only;      │
-   │     flights.options = pickFlightOptions(...)                 │
-   ├── details "costs" part: Flights budget line from LIVE FARES  │
-   ▼                                                              ▼
-tail (buildFullTail)                                          days
+   ├── startFares: fareWindow → [calendar per origin] → search per origin ──┐
+   ├── day writers                                                          │
+   ├── details: overview, bookings (unchanged)                              │
+   ├── details: costs ── waits ≤10s more for fares; Flights line from them ◄┤
+   ▼                                                                        │
+buildFullTail ── applyLiveFares: options, dates, recommendedDates, links ◄──┘
 ```
 
-1. **Gateway airports.** Add `gatewayAirports` to `TRIP_PLAN_TOOL`: the IATA codes the trip flies into for day 1 and home from after the last day. Pass 1 already decides where day 1 begins, and the flights research already asks which airports serve the destination. This is one short field, so pass 1 isn't slowed.
-2. **Search.** Once the plan is in, call `fareSearchParams` with `{ origin, arriveAt, leaveFrom, startDate, endDate }` for each entry of `origins`, then `fetchFares`. These calls run alongside the day writers and stay off the critical path. A Google Flights answer takes a few seconds; the days take far longer.
-3. **Overview part.** Before it starts, wait for the fares with `settleBy(…, now + 8s)`. When the fares are in, the prompt gets `faresForPrompt(...)` and tells the model to write `flights.context` only. `flights.options` is then set in code from `pickFlightOptions` (cheapest, fastest, Google's top pick, or nonstop first when `flightDirectness === "nonstop"`). The model never retypes a price.
-4. **Costs part.** This part already waits for the stays, so by then the fares are done. It gets the same block, so the Flights budget line is a real range.
-5. **Fallback.** Nothing changes from today when any of these hold: no `SERPAPI_API_KEY`, `noFlight`, a target month instead of exact dates, past dates, no gateway airport, or a search that fails or is late. Several origins with only some answered: live options for those, research for the rest.
+1. **Gateway airports.** Pass 1 names the IATA codes the trip flies into for day 1 and home from after the last day. When the traveler gave no exact dates, it also names the month and year it planned for.
+2. **Dates** (`fareWindow`, then `pickDates`):
+   | Traveler chose | Searched |
+   |---|---|
+   | Exact dates | Those dates. With ± days, day 1 stays fixed and the return follows the plan's length |
+   | Around a date | The cheapest departure from 3 days before to 3 days after, for the plan's length |
+   | A month ("March", "late March", "May – June") | The cheapest departure in the next such month, for the plan's length |
+   | Anytime, or a month that isn't readable ("Summer") | The same, in the month pass 1 chose |
+   | Weekend / long weekend | As above, starting on a Friday / Thursday or Friday |
 
-## Decisions in the sketch
+   For a range, the price calendar (`google_flights_calendar`) gives one price per departure date for each origin. The cheapest date for the whole party wins: every origin's fare is added up, counting only dates every origin has a price for. On a tie, the date nearest the planned start wins. If no calendar comes back, the trip starts on the allowed date nearest the planned start.
+3. **Fares.** One `google_flights` search per origin (up to 4) on those dates, `adults=1` so prices are per person like the budget. Stops aren't filtered; a nonstop preference ranks the nonstop first. Options: cheapest, fastest and Google's top pick, 3 for one origin, 2 each for two, 1 each for more. A trip into one city and home from another uses a two-leg multi-city search.
+4. **Into the plan** (`applyLiveFares`). The flights are replaced with the live fares and carry `flights.dates`. When the dates were picked rather than given, `summary.recommendedDates` becomes those dates. The checklist's flight item links to the same Google Flights search. On the page, stay links use the flight dates, so flights and stays are for the same days. The traveler changes dates on Google Flights.
+5. **Fallback.** The research-written flights stay, as before, when any of these hold: no key, `noFlight`, a day trip, no gateway airport, no month to go on, past dates, every search failing, or fares not back by the finish deadline.
 
-- **`adults=1`** so the price is per person, as the budget is (`budget.perPerson`).
-- **`stops=0` (any)**, then rank. Filtering to nonstop would return nothing on many routes; ranking the nonstop first respects the preference without emptying the list.
-- **Open-jaw trips** (into Lisbon, home from Porto) use a `type=3` multi-city search. Its first page prices the whole itinerary but lists only the first leg's flights.
-- **Exact dates only.** A trip planned for "March" has no dates to search. Picking dates for the traveler would mean showing a fare for days they never chose.
-- **One search per origin**, so no `departure_token` follow-up for the return flights. The outbound's round-trip price is what the plan needs.
-- **Airport picker metro codes** are expanded to their airports. The picker uses `SFB` for the San Francisco Bay Area, but SFB is Orlando Sanford's code. That bug already reaches the Perplexity query and the Google Flights link today. `airportIds` maps it to `SFO,OAK,SJC`, but the picker's code should be fixed as well.
+## Cost and time
+
+- Searches per plan: exact dates use 1 per origin; any other window uses 2 per origin. That's about $0.025 to $0.05 for one origin on the Starter plan, logged as vendor `serpapi` in `generation_costs`. SerpApi doesn't count a repeat search within an hour.
+- Fares start when pass 1 lands and run alongside the day writers, so they don't add to total time. The only wait is the budget pass, which waits at most 10s more after the hotels.
+
+## Airport picker fix (same change)
+
+The picker stored "All San Francisco Bay Airports" as `SFB`, which is Orlando Sanford. "All Shanghai / Bangkok / Istanbul / Dallas / Houston / Miami" each stored a code that is also one of that city's airports (HOU is Hobby alone). Those options now store the city with its airports, e.g. `Houston (IAH, HOU)`, which reads correctly in prompts, on the trip card and in geocoding. A saved `SFB` is read as the Bay Area everywhere (`departureOf` server-side, `currentAirportValue` in the app). The IATA metropolitan codes NYC, LON, PAR, TYO, CHI, WAS, MIL, SEL and BJS are unchanged. A duplicate San Diego entry was removed.
 
 ## To confirm on a live call
 
 SerpApi's docs don't state these:
 
-- A round-trip result's `price` is the round-trip total and, with `adults=1`, per person. Google Flights shows it this way.
-- Whether `search_metadata.google_flights_url` is present. `googleFlightsUrl` falls back to a `?q=` link like today's.
-- How follow-up `departure_token` and `booking_token` calls are billed. The sketch makes none.
+- A round-trip `price` is the round-trip total and, with `adults=1`, per person.
+- The calendar's `round_trip_days` counts nights. The return date is computed here, so a different meaning would only shift which date looks cheapest.
+- `search_metadata.google_flights_url` is present. If not, a `?q=` link is used.
+- Calendar requests are billed as one search.
 
-## Also needed when wired
+## To turn it on
 
-- `SERPAPI_API_KEY` as an edge function secret.
-- A `serpapi` vendor in `_shared/costs.ts` (per-search, from the plan's price per search) so trip cost reports include it.
-- Cache: SerpApi serves identical searches from cache for an hour at no charge. Regenerating a version of the same trip shouldn't cost a second search.
-- Source label: show "Google Flights, searched <time>" on the flights section, as the research sources are shown today.
+1. Add the secret: `supabase secrets set SERPAPI_API_KEY=...`
+2. Deploy as usual (the workflow deploys every function on merge).
+3. Generate a month trip and check the logs: the `[fares]` line shows the dates picked and the first fare per origin.

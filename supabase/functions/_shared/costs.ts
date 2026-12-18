@@ -43,6 +43,9 @@ const PRICE: Record<string, TokenPrice> = {
   "gemini-3.5-flash-lite": { inPerM: 0.30, outPerM: 2.50 },
 };
 
+// SerpApi: $25 for 1,000 searches on the Starter plan; larger plans cost
+// less per search. Update with the plan in use.
+const SERPAPI_SEARCH_FEE_USD = 0.025;
 // Perplexity Search API (/search): $5 per 1,000 requests, no tokens.
 const PERPLEXITY_REQUEST_FEE_USD = 0.005;
 // Agent API web_search with Fast Search, as `effort: "fast"` runs it: $1 per
@@ -67,7 +70,7 @@ function priceFor(model: string): TokenPrice | null {
 
 export type CostEntry = {
   phase: string;
-  vendor: "anthropic" | "perplexity" | "google";
+  vendor: "anthropic" | "perplexity" | "google" | "serpapi";
   model: string;
   inputTokens: number;
   outputTokens: number;
@@ -155,6 +158,19 @@ export class CostTracker {
       inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0,
       requests,
       usd: round6(requests * PERPLEXITY_REQUEST_FEE_USD),
+    });
+  }
+
+  // SerpApi (Google Flights fares and price calendar): flat per-search
+  // pricing. Searches SerpApi answers from its one-hour cache are free, so
+  // this can overstate a regenerated trip slightly.
+  addSerpApi(phase: string, requests: number) {
+    if (!requests) return;
+    this.entries.push({
+      phase, vendor: "serpapi", model: "google-flights",
+      inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0,
+      requests,
+      usd: round6(requests * SERPAPI_SEARCH_FEE_USD),
     });
   }
 

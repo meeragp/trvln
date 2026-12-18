@@ -305,6 +305,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
   // own, which is usually next weekend rather than the trip.
   const hasFormDates = tripPreferences?.dateFlexibility === 'strict' && !!tripPreferences?.startDate;
   const recommendedDates = data.summary.recommendedDates;
+  const flightDates = data.flights?.dates;
   const { stayDatesByLocation, exampleDates } = useMemo(() => {
     if (hasFormDates) {
       return {
@@ -312,10 +313,13 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
         exampleDates: !!tripPreferences?.flexibleDays,
       };
     }
-    const start = (tripPreferences?.dateFlexibility === 'month' ? monthStart(tripPreferences?.targetMonth) : undefined)
+    // The dates the live fares were found for come first, so the flights and
+    // the stays are booked for the same days.
+    const start = flightDates?.outbound
+      ?? (tripPreferences?.dateFlexibility === 'month' ? monthStart(tripPreferences?.targetMonth) : undefined)
       ?? monthStart(recommendedDates);
     return { stayDatesByLocation: stayDates(data.accommodation, start), exampleDates: !!start };
-  }, [data.accommodation, hasFormDates, recommendedDates, tripPreferences?.dateFlexibility, tripPreferences?.targetMonth,
+  }, [data.accommodation, hasFormDates, recommendedDates, flightDates?.outbound, tripPreferences?.dateFlexibility, tripPreferences?.targetMonth,
       tripPreferences?.startDate, tripPreferences?.endDate, tripPreferences?.flexibleDays]);
   // A trip planned on exact dates shows each day's date. Flexible days (± a
   // few) mean the start isn't settled, so those trips keep day numbers only.
@@ -1346,7 +1350,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
               <h4 className="text-base font-bold text-foreground mb-1">Where to stay</h4>
               {exampleDates && firstStay && lastStay && (
                 <p className="mb-3 text-xs text-muted-foreground">
-                  Links use example dates ({shortDate(firstStay.checkin)} – {shortDate(lastStay.checkout)}).
+                  Links use {flightDates ? 'the same dates as the flights' : 'example dates'} ({shortDate(firstStay.checkin)} – {shortDate(lastStay.checkout)}).
                 </p>
               )}
               <div className="space-y-4">

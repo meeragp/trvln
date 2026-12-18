@@ -142,6 +142,11 @@ export interface ItineraryData {
     skip?: boolean;
     context?: string;
     options: FlightOption[];
+    // Set when the options are live Google Flights fares: the dates they are
+    // for, and whether those were picked (the cheapest in the traveler's
+    // window) rather than the traveler's own. Absent on research-written ones.
+    dates?: { outbound: string; return: string; picked?: boolean };
+    searchedAt?: string;
   };
   accommodation: AccommodationLocation[];
   bookingChecklist: BookingItem[];

@@ -24,6 +24,7 @@ import { geocodeDays, knownPlaceCoords } from "../_shared/geocode.ts";
 import { checkStaySafety, describeChanges } from "../_shared/staySafety.ts";
 import { handleCreateCheckoutSession, handleConfirmCheckout, handleStripeWebhook } from "../_shared/stripeHttp.ts";
 import { completeTripDetails, settleBy } from "../_shared/tripDetails.ts";
+import { applyLiveFares, faresForPrompt, fareWindow, type LiveFares, liveFares } from "../_shared/flightFares.ts";
 import { dedupeAnchors, reconcileStayNights, type PlanStay } from "../_shared/planChecks.ts";
 import { calendarBlock, commitmentKeeper, pinCommitments, tripCalendar, tripDayCount } from "../_shared/commitments.ts";
 import { readAnthropicStream } from "../_shared/anthropicStream.ts";
@@ -621,6 +622,17 @@ const TRIP_PLAN_TOOL = {
       notes: {
         type: "array",
         description: "Optional. Short sentences the traveler must act on or accept that come from how the days were planned, each naming the day it applies to (e.g. \"Day 7 dinner is left open: eat at the airport before the flight.\"). Never a note about the research itself. They are added to summary.assumptions, following its rules.",
+      },
+      // Read by code, not by a later pass: live fares are searched to these
+      // airports on the trip's dates (see _shared/flightFares.ts).
+      gateways: {
+        type: "object",
+        description: "Only for a trip the traveler flies to. arrive: IATA codes (1-3) of the airports the traveler flies into for day 1. leave: IATA codes of the airports they fly home from after the last day (the same codes when they leave from where they arrived). month: only when the traveler gave no exact dates, the month and year the plan is for (e.g. \"March 2027\"), within the month or season they asked for.",
+        properties: {
+          arrive: { type: "array", items: { type: "string" } },
+          leave: { type: "array", items: { type: "string" } },
+          month: { type: "string" },
+        },
       },
     },
     required: ["dayPlan", "stays"],
@@ -1575,6 +1587,9 @@ serve(async (req) => {
     // Optional, unlike the two keys above: without it, dining grounds on web
     // research alone (the pre-Places behavior) — see fetchDiningPlaces.
     const GOOGLE_PLACES_API_KEY = Deno.env.get("GOOGLE_PLACES_API_KEY")?.trim();
+    // Live Google Flights fares (see _shared/flightFares.ts). Without it the
+    // flights are written from the research, as before.
+    const SERPAPI_API_KEY = Deno.env.get("SERPAPI_API_KEY")?.trim();
 
     const {
       media,
@@ -2071,7 +2086,9 @@ Call the \`emit_trip_plan\` tool. Its input takes these fields — and **there i
   "notes": [ ... ]
 }
 
-**stays decides where the traveler sleeps; a later pass picks the hotels within it.** One entry per base, in trip order, nights adding up to the trip's nights, matching the days' locations. area is the safe, established neighborhood that suits the days spent there — never one the research calls unsafe. Set fixedStay (the establishment's name) only when the trip must sleep at one specific place — a hut, refuge, lodge, camp, boat, or a hotel where meals are included or nothing else is within reach — and use that same name wherever the dayPlan has the traveler eat there. notes is optional: short sentences the traveler must act on or accept that come from how you planned the days, following the summary.assumptions rules (name the day, say what to do, nothing about the research itself).
+**stays decides where the traveler sleeps; a later pass picks the hotels within it.** One entry per base, in trip order, nights adding up to the trip's nights, matching the days' locations. area is the safe, established neighborhood that suits the days spent there — never one the research calls unsafe. Set fixedStay (the establishment's name) only when the trip must sleep at one specific place — a hut, refuge, lodge, camp, boat, or a hotel where meals are included or nothing else is within reach — and use that same name wherever the dayPlan has the traveler eat there. notes is optional: short sentences the traveler must act on or accept that come from how you planned the days, following the summary.assumptions rules (name the day, say what to do, nothing about the research itself).${noFlight ? "" : `
+
+**gateways names the airports, for the live fare search.** arrive: the IATA code(s) of the airport(s) the traveler flies into for day 1, as the flight research names them for where day 1 begins. leave: the code(s) they fly home from after the last day — the same as arrive unless the trip ends somewhere else. ${dateFlexibility === "strict" ? "" : "month: the month and year this plan is for (e.g. \"March 2027\"), within any month or season the traveler asked for. "}Example: { "arrive": ["PDL"], "leave": ["PDL"]${dateFlexibility === "strict" ? "" : `, "month": "March 2027"`} }`}
 
 **dayPlan replaces the "days" array for this pass:**
 - One entry per day of the trip. The number of entries IS the trip length — decide it from the duration constraints above.${calendar.length ? `
@@ -2384,6 +2401,39 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
       // The stay safety check on what writeStays produced. Resolves to the
       // names it removed, or null when there were no places to stay.
       const removedStayNames = new Set<string>();
+
+      // Live fares, started once the plan names its airports (startFares).
+      // Resolves to null when there is nothing to search or no answer.
+      let faresPromise: Promise<LiveFares | null> = Promise.resolve(null);
+      const startFares = (current: Skeleton, dayCount: number) => {
+        if (noFlight || !SERPAPI_API_KEY || origins.length === 0) return;
+        const gateways = (current.gateways ?? {}) as { arrive?: unknown; leave?: unknown; month?: unknown };
+        const arriveAt = Array.isArray(gateways.arrive) ? gateways.arrive.map(String) : [];
+        const leaveFrom = Array.isArray(gateways.leave) ? gateways.leave.map(String) : [];
+        const window = fareWindow(
+          { dateFlexibility, startDate, endDate, flexibleDays, targetMonth, durationFlexibility },
+          dayCount,
+          typeof gateways.month === "string" ? gateways.month : null,
+        );
+        if (!arriveAt.length || !window) {
+          console.log(`[fares] not searched: ${!arriveAt.length ? "the plan named no airport" : "no dates to search"}`);
+          return;
+        }
+        const start = Date.now();
+        faresPromise = liveFares({ apiKey: SERPAPI_API_KEY, origins, arriveAt, leaveFrom, window, flightDirectness })
+          .then(fares => {
+            timings.live_fares = Date.now() - start;
+            if (fares) {
+              costs.addSerpApi("live_fares", fares.searches);
+              console.log(`[fares] ${fares.outbound}–${fares.return}${fares.picked ? " (picked)" : ""}: ${fares.results.map(r => `${r.origin} ${r.options[0]?.price}`).join(", ")} in ${timings.live_fares}ms`);
+            }
+            void beacon(fares ? "live_fares" : "live_fares_none");
+            return fares;
+          }, err => {
+            console.error("[fares] lookup failed:", err);
+            return null;
+          });
+      };
       const runStays = async (current: Skeleton, written: Promise<boolean>): Promise<Set<string> | null> => {
         if (!(await written)) return null;
         const removed = await checkStays(current);
@@ -2408,6 +2458,10 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
       ) =>
         DETAILS_PARTS.map(async part => {
           if (part !== "overview") await staysWritten;
+          // The budget prices its Flights line from live fares when they are
+          // in. It already waited for the hotels, so this rarely waits at all.
+          const fares = part === "costs" ? await settleBy(faresPromise, Date.now() + 10_000) : null;
+          const faresBlock = fares?.ok ? faresForPrompt(fares.value) : "";
           const accommodation = Array.isArray(current.accommodation) && current.accommodation.length
             ? current.accommodation : plan.stays;
           const start = Date.now();
@@ -2420,7 +2474,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
             userContent: [
               ...researchBlocks,
               ...(part === "overview" ? mediaBlocks : []),
-              { type: "text", text: buildDetailsInstruction({ ...plan, accommodation }, part) },
+              { type: "text", text: buildDetailsInstruction({ ...plan, accommodation }, part) + (faresBlock ? `\n\n${faresBlock}` : "") },
             ],
             toolName: TRIP_DETAILS_TOOL.name,
             maxTokens: 4000,
@@ -2492,6 +2546,11 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
         };
         if (details.alternatives !== undefined) fullTail.alternatives = details.alternatives;
         if (researchSources.length) fullTail.sources = researchSources;
+        // Live fares replace the flights the research wrote, and when their
+        // dates were picked for the traveler they become the plan's dates.
+        const fares = await settleBy(faresPromise, t0 + FINISH_BY_MS);
+        if (fares.ok && fares.value) applyLiveFares(fullTail, fares.value);
+        else if (!fares.ok && fares.timedOut) console.error("[fares] not back in time — keeping the research's flights");
         return fullTail;
       };
 
@@ -2641,6 +2700,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
         });
         const staysWritten = writeStays(skeleton, planForDetails);
         const staysPromise = runStays(skeleton, staysWritten);
+        startFares(skeleton, planForDetails.length);
         const detailsPromises = runDetails({
           roster: planForDetails,
           stays: skeleton.stays,
