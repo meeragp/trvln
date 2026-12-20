@@ -55,6 +55,52 @@ export function tripCoverPlace(itinerary: unknown): string | null {
   return null;
 }
 
+const isPlacePhoto = (p: unknown): p is Json =>
+  isObj(p) && typeof p.name === "string" && /^places\/[^/]+\/photos\/[^/]+$/.test(p.name) &&
+  typeof p.placeId === "string" && Array.isArray(p.attributions);
+
+/**
+ * The photo on an option's card in the organizer's app, so friends see the
+ * same one: the cover looked up for the option as it is named now (the app
+ * keeps one only while it was found for that name and tagline; see coverKey
+ * in src/lib/tripPictures.ts). Field by field, nothing else of the variant.
+ */
+export function optionCover(variant: unknown): { name: string; placeId: string; width?: number; height?: number; attributions: { displayName: string; uri?: string }[] } | null {
+  if (!isObj(variant) || !isObj(variant.cover) || typeof variant.name !== "string" || !variant.name) return null;
+  const key = JSON.stringify([variant.name, typeof variant.tagline === "string" ? variant.tagline : "", "when"]);
+  const photo = variant.cover.for === key ? variant.cover.photo : null;
+  if (!isPlacePhoto(photo)) return null;
+  return {
+    name: photo.name as string,
+    placeId: photo.placeId as string,
+    ...(typeof photo.width === "number" ? { width: photo.width } : {}),
+    ...(typeof photo.height === "number" ? { height: photo.height } : {}),
+    attributions: (photo.attributions as unknown[]).flatMap(a =>
+      isObj(a) && typeof a.displayName === "string"
+        ? [{ displayName: a.displayName, ...(typeof a.uri === "string" ? { uri: a.uri } : {}) }]
+        : []),
+  };
+}
+
+/**
+ * The place a link's cover shows: the first shared option's card photo (the
+ * one option on a one-plan link), so the cover matches the first card the
+ * organizer and friends see; else the place saved on the link when it was
+ * shared. Read when the cover is shown, so a card photo found after sharing
+ * still heads the link.
+ */
+export function linkCoverPlace(link: { variant_id: string | null; cover_place_id: string | null }, variants: unknown, sharedIds?: string[]): string | null {
+  const list = Array.isArray(variants) ? variants : [];
+  const inLink = (v: unknown) => isObj(v) && (link.variant_id !== null
+    ? v.id === link.variant_id
+    : !sharedIds || sharedIds.includes(v.id as string));
+  for (const v of list.filter(inLink)) {
+    const cover = optionCover(v);
+    if (cover) return cover.placeId;
+  }
+  return link.cover_place_id;
+}
+
 export const latestPublished = (versions: TripVersionRow[]): TripVersionRow | null =>
   [...versions].reverse().find(v => v.status === "published" || v.status === "locked") ?? null;
 
@@ -130,9 +176,11 @@ export async function handleShareTrip(
   }
 
   const organizerName = cleanDisplayName(input.organizerName);
-  // The cover: a place from the trip's own pictures (the first option's, on
-  // a whole-trip link), else a search for where it goes.
-  const ownCover = tripCoverPlace(shared[0].current.itinerary) ?? tripCoverPlace(shared[0].itinerary);
+  // The cover: the first option's card photo, else a place from the trip's
+  // own pictures (the first option's, on a whole-trip link), else a search
+  // for where it goes.
+  const ownCover = optionCover(found[0].variant)?.placeId
+    ?? tripCoverPlace(shared[0].current.itinerary) ?? tripCoverPlace(shared[0].itinerary);
   let link = await store.getLiveLink(trip.id, input.variantId);
   if (!link) {
     let coverPlaceId: string | null = ownCover;

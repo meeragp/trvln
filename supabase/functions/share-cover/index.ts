@@ -4,6 +4,8 @@ import { supabaseFeedbackStore } from "../_shared/feedbackStore.ts";
 import { isShareToken } from "../_shared/shareLink.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { pickPhoto } from "../_shared/placePhotos.ts";
+import { linkCoverPlace } from "../_shared/shareTrip.ts";
+import { loadLink } from "../_shared/tripLink.ts";
 
 // The cover photo of a feedback link, from Google Places.
 //
@@ -65,9 +67,13 @@ serve(async (req) => {
 
   const costs = new CostTracker();
   try {
-    const link = await supabaseFeedbackStore(supabaseAdmin).getLiveLinkByToken(token);
-    if (!link?.cover_place_id) return notFound();
-    const photo = await lookupPhoto(link.cover_place_id, apiKey, costs);
+    // The first option's card photo, as the organizer's app shows it, else
+    // the place saved on the link when it was shared.
+    const loaded = await loadLink(supabaseFeedbackStore(supabaseAdmin), token);
+    if (!loaded) return notFound();
+    const placeId = linkCoverPlace(loaded.link, loaded.trip.variants, loaded.options.map(o => o.variantId));
+    if (!placeId) return notFound();
+    const photo = await lookupPhoto(placeId, apiKey, costs);
     if (!photo) return notFound();
 
     if (wantsInfo) {

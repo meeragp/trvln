@@ -14,7 +14,7 @@ import {
   IDEA_NOTE_MAX, MAX_IDEAS_PER_PERSON, STALE_PENDING_MS, ideaExtract, ideaLabel, ideaPlace, parseIdea, runIdea, type IdeaDeps,
 } from "./inspiration.ts";
 import { cleanDisplayName, publicPreferences, tripHeadline } from "./shareLink.ts";
-import { latestPublished, type HandlerResult } from "./shareTrip.ts";
+import { latestPublished, linkCoverPlace, optionCover, type HandlerResult } from "./shareTrip.ts";
 import { listStops } from "./stopIds.ts";
 import { VIBE_DIRECTIONS, vibeSections, type VibeDirection } from "./vibeSections.ts";
 
@@ -96,7 +96,7 @@ type LinkOption = { variantId: string; versions: TripVersionRow[]; current: Trip
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-async function loadLink(store: FeedbackStore, token: string) {
+export async function loadLink(store: FeedbackStore, token: string) {
   const link = await store.getLiveLinkByToken(token);
   if (!link) return null;
   const trip = await store.getSavedTrip(link.trip_id);
@@ -126,16 +126,19 @@ function optionLabel(variants: unknown, variantId: string) {
     name: text(isObj(v) ? v.name : null, 80) || "Trip option",
     emoji: text(isObj(v) ? v.emoji : null, 16),
     tagline: text(isObj(v) ? v.tagline : null, 200) || null,
+    // The organizer's card photo, so friends' cards show the same one.
+    cover: optionCover(v),
   };
 }
 
 // A whole-trip link is headed by where the trip goes, not by one option's
 // take on it, and says how many options there are.
-const headerFor = (link: ShareLinkRow, savedTitle: string, preferences: unknown, options: LinkOption[]) => {
+const headerFor = (link: ShareLinkRow, savedTitle: string, preferences: unknown, variants: unknown, options: LinkOption[]) => {
   const wholeTrip = link.variant_id === null;
   const { title, dates } = tripHeadline(savedTitle, preferences, wholeTrip ? null : options[0].current.itinerary);
   return {
-    title, dates, organizerName: link.organizer_name, hasCover: !!link.cover_place_id,
+    title, dates, organizerName: link.organizer_name,
+    hasCover: !!linkCoverPlace(link, variants, options.map(o => o.variantId)),
     ...(wholeTrip ? { optionCount: options.length } : {}),
   };
 };
@@ -192,7 +195,7 @@ export async function handleTripLink(
   const loaded = await loadLink(store, input.token);
   if (!loaded) return fail(404, "link_not_found");
   const { link, trip, options, wholeTrip } = loaded;
-  const header = () => headerFor(link, trip.title, trip.preferences, options);
+  const header = () => headerFor(link, trip.title, trip.preferences, trip.variants, options);
 
   // What a link preview (iMessage, WhatsApp) shows. Read by the Vercel
   // function that renders the page's meta tags; not an open.

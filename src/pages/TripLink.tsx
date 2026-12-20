@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { sanitizeDeep } from "@/lib/share";
 import { isRenderableItinerary } from "@/lib/itineraryEdit";
 import { cn } from "@/lib/utils";
+import { coverKey } from "@/lib/tripPictures";
 import {
   coverInfo, isFeedbackToken, isJoined, joinLink, pickOption, viewLink,
   type CoverInfo, type FeedbackState, type JoinedView, type LinkOptions, type LinkTarget, type LinkView, type MyIdea,
@@ -308,6 +309,8 @@ const optionVariants = (options: LinkOptions): ItineraryVariant[] =>
     tagline: o.tagline ?? "",
     content: JSON.stringify(o.itinerary),
     structuredData: isRenderableItinerary(o.itinerary) ? (o.itinerary as ItineraryData) : undefined,
+    // The organizer's card photo, ahead of one from the plan's own pictures.
+    ...(o.cover ? { cover: { for: coverKey({ name: o.name, tagline: o.tagline ?? "" }), photo: o.cover } } : {}),
   }) as ItineraryVariant);
 
 // What a friend sees first on a whole-trip link: every option, which one is
