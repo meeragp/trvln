@@ -1425,6 +1425,25 @@ const Index = () => {
   useEffect(() => {
     if (!user || !tripRowId) return;
     const tripId = tripRowId;
+    // Every finished style gets its stop ids before it goes up: a whole-trip
+    // link takes in a style written after it was shared, straight from the
+    // row, and friends' reactions point at those ids. Adopted here first, so
+    // the screen, the row and the link's snapshot all agree; the effect then
+    // runs again with them.
+    const withIds = new Map<string, { from: ItineraryData; to: ItineraryData }>();
+    for (const v of itineraries) {
+      const from = v.structuredData;
+      if (loadingVariants[v.id] || !from || !Array.isArray(from.days)) continue;
+      const { data, minted } = ensureStopIds(from);
+      if (minted) withIds.set(v.id, { from, to: data });
+    }
+    if (withIds.size) {
+      setItineraries(prev => prev.map(v => {
+        const w = withIds.get(v.id);
+        return w && v.structuredData === w.from ? { ...v, structuredData: w.to } : v;
+      }));
+      return;
+    }
     const variants = shareableVariants(itineraries, loadingVariants, lastSharedRef.current?.variants);
     if (variants.every(v => !v.content)) return;
     const json = JSON.stringify(variants);

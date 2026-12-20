@@ -14,7 +14,9 @@ import {
   IDEA_NOTE_MAX, MAX_IDEAS_PER_PERSON, STALE_PENDING_MS, ideaExtract, ideaLabel, ideaPlace, parseIdea, runIdea, type IdeaDeps,
 } from "./inspiration.ts";
 import { cleanDisplayName, publicPreferences, tripHeadline } from "./shareLink.ts";
-import { latestPublished, linkCoverPlace, optionCover, type HandlerResult } from "./shareTrip.ts";
+import {
+  findShareableVariant, latestPublished, linkCoverPlace, optionCover, snapshotOptions, type HandlerResult,
+} from "./shareTrip.ts";
 import { listStops } from "./stopIds.ts";
 import { VIBE_DIRECTIONS, vibeSections, type VibeDirection } from "./vibeSections.ts";
 
@@ -96,26 +98,41 @@ type LinkOption = { variantId: string; versions: TripVersionRow[]; current: Trip
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-export async function loadLink(store: FeedbackStore, token: string) {
+export async function loadLink(store: FeedbackStore, token: string, now: () => Date = () => new Date()) {
   const link = await store.getLiveLinkByToken(token);
   if (!link) return null;
   const trip = await store.getSavedTrip(link.trip_id);
   if (!trip) return null;
-  // A whole-trip link carries every option the trip has that was shared (has
-  // a published version), in the trip's order; one still being written when
-  // the organizer shared isn't there until they share again.
-  const ids = link.variant_id !== null ? [link.variant_id]
+  // A whole-trip link carries every option the trip has that is written out,
+  // in the trip's order. One still being written when the organizer shared
+  // joins the link once it's done: the first open after that snapshots it as
+  // v1, as sharing would have, so the organizer never has to share again.
+  // (The saved row only ever holds finished options: one still streaming is
+  // saved as it was before, or empty if it's new.)
+  const wholeTrip = link.variant_id === null;
+  const ids = !wholeTrip ? [link.variant_id as string]
     : (Array.isArray(trip.variants) ? trip.variants : [])
       .map(v => (isObj(v) && typeof v.id === "string" ? v.id : null))
       .filter((id): id is string => id !== null);
-  const options: LinkOption[] = [];
+  const byId = new Map<string, LinkOption>();
+  const unshared: string[] = [];
   for (const variantId of [...new Set(ids)]) {
     const versions = await store.listVersions(link.trip_id, variantId);
     const current = latestPublished(versions);
-    if (current) options.push({ variantId, versions, current });
+    if (current) byId.set(variantId, { variantId, versions, current });
+    else if (wholeTrip) unshared.push(variantId);
   }
+  const ready = unshared
+    .map(id => findShareableVariant(trip.variants, id))
+    .filter((f): f is NonNullable<typeof f> => f !== null);
+  if (ready.length) {
+    for (const s of await snapshotOptions(store, trip, ready, trip.user_id, now)) {
+      byId.set(s.variantId, { variantId: s.variantId, versions: await store.listVersions(link.trip_id, s.variantId), current: s.current });
+    }
+  }
+  const options = [...new Set(ids)].flatMap(id => byId.get(id) ?? []);
   if (!options.length) return null;
-  return { link, trip, options, wholeTrip: link.variant_id === null };
+  return { link, trip, options, wholeTrip };
 }
 
 /** An option's name, emoji and tagline as the organizer's app shows them. Field by field: nothing else of the row. */
@@ -192,7 +209,7 @@ export async function handleTripLink(
 ): Promise<HandlerResult> {
   const { store } = deps;
   const now = deps.now ?? (() => new Date());
-  const loaded = await loadLink(store, input.token);
+  const loaded = await loadLink(store, input.token, now);
   if (!loaded) return fail(404, "link_not_found");
   const { link, trip, options, wholeTrip } = loaded;
   const header = () => headerFor(link, trip.title, trip.preferences, trip.variants, options);
