@@ -169,7 +169,7 @@ export default function TripLink() {
 
   return (
     <Shell>
-      <main className="mx-auto max-w-2xl pb-20">
+      <main className="mx-auto max-w-4xl pb-20">
         <Hero view={view} cover={cover} />
 
         {state.status === "gated" ? (
@@ -544,7 +544,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen bg-background">
       <div className="sticky top-0 z-30 bg-background/95 backdrop-blur-sm border-b border-border">
-        <div className="mx-auto flex max-w-2xl items-center justify-between px-4 py-3">
+        <div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-3">
           <a href="/" className="flex items-center gap-2">
             <img src="/favicon.svg" alt="" className="w-5 h-5" />
             <span className="font-display text-lg leading-none">Travellin'</span>
