@@ -282,7 +282,15 @@ export function supabaseFeedbackStore(db: Client): FeedbackStore {
     },
 
     async insertVersion(row) {
-      const data = await one(db.from("trip_versions").insert(row).select("*").single());
+      const { data, error } = await db.from("trip_versions").insert(row).select("*").single();
+      // Two opens of a whole-trip link can both snapshot an option that just
+      // joined it: the second finds the first's version and uses that.
+      if (error?.code === UNIQUE_VIOLATION) {
+        const existing = await one(db.from("trip_versions").select("*").eq("trip_id", row.trip_id)
+          .eq("variant_id", row.variant_id).eq("version_number", row.version_number).maybeSingle());
+        if (existing) return existing as TripVersionRow;
+      }
+      if (error) throw new Error(error.message);
       return data as TripVersionRow;
     },
 

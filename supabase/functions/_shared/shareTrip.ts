@@ -26,7 +26,7 @@ const isObj = (v: unknown): v is Json => typeof v === "object" && v !== null && 
 const fail = (status: number, error: string): HandlerResult => ({ status, body: { error } });
 
 /** A theme with a written-out itinerary (the only kind that can be shared for feedback). */
-function findShareableVariant(variants: unknown, variantId: string): { index: number; variant: Json; itinerary: Json } | null {
+export function findShareableVariant(variants: unknown, variantId: string): { index: number; variant: Json; itinerary: Json } | null {
   if (!Array.isArray(variants)) return null;
   const index = variants.findIndex(v => isObj(v) && v.id === variantId);
   if (index < 0) return null;
@@ -104,6 +104,55 @@ export function linkCoverPlace(link: { variant_id: string | null; cover_place_id
 export const latestPublished = (versions: TripVersionRow[]): TripVersionRow | null =>
   [...versions].reverse().find(v => v.status === "published" || v.status === "locked") ?? null;
 
+export type SharedOption = { variantId: string; current: TripVersionRow; minted: boolean; itinerary: unknown };
+
+/**
+ * Each option's current published version, snapshotting it as the next
+ * version (v1, the first time) when it has none. Every stop needs its id
+ * before that: the browser mints them before saving, and any it missed are
+ * minted here and written back, so the organizer's copy and the snapshot
+ * agree.
+ */
+export async function snapshotOptions(
+  store: FeedbackStore,
+  trip: { id: string; variants: unknown },
+  found: { index: number; variant: Json; itinerary: Json }[],
+  createdBy: string,
+  now: () => Date,
+): Promise<SharedOption[]> {
+  const withIds = found.map(f => {
+    const { itinerary, minted } = ensureStopIds(f.itinerary);
+    return { ...f, itinerary, minted: minted > 0 };
+  });
+  if (withIds.some(f => f.minted)) {
+    const variants = [...(trip.variants as unknown[])];
+    for (const f of withIds) if (f.minted) variants[f.index] = { ...f.variant, structuredData: f.itinerary };
+    await store.setSavedTripVariants(trip.id, variants);
+  }
+
+  const shared: SharedOption[] = [];
+  for (const f of withIds) {
+    const variantId = f.variant.id as string;
+    const versions = await store.listVersions(trip.id, variantId);
+    let current = latestPublished(versions);
+    if (!current) {
+      const stamp = now().toISOString();
+      current = await store.insertVersion({
+        trip_id: trip.id,
+        variant_id: variantId,
+        version_number: (versions.at(-1)?.version_number ?? 0) + 1,
+        itinerary: f.itinerary,
+        changelog: [],
+        status: "published",
+        published_at: stamp,
+        created_by: createdBy,
+      });
+    }
+    shared.push({ variantId, current, minted: f.minted, itinerary: f.itinerary });
+  }
+  return shared;
+}
+
 /** Every option with a written-out itinerary, in the trip's order. */
 function shareableVariants(variants: unknown): { index: number; variant: Json; itinerary: Json }[] {
   if (!Array.isArray(variants)) return [];
@@ -134,46 +183,15 @@ export async function handleShareTrip(
   }
 
   // The options this link carries: one, or every one that is written out.
-  // One still being written joins a whole-trip link the next time it's shared.
+  // One still being written joins a whole-trip link once it's done (see
+  // loadLink in tripLink.ts), or the next time it's shared.
   const wholeTrip = input.variantId === null;
   const found = wholeTrip
     ? shareableVariants(trip.variants)
     : [findShareableVariant(trip.variants, input.variantId as string)].filter(f => f !== null);
   if (!found.length) return fail(409, "theme_not_ready");
 
-  // Every stop needs its id before v1 is snapshotted. The browser mints them
-  // before saving; any it missed are minted here and written back, so the
-  // organizer's copy and the snapshot agree.
-  const withIds = found.map(f => {
-    const { itinerary, minted } = ensureStopIds(f.itinerary);
-    return { ...f, itinerary, minted: minted > 0 };
-  });
-  if (withIds.some(f => f.minted)) {
-    const variants = [...(trip.variants as unknown[])];
-    for (const f of withIds) if (f.minted) variants[f.index] = { ...f.variant, structuredData: f.itinerary };
-    await store.setSavedTripVariants(trip.id, variants);
-  }
-
-  const shared: { variantId: string; current: TripVersionRow; minted: boolean; itinerary: unknown }[] = [];
-  for (const f of withIds) {
-    const variantId = f.variant.id as string;
-    const versions = await store.listVersions(trip.id, variantId);
-    let current = latestPublished(versions);
-    if (!current) {
-      const stamp = now().toISOString();
-      current = await store.insertVersion({
-        trip_id: trip.id,
-        variant_id: variantId,
-        version_number: (versions.at(-1)?.version_number ?? 0) + 1,
-        itinerary: f.itinerary,
-        changelog: [],
-        status: "published",
-        published_at: stamp,
-        created_by: userId,
-      });
-    }
-    shared.push({ variantId, current, minted: f.minted, itinerary: f.itinerary });
-  }
+  const shared = await snapshotOptions(store, trip, found, userId, now);
 
   const organizerName = cleanDisplayName(input.organizerName);
   // The cover: the first option's card photo, else a place from the trip's
