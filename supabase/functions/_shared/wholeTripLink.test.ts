@@ -114,7 +114,8 @@ Deno.test("once joined: every option to compare, the first open, and nothing pri
     assert(!all.some(s => s.includes(secret)), `payload leaks ${secret}`);
   }
   // Only name, emoji and tagline of an option: not its other fields.
-  assertEquals(Object.keys(body.options.list[0]).sort(), ["emoji", "id", "itinerary", "name", "tagline", "versionNumber", "weighedIn"]);
+  assertEquals(Object.keys(body.options.list[0]).sort(), ["cover", "emoji", "id", "itinerary", "name", "tagline", "versionNumber", "weighedIn"]);
+  strictEqual(body.options.list[0].cover, null, "no card photo yet");
 });
 
 Deno.test("view opens the option asked for; one the link doesn't carry is not found", async () => {
@@ -185,4 +186,30 @@ Deno.test("one-option links: no pick, no options list, and only their own option
   strictEqual((await call({ action: "view", variantId: "slow" })).status, 200);
   strictEqual((await call({ action: "view", variantId: "nightlife" })).status, 404);
   strictEqual((await call({ action: "overall", sentiment: "love" })).status, 200, "no option needed on a one-option link");
+});
+
+const cardPhoto = (id: string) => ({ name: `places/${id}/photos/p`, placeId: id, attributions: [{ displayName: "Ana" }] });
+const coverFor = (v: { name: string; tagline?: string }, id: string) =>
+  ({ for: JSON.stringify([v.name, v.tagline ?? "", "when"]), photo: cardPhoto(id) });
+
+Deno.test("friends' option cards show the organizer's card photos, and the first one heads the link", async () => {
+  const store = memoryFeedbackStore([fixtureTrip()]);
+  const res = await handleShareTrip({ store, findCoverPlace: async () => "place-city" }, ORGANIZER, shareAll());
+  strictEqual(store.links[0].cover_place_id, "place-city");
+  // Card photos found after sharing: the link follows the trip as it is now.
+  const variants = store.trips[0].variants as any[];
+  variants[0].cover = coverFor(variants[0], "place-pyramids");
+  variants[1].cover = { ...coverFor(variants[1], "place-lucha"), for: JSON.stringify(["Old name", "", "when"]) };
+  const call = (device: string, input: Record<string, unknown>) =>
+    handleTripLink({ store }, device, { token: res.body.token, ...input } as any);
+  const joined = await call(SAM, { action: "join", name: "Sam" });
+  const list = (joined.body as any).options.list;
+  assertEquals(list[0].cover, cardPhoto("place-pyramids"));
+  strictEqual(list[1].cover, null, "a cover found for an earlier name isn't this option's");
+  strictEqual((joined.body as any).trip.hasCover, true);
+  const { linkCoverPlace } = await import("./shareTrip.ts");
+  strictEqual(linkCoverPlace(store.links[0], variants, ["slow", "nightlife"]), "place-pyramids");
+  // Sharing again saves it on the link too.
+  await handleShareTrip({ store }, ORGANIZER, shareAll());
+  strictEqual(store.links[0].cover_place_id, "place-pyramids");
 });

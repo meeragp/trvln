@@ -1,4 +1,4 @@
-import type { ItineraryData } from "@/types/itinerary";
+import type { ItineraryData, PlacePhoto } from "@/types/itinerary";
 import type { SharedTripPreferences } from "@/lib/share";
 import { functionHeaders } from "@/lib/supabase";
 import { getDeviceToken } from "@/lib/device";
@@ -193,6 +193,8 @@ export type LinkOption = {
   tagline: string | null;
   versionNumber: number;
   itinerary: unknown;
+  /** The photo on the organizer's card for it, so friends see the same one. */
+  cover?: PlacePhoto | null;
   /** Whether you've given your take on it. */
   weighedIn: boolean;
 };

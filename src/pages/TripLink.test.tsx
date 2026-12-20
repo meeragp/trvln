@@ -384,6 +384,19 @@ describe("whole-trip link page", () => {
     expect(screen.getByRole("button", { name: "Pick this one instead" })).toBeInTheDocument();
   });
 
+  it("shows each option's card photo as the organizer sees it", async () => {
+    const photo = (id: string) => ({ name: `places/${id}/photos/p`, placeId: id, attributions: [{ displayName: "Ana" }] });
+    const base = tripView();
+    base.options.list[0] = { ...base.options.list[0], cover: photo("belem") } as typeof base.options.list[0];
+    base.options.list[1] = { ...base.options.list[1], cover: photo("bairro") } as typeof base.options.list[1];
+    respond = () => ({ status: 200, body: base });
+    renderAt(`/t/${TOKEN}`);
+    await screen.findByText("Option 1 of 3");
+    const srcs = Array.from(document.querySelectorAll("img")).map(i => i.getAttribute("src") ?? "");
+    expect(srcs.some(s => s.includes(encodeURIComponent("places/belem/photos/p")))).toBe(true);
+    expect(srcs.some(s => s.includes(encodeURIComponent("places/bairro/photos/p")))).toBe(true);
+  });
+
   it("compares the options side by side and opens one from there", async () => {
     respond = call => ({ status: 200, body: tripView((call.body.variantId as string) ?? "slow") });
     renderAt(`/t/${TOKEN}`);
