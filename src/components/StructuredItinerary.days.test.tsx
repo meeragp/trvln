@@ -239,6 +239,10 @@ describe("stop cards", () => {
     // A restaurant opens its own link
     expect(screen.getByRole("link", { name: "Moab Diner" }).getAttribute("href"))
       .toBe("https://www.google.com/maps/search/?api=1&query=Moab+Diner+Moab");
+    // A hike opens the trail on AllTrails, not a map search
+    fireEvent.click(screen.getByRole("button", { name: /^Day\s?2(?!\d)/ }));
+    expect(new URL(screen.getByRole("link", { name: "Grand View Point trail" }).getAttribute("href")!).searchParams.get("q"))
+      .toMatch(/^\\site:alltrails\.com Grand View Point trail /);
   });
 
   it("keep their votes and comment box working on top of the link", () => {
