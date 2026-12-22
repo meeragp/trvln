@@ -71,6 +71,7 @@ Return a JSON object with exactly this structure:
     "summary": "<at most 10 words, lower case, the trip they describe, e.g. \\"warm beach week, seafood and slow mornings\\">",
     "atmosphere": [<any of ${JSON.stringify(VIBE_OPTIONS.atmosphere)}>],
     "adventureLevel": <one of ${JSON.stringify(VIBE_OPTIONS.adventureLevel)} ("none" means relaxed) or null>,
+    "activityLevel": <one of ${JSON.stringify(VIBE_OPTIONS.activityLevel)} or null>,
     "foodDrink": [<any of ${JSON.stringify(VIBE_OPTIONS.foodDrink)}>],
     "interests": [<any of ${JSON.stringify(VIBE_OPTIONS.interests)}> ("instagram" means photo spots, "activities" means adventures)]
   }
@@ -85,6 +86,7 @@ Rules:
 - "noFlight": true only for a road trip, train trip, or somewhere they will drive to.
 - "travelers": "couple" for a partner, honeymoon or anniversary; "family" for travelling with children; "friends" for a group of friends; "solo" for alone.
 - "groupSize": only for "friends" or "family", and only when they give a number: "a family of 4" is 4; "me and 5 friends" is 6; "us and our two kids" is 4. Null when no number is given.
+- "activityLevel": how hard hikes, kayaking, cycling and the like should be. Most people never say it outright, so read it from strong clues as well as plain words. Plain words: "chill hikes", "easy walks" or "nothing strenuous" is "easy"; "challenging hikes" or "we want big days" is "hard"; scrambling, mountaineering or technical routes is "expert". Clues: a named route takes its real difficulty (Half Dome is "hard", a via ferrata or a technical summit is "expert"); beginners, a first time trying it, grandparents, a pregnancy, a bad knee or small children coming along is "easy"; "we hike every weekend" or training for a race is "hard". The least able person going decides. Set adventureLevel to "active" with it only when the trip includes such activities; "chill hikes" is an active trip at "easy", not a relaxed one. With no clue, or only a wish to hike, leave it null: the form asks them.
 - "guidedPreference": "fully-guided" if they want tours or everything arranged, "self-guided" if they want to do it on their own.
 - "flightDirectness": "nonstop" only if they ask for direct or nonstop flights.`;
 

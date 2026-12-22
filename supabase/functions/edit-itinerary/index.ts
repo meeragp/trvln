@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
+import { adventureLabelFor } from "../_shared/activityLevel.ts";
 import { GROUP_SIZE_MAX, groupPlanningNotes, partyFor, travelersLabelFor } from "../_shared/party.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { type Coords, geocodeDays, restoreCoords, takeCoords } from "../_shared/geocode.ts";
@@ -46,6 +47,7 @@ const TripPreferencesSchema = z.object({
   flightDirectness: z.string().max(50).optional(),
   atmosphere: z.array(z.string().max(50)).max(10).optional(),
   adventureLevel: z.string().max(50).optional(),
+  activityLevel: z.string().max(50).optional(),
   guidedPreference: z.string().max(50).optional(),
   foodDrink: z.array(z.string().max(50)).max(10).optional(),
   interests: z.array(z.string().max(50)).max(20).optional(),
@@ -67,13 +69,6 @@ const guidedLabels: Record<string, string> = {
   'fully-guided': 'Prefer guided tours and organized activities',
   'some-guided': 'Mix of guided activities and self-exploration',
   'self-guided': 'Self-guided only - no guided tours, DIY everything'
-};
-
-const adventureLabels: Record<string, string> = {
-  'none': 'Relaxed',
-  'family': 'Family-friendly',
-  'active': 'Active',
-  'adrenaline': 'Adrenaline junky'
 };
 
 serve(async (req) => {
@@ -171,7 +166,7 @@ ${flightContext}${!stayBudgetSet && (tripPreferences.noFlight || !flightBudgetSe
 **VIBE**:
 - Traveling as: ${travelersLabelFor(tripPreferences.travelers, tripPreferences.groupSize)}
 - Atmosphere: ${tripPreferences.atmosphere?.join(', ') || 'No preference'}
-- Adventure level: ${adventureLabels[tripPreferences.adventureLevel || ''] || tripPreferences.adventureLevel || 'No preference'}
+- Adventure level: ${adventureLabelFor(tripPreferences.adventureLevel, tripPreferences.activityLevel) || 'No preference'}
 - Guided vs self-serve: ${guidedLabel}
 - Food & drink: ${tripPreferences.foodDrink?.join(', ') || 'No preference'}
 - Interests (ranked): ${tripPreferences.interests?.join(' > ') || 'No preference'}

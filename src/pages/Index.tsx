@@ -1,3 +1,4 @@
+import { DEFAULT_ACTIVITY_LEVEL } from "@/lib/activityLevel";
 import { useState, useCallback, useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { ChevronLeft, Plus, Bookmark, BookmarkCheck, Loader2 as BookmarkLoader, RefreshCw, Share2, Users } from "lucide-react";
 import { TripInputForm, TripPreferences } from "@/components/TripInputForm";
@@ -64,6 +65,7 @@ const defaultPreferences: TripPreferences = {
   travelers: '',
   atmosphere: [],
   adventureLevel: 'active',
+  activityLevel: DEFAULT_ACTIVITY_LEVEL,
   guidedPreference: 'some-guided',
   foodDrink: [],
   interests: [],

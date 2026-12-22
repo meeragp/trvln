@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
+import { adventureLabelFor } from "../_shared/activityLevel.ts";
 import { GROUP_SIZE_MAX, travelersLabelFor } from "../_shared/party.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { HAIKU_REQUEST, responseText } from "../_shared/anthropic.ts";
@@ -36,6 +37,7 @@ const TripPreferencesSchema = z.object({
   flightDirectness: z.string().max(50).optional(),
   atmosphere: z.array(z.string().max(50)).max(10).optional(),
   adventureLevel: z.string().max(50).optional(),
+  activityLevel: z.string().max(50).optional(),
   guidedPreference: z.string().max(50).optional(),
   foodDrink: z.array(z.string().max(50)).max(10).optional(),
   interests: z.array(z.string().max(50)).max(20).optional(),
@@ -171,13 +173,6 @@ RULES:
     };
 
     // Adventure level labels
-    const adventureLabels: Record<string, string> = {
-      'none': 'Relaxed',
-      'family': 'Family-friendly',
-      'active': 'Active',
-      'adrenaline': 'Adrenaline junky'
-    };
-
     // ── Extract just enough context from the full itinerary so the replacement
     //    avoids duplicates, can reuse vetted alternatives, and fits the day.
     //    Only short names are passed (not full descriptions) to keep latency low.
@@ -279,7 +274,7 @@ ${alternativesBlock}
 - Traveling as: ${travelersLabelFor(tripPreferences.travelers, tripPreferences.groupSize)}
 - Budget: ${tripPreferences.stayBudgetSet === false ? 'Not set (aim mid-range, and never mention a budget)' : getBudgetLabel(tripPreferences.budgetAccommodation)}
 - Atmosphere: ${tripPreferences.atmosphere?.join(', ') || 'Balanced'}
-- Adventure level: ${adventureLabels[tripPreferences.adventureLevel || ''] || tripPreferences.adventureLevel || 'Active'}
+- Adventure level: ${adventureLabelFor(tripPreferences.adventureLevel, tripPreferences.activityLevel) || 'Active'}
 - Interests: ${tripPreferences.interests?.join(', ') || 'General'}
 - Food preferences: ${tripPreferences.foodDrink?.join(', ') || 'Local cuisine'}
 - Guided preference: ${tripPreferences.guidedPreference || 'Some guided'}

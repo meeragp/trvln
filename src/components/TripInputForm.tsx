@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
+import { ACTIVITY_LEVELS, activityLevelIndex, type ActivityLevel } from "@/lib/activityLevel";
 import { flightCost, formatPrice, stayPerNight } from "@/lib/budgetScale";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar as CalendarComponent } from "@/components/ui/calendar";
@@ -56,6 +57,9 @@ export interface TripPreferences {
   groupSize?: number;
   atmosphere: string[];
   adventureLevel: string;
+  // How hard the activities should be. Asked, and used, only when
+  // adventureLevel is 'active'; trips saved before it existed lack it.
+  activityLevel?: ActivityLevel;
   guidedPreference: 'fully-guided' | 'some-guided' | 'self-guided';
   foodDrink: string[];
   interests: string[];
@@ -410,7 +414,10 @@ export function TripInputForm({
   // Whether a field (or one choice in a list) shows a value the app filled in
   const mark = (field: InferableField, option?: string) => isInferred(preferences, inferred, field, option);
   const marked = (field: InferableField, option?: string) => ({ inferred: mark(field, option), inferredFrom });
-  const inferredVibeCount = countInferred(preferences, inferred, VIBE_FIELDS);
+  // The activity slider only shows (and counts) while Active is picked
+  const isActiveTrip = preferences.adventureLevel === 'active';
+  const activity = ACTIVITY_LEVELS[activityLevelIndex(preferences.activityLevel)];
+  const inferredVibeCount = countInferred(preferences, inferred, VIBE_FIELDS.filter(f => f !== 'activityLevel' || isActiveTrip));
 
   // The suggested travel windows are stored as the target month, so they need
   // no fields of their own and reach the planner like a month typed by hand
@@ -467,6 +474,7 @@ export function TripInputForm({
     mark('guidedPreference') && guidedOptions.find(o => o.id === preferences.guidedPreference)?.label,
   ].filter((x): x is string => !!x);
   const vibePicks = countInferred(preferences, inferred, ['atmosphere', 'adventureLevel', 'foodDrink', 'interests']);
+  if (isActiveTrip && mark('activityLevel')) carriedOver.push(`${activity.label} activities`);
   if (vibePicks > 0) carriedOver.push(`${vibePicks} vibe pick${vibePicks === 1 ? '' : 's'}`);
 
   const renderStepper = () => (
@@ -1066,6 +1074,26 @@ export function TripInputForm({
             </Option>
           ))}
         </div>
+        {isActiveTrip && (
+          <div className="mt-5 max-w-md">
+            <p id="activity-level-label" className="text-[15px] text-muted-foreground">How hard should the activities be?</p>
+            <Slider
+              aria-labelledby="activity-level-label"
+              valueText={`${activity.label}: ${activity.example}`}
+              value={[activityLevelIndex(preferences.activityLevel)]}
+              onValueChange={([value]) => updatePreferences({ activityLevel: ACTIVITY_LEVELS[value].id })}
+              min={0}
+              max={ACTIVITY_LEVELS.length - 1}
+              step={1}
+              className="w-full py-3"
+            />
+            <p className="inline-flex items-center gap-2.5 font-display text-2xl">
+              {activity.label}
+              {mark('activityLevel') && <InferredMark from={inferredFrom} />}
+            </p>
+            <p className="mt-1 text-sm text-muted-foreground">{activity.example}</p>
+          </div>
+        )}
       </Row>
 
       <Row label="Guided vs. self-serve" hint="Pick one">

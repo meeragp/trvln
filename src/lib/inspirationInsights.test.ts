@@ -211,3 +211,18 @@ describe("syncNotePlaces", () => {
     expect(syncNotePlaces([], ["Porto"], new Set(), p => p === "Porto").cities).toEqual([]);
   });
 });
+
+describe("how hard an active trip should be", () => {
+  const reading = (adventureLevel: string | null, activityLevel: string | null) =>
+    readingTargets({ vibe: { ...coastal, adventureLevel, activityLevel }, logistics: null });
+
+  it("fills the slider for an active trip", () => {
+    expect(reading("active", "hard").activityLevel).toBe("hard");
+    expect(reading(null, "easy").activityLevel).toBe("easy");
+  });
+
+  it("is left alone when the trip isn't an active one, or nothing was said", () => {
+    expect(reading("none", "hard")).not.toHaveProperty("activityLevel");
+    expect(reading("active", null)).not.toHaveProperty("activityLevel");
+  });
+});
