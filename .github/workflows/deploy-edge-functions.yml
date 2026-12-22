@@ -21,7 +21,10 @@ jobs:
 
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          # Pinned, not "latest": looking up the latest release goes through
+          # GitHub's API, whose rate limit kept failing deploys. The site then
+          # updated without its functions. Raise this by hand when needed.
+          version: 3.7.0
 
       # Migrations first so the functions never run against a missing table.
       # Requires the SUPABASE_DB_PASSWORD secret (the database password from
