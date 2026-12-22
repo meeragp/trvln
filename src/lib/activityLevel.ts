@@ -6,7 +6,7 @@
 export const ACTIVITY_LEVELS = [
   { id: 'easy', label: 'Easy', example: 'Gentle walks, flat trails and calm-water kayaking. No experience needed.' },
   { id: 'moderate', label: 'Moderate', example: 'Half-day hikes with some climbing, a few hours of kayaking or cycling.' },
-  { id: 'hard', label: 'Hard', example: 'Big climbs and long days, overnight hikes included. Tough, but no scrambling.' },
+  { id: 'hard', label: 'Hard', example: 'Big climbs and long days, overnight hikes included.' },
   { id: 'expert', label: 'Expert', example: 'Scrambles, exposed ridges and technical routes. You have the skills and the gear.' },
 ] as const;
 
