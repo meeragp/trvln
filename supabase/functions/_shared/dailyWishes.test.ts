@@ -1,5 +1,5 @@
 import { deepStrictEqual as assertEquals, ok as assert } from "node:assert/strict";
-import { isCurrentDay, nextDay, readWishes, wishesForDay, wishKey, type WishStore } from "./dailyWishes.ts";
+import { buildWishPrompt, isCurrentDay, nextDay, readWishes, wishesForDay, wishKey, type WishStore } from "./dailyWishes.ts";
 
 function memoryStore() {
   const rows: { day: string; wish: string; key: string }[] = [];
@@ -68,4 +68,11 @@ Deno.test("only dates it could be somewhere right now are accepted", () => {
   assert(!isCurrentDay("2026-02-31", now));
   assert(!isCurrentDay("nope", now));
   assertEquals(nextDay("2026-12-31"), "2027-01-01");
+});
+
+Deno.test("holidays are left out, and the model is never told the date", () => {
+  const { open } = readWishes(answer(
+    ["Snowy cities by Christmas", "Sun and sea before New Year", "New Year’s in Rome", "New Yorkers go north", "Easter Island on foot"], []));
+  assertEquals(open, ["New Yorkers go north", "Easter Island on foot"]);
+  assert(!/\d{4}-\d{2}/.test(JSON.stringify(buildWishPrompt(["Slow trains"]))));
 });

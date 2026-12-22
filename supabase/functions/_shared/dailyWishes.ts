@@ -32,6 +32,9 @@ export interface WishStore {
 
 export type WriteWishes = (prompt: { system: string; user: string }) => Promise<string>;
 
+// Holidays the prompt asks to avoid, dropped here if one slips through.
+const HOLIDAY = /\b(christmas|xmas|new year'?s?|nye|thanksgiving|easter(?! island)|hanukkah|halloween|valentine'?s?|holiday season|festive)\b/i;
+
 /** Two wishes that differ only in case, spacing or punctuation are the same. */
 export const wishKey = (wish: string) =>
   wish.toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, "");
@@ -48,7 +51,9 @@ export function isCurrentDay(day: string, now: number): boolean {
 export const nextDay = (day: string) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + DAY_MS).toISOString().slice(0, 10);
 
-export function buildWishPrompt(day: string, recent: string[]) {
+// The prompt leaves the date out on purpose: given one, the model writes about
+// whatever holiday is nearest.
+export function buildWishPrompt(recent: string[]) {
   return {
     system: `You write the short trip wishes on a travel planning app's home screen. A traveler who doesn't know where to go taps one to start planning.
 
@@ -58,6 +63,8 @@ Each wish:
 - sounds like a person talking, not an advert
 - starts with a capital, has no full stop, quotes, emoji or dashes
 - is a trip a real person could take, suitable for everyone
+- is specific and a little playful, never generic ("Family holiday by the coast" is too plain)
+- works any time of year: no holidays, no dates, nothing about how soon the trip is. A season or month is fine now and then, in at most one or two of the list
 
 "open" wishes suit anyone. "group" wishes say who is going: friends, a family, couples, a celebration.
 Vary the kind of trip across the list: nature, food, cities, culture, rest, adventure.
@@ -67,7 +74,7 @@ open: ${EXAMPLES.open.join(" | ")}
 group: ${EXAMPLES.group.join(" | ")}
 
 Return only JSON: {"open": [10 wishes], "group": [8 wishes]}`,
-    user: `Write the wishes for ${day}.${recent.length
+    user: `Write a new set of wishes.${recent.length
       ? `\n\nAlready used. A fresh variation is fine, the same wish is not:\n${recent.join("\n")}`
       : ""}`,
   };
@@ -86,7 +93,7 @@ export function readWishes(text: string): { open: string[]; group: string[] } {
       .map(w => w.trim().replace(/\s+/g, " ").replace(/\.$/, ""))
       .filter(w => {
         const key = wishKey(w);
-        if (!key || w.length > MAX_WISH_LENGTH || /[—–"<>{}]/.test(w) || seen.has(key)) return false;
+        if (!key || w.length > MAX_WISH_LENGTH || /[—–"<>{}]/.test(w) || HOLIDAY.test(w.replace(/’/g, "'")) || seen.has(key)) return false;
         seen.add(key);
         return true;
       });
@@ -101,7 +108,7 @@ export async function wishesForDay(store: WishStore, write: WriteWishes, day: st
 
   const avoid = await store.recent(200);
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-    const { open, group } = readWishes(await write(buildWishPrompt(day, avoid)));
+    const { open, group } = readWishes(await write(buildWishPrompt(avoid)));
     const used = new Set(await store.usedKeys([...open, ...group].map(wishKey)));
     const fresh = (list: string[]) => list.filter(w => !used.has(wishKey(w)));
     const [a, b, c] = fresh(open);
