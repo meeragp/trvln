@@ -23,7 +23,7 @@ import {
   type DayStop,
 } from "@/lib/dayRoute";
 import { checkoutTime, daySpend, dayWalking, formatSpend } from "@/lib/dayFacts";
-import { hikeUrl, isAllTrailsUrl, isHike, isMapUrl } from "@/lib/trailLink";
+import { hikeUrl, isAllTrailsUrl, isHike, isMapUrl, webUrl } from "@/lib/trailLink";
 import {
   applicableMeta, daySections, descriptionFacts, organizeDayNotes, stopRole,
   type DayBanner, type HoursChip, type StopRole,
@@ -82,8 +82,9 @@ const stripMarkdown = (text: string): string =>
 type ActivityKey = string; // "d{dayIdx}-p{periodIdx}-a{actIdx}"
 
 // Every stop opens somewhere: its own or booking page, else a map search for it.
+// A link that is not a usable web address counts as none.
 const stopUrl = (url: string | undefined, name: string, where: string): string =>
-  url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${name} ${where}`.trim())}`;
+  webUrl(url) || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${name} ${where}`.trim())}`;
 
 // The whole card is the link. It is drawn first and laid over the card, so
 // anything placed after it with `relative` (votes, the comment box, the stop
@@ -831,9 +832,10 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     const hike = isHike(fb.updatedName ? { name: displayName } : activity);
     const ownUrl = fb.updatedName ? fb.updatedUrl : activity.bookingUrl;
     // A hike's map pin or AllTrails page is somewhere to look, not to book.
-    const bookingUrl = fb.updatedName || (hike && (isMapUrl(activity.bookingUrl) || isAllTrailsUrl(activity.bookingUrl)))
+    const ownBooking = webUrl(activity.bookingUrl);
+    const bookingUrl = fb.updatedName || (hike && (isMapUrl(ownBooking) || isAllTrailsUrl(ownBooking)))
       ? undefined
-      : activity.bookingUrl;
+      : ownBooking;
     const where = data.days[dayIdx].location;
     return renderCard({
       key,
