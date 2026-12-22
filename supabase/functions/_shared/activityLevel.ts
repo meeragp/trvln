@@ -22,7 +22,7 @@ const LEVEL_MEANING: Record<ActivityLevel, string> = {
   easy: "EASY — gentle walks and flat trails of an hour or two, calm-water paddles, relaxed bike paths; no fitness or experience needed, and no long or steep hikes",
   moderate: "MODERATE — half-day hikes with some climbing, a few hours of kayaking or cycling; regular fitness, no technical skill",
   hard: "HARD — full-day hikes with big climbs, long paddles and rides; fit and experienced, so a short easy stroll does not count as the day's activity. Nothing technical: no scrambling, exposed ridges or climbing gear. Overnight and hut-to-hut hikes fit this level, but plan a night on the trail only if the traveler asks for one, chose a backcountry atmosphere, or is on a trekking trip",
-  expert: "EXPERT — scrambles, exposed ridges, technical summits and routes, serious water, for a day or several; very fit and skilled. The same rule holds for nights on the trail: only if they ask for one, chose a backcountry atmosphere, or are on a trekking trip. Say what skill, gear, permits or guide each one needs, and what conditions rule it out",
+  expert: "EXPERT — scrambles, exposed ridges, technical summits and routes, serious water, for a day or several; very fit and skilled. The same rule holds for nights on the trail: only if they ask for one, chose a backcountry atmosphere, or are on a trekking trip. Say what skill, gear or permits each one needs and what conditions rule it out, and say plainly whether the plan is to go with a guide or on their own: a day called guided is written as guided, and a route is never called non-technical if it needs scrambling or a helmet",
 };
 
 export const activityLevelOf = (value: unknown): ActivityLevel | null =>
