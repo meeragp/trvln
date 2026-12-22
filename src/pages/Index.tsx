@@ -120,6 +120,8 @@ type PersistedSession = {
   itineraries: ItineraryVariant[];
   activeVariant: number;
   view: View;
+  // Options written but not opened yet, by id.
+  unopened?: Record<string, boolean>;
 };
 
 const loadPersistedSession = (): PersistedSession | null => {
@@ -148,6 +150,7 @@ const buildSessionSnapshot = (
   itineraries: ItineraryVariant[],
   activeVariant: number,
   view: View,
+  unopened: Record<string, boolean>,
 ): PersistedSession => {
   const media = preferences.media
     .filter(m => m.url) // only fully-uploaded media survives a reload
@@ -155,7 +158,7 @@ const buildSessionSnapshot = (
       ...rest,
       preview: preview && !preview.startsWith('blob:') ? preview : rest.url,
     }));
-  return { preferences: { ...preferences, media }, itineraries, activeVariant, view };
+  return { preferences: { ...preferences, media }, itineraries, activeVariant, view, unopened };
 };
 
 // A generation run in flight. Persisted so a reloaded/backgrounded tab can
@@ -333,6 +336,13 @@ const Index = () => {
   const [activeVariant, setActiveVariant] = useState(() => loadPersistedSession()?.activeVariant ?? 0);
   // The trip options side by side (TripCompare) instead of one open trip.
   const [comparing, setComparing] = useState(false);
+  // Options that finished while another was open, by id: their card says
+  // they're ready until they are opened.
+  const [unopened, setUnopened] = useState<Record<string, boolean>>(() => loadPersistedSession()?.unopened ?? {});
+  const openId = view === 'results' && !comparing ? itineraries[activeVariant]?.id : undefined;
+  useEffect(() => {
+    if (openId && unopened[openId]) setUnopened(({ [openId]: _, ...rest }) => rest);
+  }, [openId, unopened]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [loadingVariants, setLoadingVariants] = useState<Record<string, boolean>>({});
   const [isSuggestingThemes, setIsSuggestingThemes] = useState(false);
@@ -434,6 +444,7 @@ const Index = () => {
     claimedIdsRef.current = new Set();
     setReplacingOptions({});
     setAddingOptions(0);
+    setUnopened({});
   }, []);
   // Completion handlers outlive the render that started them — the reconnect
   // poll runs from a mount effect — so the notification reads its label here.
@@ -501,14 +512,14 @@ const Index = () => {
   useEffect(() => {
     const handle = window.setTimeout(() => {
       try {
-        const snapshot = buildSessionSnapshot(preferences, itineraries, activeVariant, view);
+        const snapshot = buildSessionSnapshot(preferences, itineraries, activeVariant, view, unopened);
         window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(snapshot));
       } catch (error) {
         console.warn('Failed to persist session:', error);
       }
     }, 400);
     return () => window.clearTimeout(handle);
-  }, [preferences, itineraries, activeVariant, view]);
+  }, [preferences, itineraries, activeVariant, view, unopened]);
 
   // On mount, if a generation was in flight when the tab was closed/reloaded,
   // reconnect: the server kept generating (and saving) each itinerary, so poll
@@ -546,6 +557,7 @@ const Index = () => {
         const structuredData = parseStructuredItinerary(displayContent);
         setItineraries(prev => prev.map(it =>
           it.id === job.themeId ? { ...it, content: displayContent, structuredData } : it));
+        setUnopened(prev => ({ ...prev, [job.themeId]: true }));
         notifyVariantReady(
           { id: job.themeId, name: job.name, emoji: job.emoji },
           job.destination?.[0] ?? destinationRef.current,
@@ -1223,6 +1235,8 @@ const Index = () => {
       const structuredData = parseStructuredItinerary(displayContent);
       setItineraries(prev => prev.map(it =>
         it.id === theme.id ? { ...it, content: displayContent, structuredData } : it));
+      // An unlock fills in a trip they already know.
+      if (!resumeBatchId) setUnopened(prev => ({ ...prev, [theme.id]: true }));
     };
 
     setLoadingVariants(prev => ({ ...prev, [theme.id]: true }));
@@ -2294,6 +2308,7 @@ const Index = () => {
                   activeIndex={activeVariant}
                   onSelect={(i) => { setComparing(false); handleSelectVariant(i); }}
                   loadingVariants={loadingVariants}
+                  unopened={unopened}
                   noneActive={comparing && itineraries.length > 1}
                   onPass={(i, action, reason) => { void handlePassOption(i, action, reason); }}
                   replacing={replacingOptions}
