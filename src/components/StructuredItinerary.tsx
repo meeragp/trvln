@@ -23,6 +23,7 @@ import {
   type DayStop,
 } from "@/lib/dayRoute";
 import { checkoutTime, daySpend, dayWalking, formatSpend } from "@/lib/dayFacts";
+import { hikeUrl, isAllTrailsUrl, isHike, isMapUrl } from "@/lib/trailLink";
 import {
   applicableMeta, daySections, descriptionFacts, organizeDayNotes, stopRole,
   type DayBanner, type HoursChip, type StopRole,
@@ -827,7 +828,13 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     const key = activityKey(dayIdx, periodIdx, actIdx);
     const fb = getFeedback(key);
     const displayName = fb.updatedName ?? activity.name;
-    const bookingUrl = fb.updatedName ? undefined : activity.bookingUrl;
+    const hike = isHike(fb.updatedName ? { name: displayName } : activity);
+    const ownUrl = fb.updatedName ? fb.updatedUrl : activity.bookingUrl;
+    // A hike's map pin or AllTrails page is somewhere to look, not to book.
+    const bookingUrl = fb.updatedName || (hike && (isMapUrl(activity.bookingUrl) || isAllTrailsUrl(activity.bookingUrl)))
+      ? undefined
+      : activity.bookingUrl;
+    const where = data.days[dayIdx].location;
     return renderCard({
       key,
       stop: stopByKey.get(key),
@@ -837,7 +844,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
       duration: activity.duration,
       cost: activity.cost,
       bookingUrl,
-      linkUrl: stopUrl(fb.updatedName ? fb.updatedUrl : activity.bookingUrl, displayName, data.days[dayIdx].location),
+      linkUrl: hike ? hikeUrl(ownUrl, displayName, where) : stopUrl(ownUrl, displayName, where),
       linkLabel: bookingUrl ? `Book ${displayName}` : displayName,
       notes: dayNotes?.stopNotes.get(key),
       hadNotes: notes.byStop.has(activityNoteKey(dayIdx, periodIdx, actIdx)),
