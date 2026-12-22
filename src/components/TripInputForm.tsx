@@ -19,7 +19,7 @@ import {
   type DestinationHints, type InferableField, type InferredFields,
 } from "@/lib/inspirationInsights";
 import { bedroomsFor, clampGroupSize, GROUP_SIZE_MAX, GROUP_SIZE_MIN, isGroupTrip, partySize } from "@/lib/party";
-import { wishesForDay } from "@/lib/wishPrompts";
+import { useDailyWishes, WISH_COUNT } from "@/lib/dailyWishes";
 import { format, differenceInDays } from "date-fns";
 import type { DateRange } from "react-day-picker";
 
@@ -368,8 +368,7 @@ export function TripInputForm({
     }
   };
 
-  // Picked once, so the list never changes under someone mid-form.
-  const [wishPrompts] = useState(() => wishesForDay(new Date()));
+  const wishes = useDailyWishes();
 
   const applyWish = (wish: string) => {
     updatePreferences({ additionalNotes: wish });
@@ -656,24 +655,35 @@ export function TripInputForm({
         />
       </section>
 
-      <section className="min-w-0">
-        <h3 className="font-body text-[15px] font-semibold tracking-normal">Not sure where yet? Start with a wish</h3>
-        <p className="mb-3 mt-1 text-sm text-muted-foreground">Tap one, then make it yours.</p>
-        <ul className="border-b border-border">
-          {wishPrompts.map((wish, i) => (
-            <li key={wish} className={cn("border-t", i === 0 ? "border-foreground" : "border-border")}>
-              <button
-                type="button"
-                onClick={() => applyWish(wish)}
-                className="group flex w-full items-center justify-between gap-4 py-3.5 text-left"
-              >
-                <span className="font-display text-2xl leading-tight group-hover:text-primary md:text-[28px]">{wish}</span>
-                <ArrowRight aria-hidden="true" className="h-5 w-5 shrink-0 text-muted-foreground group-hover:text-foreground" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
+      {/* Starting points for someone who knows the feeling they want but not
+          the place. Left out if today's can't be loaded. */}
+      {wishes !== null && (
+        <section className="min-w-0">
+          <h3 className="font-body text-[15px] font-semibold tracking-normal">Not sure where yet? Start with a wish</h3>
+          <p className="mb-3 mt-1 text-sm text-muted-foreground">Tap one, then make it yours.</p>
+          <ul className="border-b border-border" aria-busy={!wishes || undefined}>
+            {Array.from({ length: WISH_COUNT }, (_, i) => wishes?.[i]).map((wish, i) => (
+              <li key={i} className={cn("border-t", i === 0 ? "border-foreground" : "border-border")}>
+                {wish ? (
+                  <button
+                    type="button"
+                    onClick={() => applyWish(wish)}
+                    className="group flex w-full items-center justify-between gap-4 py-3.5 text-left"
+                  >
+                    <span className="font-display text-2xl leading-tight group-hover:text-primary md:text-[28px]">{wish}</span>
+                    <ArrowRight aria-hidden="true" className="h-5 w-5 shrink-0 text-muted-foreground group-hover:text-foreground" />
+                  </button>
+                ) : (
+                  // Same height as a wish, so nothing moves when they arrive.
+                  <div aria-hidden="true" className="py-3.5 font-display text-2xl leading-tight md:text-[28px]">
+                    <span className="inline-block h-4 w-3/5 animate-pulse rounded bg-muted" />
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   );
 
