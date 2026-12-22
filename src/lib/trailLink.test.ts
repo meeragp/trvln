@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allTrailsUrl, hikeUrl, isAllTrailsUrl, isHike, isMapUrl } from "./trailLink";
+import { allTrailsUrl, hikeUrl, isAllTrailsUrl, isHike, isMapUrl, webUrl } from "./trailLink";
 
 describe("isHike", () => {
   it("reads a hike from its tag or its name", () => {
@@ -35,5 +35,21 @@ describe("hike links", () => {
     expect(hikeUrl("https://www.google.com/maps/search/?api=1&query=Delicate+Arch", "Delicate Arch Trail", "Moab"))
       .toBe(allTrailsUrl("Delicate Arch Trail", "Moab"));
     expect(hikeUrl(undefined, "Delicate Arch Trail", "Moab")).toBe(allTrailsUrl("Delicate Arch Trail", "Moab"));
+  });
+});
+
+describe("webUrl", () => {
+  it("treats a link that is not a web address as no link", () => {
+    for (const bad of [undefined, "", "  ", "N/A", "TBD", "javascript:alert(1)", "mailto:a@b.co", "https://"]) {
+      expect(webUrl(bad)).toBeUndefined();
+    }
+    expect(webUrl(" https://www.recreation.gov/permits/1 ")).toBe("https://www.recreation.gov/permits/1");
+    expect(webUrl("www.alltrails.com/trail/us/utah/x")).toBe("https://www.alltrails.com/trail/us/utah/x");
+  });
+
+  it("never leaves a hike without a working link", () => {
+    for (const bad of [undefined, "", "  ", "N/A", "javascript:alert(1)"]) {
+      expect(hikeUrl(bad, "Delicate Arch Trail", "Moab")).toBe(allTrailsUrl("Delicate Arch Trail", "Moab"));
+    }
   });
 });

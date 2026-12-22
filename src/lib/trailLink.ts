@@ -7,6 +7,21 @@
 // card goes through DuckDuckGo's "first result" redirect, limited to
 // alltrails.com: one click lands on the trail's AllTrails page.
 
+/** The link as a usable web address, or undefined: a blank, "N/A", or a
+ *  javascript: link is no link. A bare "www.example.com/x" gets https://. */
+export const webUrl = (url?: string): string | undefined => {
+  const raw = (url ?? "").trim();
+  if (!raw) return undefined;
+  const withProto = /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : /^[\w-]+(\.[\w-]+)+(\/|$)/.test(raw) ? `https://${raw}` : null;
+  if (!withProto) return undefined;
+  try {
+    const u = new URL(withProto);
+    return u.protocol === "http:" || u.protocol === "https:" ? u.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 const HIKE_NAME = /\b(hikes?|hiking|trails?|trailheads?|trek|treks|trekking)\b/i;
 
 /** Whether a stop is a hike: tagged as one, or named as one. */
@@ -49,5 +64,7 @@ export const allTrailsUrl = (name: string, where?: string): string => {
  * one, a booking page when it has one (a guided hike), and otherwise the trail
  * on AllTrails — never a map search.
  */
-export const hikeUrl = (url: string | undefined, name: string, where: string): string =>
-  url && !isMapUrl(url) ? url : allTrailsUrl(name, where);
+export const hikeUrl = (url: string | undefined, name: string, where: string): string => {
+  const own = webUrl(url);
+  return own && !isMapUrl(own) ? own : allTrailsUrl(name, where);
+};
