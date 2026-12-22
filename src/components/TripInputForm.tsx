@@ -19,6 +19,7 @@ import {
   type DestinationHints, type InferableField, type InferredFields,
 } from "@/lib/inspirationInsights";
 import { bedroomsFor, clampGroupSize, GROUP_SIZE_MAX, GROUP_SIZE_MIN, isGroupTrip, partySize } from "@/lib/party";
+import { wishesForDay } from "@/lib/wishPrompts";
 import { format, differenceInDays } from "date-fns";
 import type { DateRange } from "react-day-picker";
 
@@ -165,21 +166,6 @@ const flightBudgetLabels = [
   { min: 25, max: 50, label: "Moderate" },
   { min: 50, max: 75, label: "Comfortable" },
   { min: 75, max: 100, label: "Premium" },
-];
-
-// Starting points for someone who knows the feeling they want but not the
-// place. Each one carries a constraint, so the planner has something to work
-// with even if the traveler adds nothing else.
-// Group trips are mixed in, so a crew sees the app plans for them too.
-const wishPrompts = [
-  "Somewhere warm in February, under 6 hours away",
-  "A girls' weekend for 6: beach, brunch, no early alarms",
-  "First time in Japan, beyond Tokyo",
-  "A family of 5, a week of easy beach days with the kids",
-  "A food city I can explore on foot",
-  "8 friends from 3 cities, meeting somewhere in the middle",
-  "A long weekend that feels like a real trip",
-  "Surprise me: one week, $1,500 each all in",
 ];
 
 const durationOptions = [
@@ -381,6 +367,9 @@ export function TripInputForm({
       mediaRef.current?.addUrl(text.trim());
     }
   };
+
+  // Picked once, so the list never changes under someone mid-form.
+  const [wishPrompts] = useState(() => wishesForDay(new Date()));
 
   const applyWish = (wish: string) => {
     updatePreferences({ additionalNotes: wish });
