@@ -658,7 +658,7 @@ export function TripInputForm({
 
       <section className="min-w-0">
         <h3 className="font-body text-[15px] font-semibold tracking-normal">Not sure where yet? Start with a wish</h3>
-        <p className="mb-3 mt-1 text-sm text-muted-foreground">Tap one and we'll suggest places that fit. Edit it to make it yours.</p>
+        <p className="mb-3 mt-1 text-sm text-muted-foreground">Tap one, then make it yours.</p>
         <ul className="border-b border-border">
           {wishPrompts.map((wish, i) => (
             <li key={wish} className={cn("border-t", i === 0 ? "border-foreground" : "border-border")}>

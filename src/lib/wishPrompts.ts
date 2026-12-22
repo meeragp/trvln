@@ -1,34 +1,35 @@
 // Starting points for someone who knows the feeling they want but not the
 // place. Each one carries a constraint, so the planner has something to work
-// with even if the traveler adds nothing else.
+// with even if the traveler adds nothing else. Keep them to about 30 characters,
+// so each fits on one line on a phone.
 
 export const OPEN_WISHES = [
-  "Somewhere warm in February, under 6 hours away",
-  "First time in Japan, beyond Tokyo",
-  "A food city I can explore on foot",
-  "A long weekend that feels like a real trip",
-  "Surprise me: one week, $1,500 each all in",
-  "Big mountains, easy hikes, a good bed at night",
-  "Two weeks by train, no rental car",
-  "An island that isn't a resort",
-  "Five days alone with a stack of books and the sea",
-  "Dark skies, hot springs and nowhere to be",
-  "Europe in the off season, small towns only",
-  "A road trip with a great stop every two hours",
-  "Art all day, natural wine all night",
-  "A first safari that doesn't cost a fortune",
-  "Learn to surf in a week, tacos after",
+  "Warm in February, short flight",
+  "Japan, beyond Tokyo",
+  "A food city on foot",
+  "A long weekend, far from home",
+  "Surprise me for $1,500",
+  "Big mountains, easy hikes",
+  "Two weeks by train",
+  "An island, no resorts",
+  "Five days, books and the sea",
+  "Dark skies and hot springs",
+  "Small towns, off season",
+  "A road trip with great stops",
+  "Art all day, wine all night",
+  "A first safari on a budget",
+  "Learn to surf in a week",
 ];
 
 export const GROUP_WISHES = [
-  "A girls' weekend for 6: beach, brunch, no early alarms",
-  "A family of 5, a week of easy beach days with the kids",
-  "8 friends from 3 cities, meeting somewhere in the middle",
-  "Three generations, one big house, a pool for the kids",
-  "A 40th birthday for 10, one unforgettable dinner",
-  "Two couples, one week, wine country without the crowds",
-  "A ski trip for 6 where half of us don't ski",
-  "4 old friends, a cabin and a lake, 3 nights",
+  "Girls' weekend for 6, beach",
+  "Family of 5, easy beach week",
+  "8 friends from 3 cities",
+  "Three generations, one house",
+  "A 40th birthday for 10",
+  "Two couples in wine country",
+  "Ski trip, half of us don't ski",
+  "4 old friends, a lake cabin",
 ];
 
 /** The five wishes to show on a given day, by the traveler's own calendar.
