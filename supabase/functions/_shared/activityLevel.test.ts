@@ -1,5 +1,5 @@
 import { deepStrictEqual as assertEquals, ok as assert } from "node:assert/strict";
-import { ACTIVITY_LEVELS, activityLevelClause, adventureLabelFor } from "./activityLevel.ts";
+import { ACTIVITY_LEVELS, activityLevelClause, activityPlanRule, activityReviewCheck, adventureLabelFor } from "./activityLevel.ts";
 import { ACTIVITY_LEVELS as FORM_LEVELS } from "../../../src/lib/activityLevel.ts";
 
 Deno.test("the form and the planner use the same levels", () => {
@@ -11,10 +11,11 @@ Deno.test("an active trip says how hard it should be", () => {
   assert(adventureLabelFor("active", "easy").includes("EASY"));
 });
 
-Deno.test("tough overnight hikes are hard; scrambling is what makes a trip expert", () => {
+Deno.test("overnight hikes are hard; expert is black-diamond, scrambling optional", () => {
   const hard = adventureLabelFor("active", "hard");
-  assert(hard.includes("overnight") && hard.includes("no scrambling"));
-  assert(!adventureLabelFor("active", "expert").includes("multi-day"));
+  assert(hard.includes("overnight") && hard.includes("nothing technical"));
+  const expert = adventureLabelFor("active", "expert");
+  assert(expert.includes("black-diamond") && expert.includes("not required"));
 });
 
 Deno.test("the level is ignored unless Active is picked, or when it is missing or unknown", () => {
@@ -30,8 +31,12 @@ Deno.test("research is steered only away from the ordinary level", () => {
   assert(activityLevelClause("active", "expert").includes("elevation gain"));
 });
 
-Deno.test("an expert plan has a floor, which stays out of the search", () => {
-  assert(adventureLabelFor("active", "expert").includes("at least one is a real scramble"));
-  assert(!activityLevelClause("active", "expert").includes("full days"));
-  assert(!adventureLabelFor("active", "easy").includes("full days"));
+Deno.test("only hard and expert trips have a minimum to plan and review against", () => {
+  for (const rule of [activityPlanRule, activityReviewCheck]) {
+    assert(rule("active", "expert").includes("EXPERT"));
+    assert(rule("active", "hard").includes("HARD"));
+    for (const [adventure, level] of [["active", "easy"], ["active", "moderate"], ["active", undefined], ["none", "expert"]]) {
+      assertEquals(rule(adventure, level), "");
+    }
+  }
 });

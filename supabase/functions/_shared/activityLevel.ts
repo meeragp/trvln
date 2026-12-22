@@ -15,23 +15,14 @@ const ADVENTURE_LABELS: Record<string, string> = {
   adrenaline: "Adrenaline junky",
 };
 
-// What each level means for a plan, concrete enough to pick a trail by. Hard
-// and expert differ by technical skill, not by length: a tough overnight hike
-// with no scrambling is hard.
+// What each level means, concrete enough to pick a trail by. Hard and expert
+// differ by how difficult the ground is, not by length: a tough overnight hike
+// on a good trail is hard.
 const LEVEL_MEANING: Record<ActivityLevel, string> = {
-  easy: "EASY — gentle walks and flat trails of an hour or two, calm-water paddles, relaxed bike paths; no fitness or experience needed, and no long or steep hikes",
+  easy: "EASY — gentle walks and flat trails of an hour or two, calm-water paddles, relaxed bike paths; no fitness or experience needed",
   moderate: "MODERATE — half-day hikes with some climbing, a few hours of kayaking or cycling; regular fitness, no technical skill",
-  hard: "HARD — full-day hikes with big climbs, long paddles and rides; fit and experienced, overnight and hut-to-hut hikes included. Nothing technical: no scrambling, exposed ridges or climbing gear",
-  expert: "EXPERT — scrambles, exposed ridges, technical summits and routes, serious water, for a day or several; very fit and skilled",
-};
-
-// What a level asks of the plan as a whole. Kept out of the activities search,
-// which only needs to know what to look for. Without a floor, "expert" trips
-// came back full of town walks and paved canyon paths.
-const NIGHTS_RULE = "Plan a night on the trail only if they ask for one, chose a backcountry atmosphere, or are on a trekking trip";
-const PLAN_RULE: Partial<Record<ActivityLevel, string>> = {
-  hard: `On an outdoor trip, most full days are built around an outing at this level; an easy stroll or a paved viewpoint path never counts as one. ${NIGHTS_RULE}`,
-  expert: `On an outdoor trip, most full days are built around a demanding outing, and at least one is a real scramble or technical route wherever the area has one in season. Choose it over the famous easy walk. Easy walks, paved paths and town hills only fill in around the big outings; the lighter days are for arrival, recovery or time on the water. For each big route say what skill and gear it needs, what rules it out, and whether it is planned with a guide or on their own. They have the experience, so never say a route suits less experienced people or steer them to something easier except as the bad-weather backup. ${NIGHTS_RULE}`,
+  hard: "HARD — full-day hikes with big climbs, long paddles and rides, overnight or hut-to-hut routes; fit and experienced, but nothing technical or exposed",
+  expert: "EXPERT — black-diamond difficulty: very steep, rough, exposed or technical routes, serious water; very fit and skilled. Scrambling is welcome but not required",
 };
 
 export const activityLevelOf = (value: unknown): ActivityLevel | null =>
@@ -49,7 +40,23 @@ export function adventureLabelFor(adventureLevel?: string | null, activityLevel?
   const label = ADVENTURE_LABELS[adventureLevel] ?? adventureLevel;
   const level = levelFor(adventureLevel, activityLevel);
   if (!level) return label;
-  return `${label}. How hard its physical activities (hikes, kayaking, cycling and the like) should be: ${LEVEL_MEANING[level]}.${PLAN_RULE[level] ? ` ${PLAN_RULE[level]}.` : ""} This sets difficulty, not quantity: it is no reason to add hikes to a city trip, and anything the traveler says in their own words about difficulty or mobility wins`;
+  return `${label}. Physical activities (hikes, kayaking, cycling and the like) should be ${LEVEL_MEANING[level]}. This sets difficulty, not quantity, so it adds no hikes to a city trip, and the traveler's own words about difficulty or mobility win over it`;
+}
+
+/** What hard and expert ask of a whole itinerary, for the call that plans one.
+ *  Empty for the gentler levels, which need no minimum. */
+export function activityPlanRule(adventureLevel?: string | null, activityLevel?: string | null): string {
+  const level = levelFor(adventureLevel, activityLevel);
+  if (level !== "hard" && level !== "expert") return "";
+  return `On an outdoor trip, most full days have one main outing that is truly ${level.toUpperCase()}. Town walks, paved paths and famous easy viewpoints only fill in around it; lighter days are for arrival, recovery or time on the water. Say what skill and gear each big outing needs and whether it is guided, and end its description with when to call it off, worded "Skip it in" plus the bad conditions ("Skip it in rain, snow or high wind."). Plan a night on the trail only if they ask for one, chose a backcountry atmosphere, or are on a trekking trip.`;
+}
+
+/** The same check for the plan review, which can name a harder route in time
+ *  for the day writers to use it. */
+export function activityReviewCheck(adventureLevel?: string | null, activityLevel?: string | null): string {
+  const level = levelFor(adventureLevel, activityLevel);
+  if (level !== "hard" && level !== "expert") return "";
+  return `**Too easy** — on an outdoor trip, if fewer than half of the full days have a main outing that is truly ${level.toUpperCase()}, report this first: take the easiest day that is not for arrival, recovery or water, and name one specific ${level.toUpperCase()} route near its area, used on no other day, to replace its main activity and its title.`;
 }
 
 /** The same for the activities search. Nothing for moderate, which is what
