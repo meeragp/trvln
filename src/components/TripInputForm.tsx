@@ -659,8 +659,7 @@ export function TripInputForm({
           the place. Left out if today's can't be loaded. */}
       {wishes !== null && (
         <section className="min-w-0">
-          <h3 className="font-body text-[15px] font-semibold tracking-normal">Not sure where yet? Start with a wish</h3>
-          <p className="mb-3 mt-1 text-sm text-muted-foreground">Tap one, then make it yours.</p>
+          <h3 className="mb-3 font-body text-[15px] font-semibold tracking-normal">Not sure where yet? Start with a wish</h3>
           <ul className="border-b border-border" aria-busy={!wishes || undefined}>
             {Array.from({ length: WISH_COUNT }, (_, i) => wishes?.[i]).map((wish, i) => (
               <li key={i} className={cn("border-t", i === 0 ? "border-foreground" : "border-border")}>
