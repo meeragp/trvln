@@ -11,11 +11,11 @@ Deno.test("an active trip says how hard it should be", () => {
   assert(adventureLabelFor("active", "easy").includes("EASY"));
 });
 
-Deno.test("overnight hikes are hard; expert is black-diamond, scrambling optional", () => {
+Deno.test("overnight hikes are hard; expert is steep and rough, scrambling optional", () => {
   const hard = adventureLabelFor("active", "hard");
   assert(hard.includes("overnight") && hard.includes("nothing technical"));
   const expert = adventureLabelFor("active", "expert");
-  assert(expert.includes("black-diamond") && expert.includes("not required"));
+  assert(expert.includes("very steep") && expert.includes("not required"));
 });
 
 Deno.test("the level is ignored unless Active is picked, or when it is missing or unknown", () => {
