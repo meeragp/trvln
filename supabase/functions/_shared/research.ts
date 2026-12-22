@@ -12,6 +12,7 @@
 
 import type { CostTracker } from "./costs.ts";
 import type { TripContext, TripPreferences } from "./tripPreferences.ts";
+import { activityLevelClause } from "./activityLevel.ts";
 import { partyFor } from "./party.ts";
 import { ADVISORY_RULE, advisoryCountries } from "./travelAdvisory.ts";
 import { HAIKU_REQUEST, responseText } from "./anthropic.ts";
@@ -476,9 +477,9 @@ export async function readTrip(args: {
   onDestination?: (resolvedCities: string[], destinationWasResolved: boolean) => Promise<void>;
 }): Promise<TripReading> {
   const {
-    cities, noFlight, departureCity, atmosphere, adventureLevel, foodDrink, interests, additionalNotes,
+    cities, noFlight, departureCity, atmosphere, foodDrink, interests, additionalNotes,
   } = args.preferences;
-  const { budgetInfo, flightBudget, durationContext, dateContext, guidedLabel, travelersLabel, stayBudgetSet, flightBudgetSet, origins } = args.trip;
+  const { budgetInfo, flightBudget, durationContext, dateContext, guidedLabel, adventureLabel, travelersLabel, stayBudgetSet, flightBudgetSet, origins } = args.trip;
   const themeVariant = args.themeName ? { name: args.themeName } : undefined;
   const ANTHROPIC_API_KEY = args.anthropicKey;
   const { costs, timePhase } = args;
@@ -523,7 +524,7 @@ The traveler's request:
 - Traveling as: ${travelersLabel}
 - Atmosphere: ${atmosphere?.join(", ") || "no preference"}
 - Interests (ranked): ${interests?.join(" > ") || "no preference"}
-- Adventure level: ${adventureLevel || "no preference"}
+- Adventure level: ${adventureLabel || "no preference"}
 - Guided vs self-serve: ${guidedLabel}
 - Food & drink: ${foodDrink?.join(", ") || "no preference"}
 - Budget: ${stayBudgetSet ? `${budgetInfo.label} (${budgetInfo.accommodation})` : "not set"}
@@ -636,7 +637,7 @@ ${themeVariant?.name ? `This itinerary's theme is "${themeVariant.name}". The de
 - Traveling as: ${travelersLabel}
 - Atmosphere: ${atmosphere?.join(", ") || "no preference"}
 - Interests: ${interests?.join(", ") || "no preference"}
-- Adventure level: ${adventureLevel || "active"}
+- Adventure level: ${adventureLabel || "Active"}
 - Food preferences: ${foodDrink?.join(", ") || "no preference"}
 - Accommodation budget: ${stayBudgetSet ? `${budgetInfo.label} (${budgetInfo.accommodation})` : "not set (mid-range)"}
 - Flight budget: ${noFlight ? "no flight needed (local/ground trip)" : flightBudgetSet ? flightBudget + " round trip" : "not set"}
@@ -799,7 +800,7 @@ export function buildQuerySpecs(args: {
       // from, and what is overrated is as useful as what is good.
       {
         key: 'activities',
-        query: `What is genuinely worth doing in ${destinationStr} for ${interestsStr} travelers, and what is each one actually like to do? For every recommendation: the specific name, what makes it worth the time, the time of day it is best and why, how long it realistically takes including getting there, and what it costs. Then cover two more things: what is overrated here and what people who know the place do instead, and which areas reward an unstructured hour on foot and what you would actually come across in them.${themeStr ? ` Weight this toward ${themeStr}.` : ''} ${budgetInfo.label} budget.${notesClause} Judge how well-trodden something is relative to ${destinationStr} itself — what people who know this place consider the tourist trail — not by how famous it is to an outsider.${interpretationClause}${groupClause('activities')}${sourceClause('activities')}`,
+        query: `What is genuinely worth doing in ${destinationStr} for ${interestsStr} travelers, and what is each one actually like to do? For every recommendation: the specific name, what makes it worth the time, the time of day it is best and why, how long it realistically takes including getting there, and what it costs. Then cover two more things: what is overrated here and what people who know the place do instead, and which areas reward an unstructured hour on foot and what you would actually come across in them.${themeStr ? ` Weight this toward ${themeStr}.` : ''} ${budgetInfo.label} budget.${notesClause} Judge how well-trodden something is relative to ${destinationStr} itself — what people who know this place consider the tourist trail — not by how famous it is to an outsider.${interpretationClause}${activityLevelClause(args.preferences.adventureLevel, args.preferences.activityLevel)}${groupClause('activities')}${sourceClause('activities')}`,
       },
 
       // Restaurants and food scene — emphasise currently operating

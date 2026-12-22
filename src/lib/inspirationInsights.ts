@@ -4,12 +4,15 @@
 // pre-fills both, so the traveler corrects a guess instead of answering every
 // question from blank.
 import type { TripPreferences } from "@/components/TripInputForm";
+import type { ActivityLevel } from "@/lib/activityLevel";
 import { flightPosition, stayPosition } from "@/lib/budgetScale";
 
 export interface InferredVibe {
   summary: string;
   atmosphere: string[];
   adventureLevel: string | null;
+  /** How hard the activities should be, for an active trip */
+  activityLevel?: string | null;
   foodDrink: string[];
   interests: string[];
 }
@@ -52,7 +55,7 @@ export interface DestinationHints {
 export const INFERABLE_FIELDS = [
   'dateFlexibility', 'targetMonth', 'startDate', 'endDate', 'durationFlexibility', 'durationDays',
   'budgetAccommodation', 'budgetFlight', 'noFlight', 'departureCity', 'flightDirectness',
-  'travelers', 'groupSize', 'guidedPreference', 'atmosphere', 'adventureLevel', 'foodDrink', 'interests',
+  'travelers', 'groupSize', 'guidedPreference', 'atmosphere', 'adventureLevel', 'activityLevel', 'foodDrink', 'interests',
 ] as const satisfies readonly (keyof TripPreferences)[];
 
 export type InferableField = typeof INFERABLE_FIELDS[number];
@@ -60,7 +63,7 @@ export type InferredFields = Partial<Pick<TripPreferences, InferableField>>;
 
 // Who is going (and how many) is asked on the Logistics step, next to the
 // stay it sizes, so it counts there.
-export const VIBE_FIELDS = ['atmosphere', 'adventureLevel', 'guidedPreference', 'foodDrink', 'interests'] as const;
+export const VIBE_FIELDS = ['atmosphere', 'adventureLevel', 'activityLevel', 'guidedPreference', 'foodDrink', 'interests'] as const;
 export const LOGISTICS_FIELDS = INFERABLE_FIELDS.filter(f => !(VIBE_FIELDS as readonly string[]).includes(f));
 
 // Fields that are never put back when a reading stops mentioning them. The
@@ -87,6 +90,7 @@ export function mergeVibes(prev: InferredVibe | null, next: InferredVibe | null)
     summary: next.summary || prev.summary,
     atmosphere: union(prev.atmosphere, next.atmosphere),
     adventureLevel: next.adventureLevel ?? prev.adventureLevel,
+    activityLevel: next.activityLevel ?? prev.activityLevel,
     foodDrink: union(prev.foodDrink, next.foodDrink),
     interests: union(prev.interests, next.interests),
   };
@@ -171,6 +175,11 @@ export function readingTargets(
 
   if (v?.atmosphere.length) t.atmosphere = v.atmosphere;
   if (v?.adventureLevel) t.adventureLevel = v.adventureLevel;
+  // How hard only means something on an active trip, so a level read from a
+  // video is dropped when their own words make the trip a relaxed one
+  if (v?.activityLevel && (!v.adventureLevel || v.adventureLevel === 'active')) {
+    t.activityLevel = v.activityLevel as ActivityLevel;
+  }
   if (v?.foodDrink.length) t.foodDrink = v.foodDrink;
   if (v?.interests.length) t.interests = v.interests;
   return t;

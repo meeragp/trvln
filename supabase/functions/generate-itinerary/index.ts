@@ -1592,7 +1592,6 @@ serve(async (req) => {
       departureCity,
       flightDirectness,
       atmosphere,
-      adventureLevel,
       guidedPreference,
       foodDrink,
       interests,
@@ -1600,7 +1599,7 @@ serve(async (req) => {
     } = preferences;
 
     const trip = describeTrip(preferences);
-    const { budgetInfo, flightBudget, durationContext, dateContext, guidedLabel, travelersLabel, groupNotes, stayBudgetSet, flightBudgetSet, origins, originsNotes } = trip;
+    const { budgetInfo, flightBudget, durationContext, dateContext, guidedLabel, adventureLabel, travelersLabel, groupNotes, stayBudgetSet, flightBudgetSet, origins, originsNotes } = trip;
 
     // Theme variant context
     const themeContext = themeContextFor(themeVariant);
@@ -1690,7 +1689,7 @@ ${calendarText ? `\n${calendarText}\n` : ""}
 **VIBE**:
 - Traveling as: ${travelersLabel}
 - Atmosphere: ${atmosphere?.length > 0 ? atmosphere.join(", ") : "No preference"}
-- Adventure level: ${adventureLevel || "No preference"}
+- Adventure level: ${adventureLabel || "No preference"}
 - Guided vs self-serve: ${guidedLabel}
 - Food & drink: ${foodDrink?.length > 0 ? foodDrink.join(", ") : "No preference"}
 - Interests (ranked): ${interests?.length > 0 ? interests.join(" > ") : "No preference"}
@@ -2781,7 +2780,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
             const critiquePrompt = `You are reading a travel plan before it gets written up, the way a senior planner reads a junior's draft. You are not rewriting it — you are saying what is wrong with it.
 
 The traveler asked for: ${durationContext}, ${stayBudgetSet ? `${budgetInfo.label} budget` : "no budget given"}, ${dateContext}.
-Interests: ${interests?.join(" > ") || "none stated"}. Atmosphere: ${atmosphere?.join(", ") || "none stated"}. Adventure level: ${adventureLevel || "none stated"}. Traveling as: ${travelersLabel}.${groupNotes ? " Check that stays, tables and transport fit the whole group." : ""}
+Interests: ${interests?.join(" > ") || "none stated"}. Atmosphere: ${atmosphere?.join(", ") || "none stated"}. Adventure level: ${adventureLabel || "none stated"}. Traveling as: ${travelersLabel}.${groupNotes ? " Check that stays, tables and transport fit the whole group." : ""}
 In their words: ${tripNotes || "nothing further"}
 ${sourcePlan?.tripCharacter ? `What this trip actually is: ${sourcePlan.tripCharacter}` : ""}${sourcePlan?.avoid?.length ? `\n\nThings that would make this feel canned to this traveler:\n${sourcePlan.avoid.map(a => `- ${a}`).join("\n")}` : ""}
 
@@ -2791,7 +2790,7 @@ ${JSON.stringify(rosterForReview)}
 Look for these specifically:
 1. **Pacing** — every day the same intensity, a heavy day scheduled on arrival, a long run with no let-up, or a final day that assumes an evening the traveler does not have.
 2. **Geography** — a day whose stops are scattered across the map, or a move that costs more of the day than it gives back.
-3. **Fit** — anything on the canned list above, or an inclusion that contradicts something the traveler explicitly asked for.
+3. **Fit** — anything on the canned list above, or an inclusion that contradicts something the traveler explicitly asked for, including a hike or outing clearly easier or harder than the level they gave.
 4. **Omission** — something they said they came for that appears nowhere, or lands so late that one bad weather day would take it from them.
 5. **Repetition** — two days that would read almost identically to the person living them.${commitments.length ? `
 6. **Fixed events** — the traveler is attending ${commitments.map(c => c.name).join("; ")} on the dates given. Each plan entry carries its date: an event day with a long hike, a big outing or a far-off anchor around the event, or a free day crammed so full that the event day pays for it.` : ""}

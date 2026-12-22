@@ -84,6 +84,7 @@ Then, looking at all the images together, read what kind of trip this person is 
 - "summary": at most 10 words, lower case, naming what is actually shown (e.g. "coastal hikes, seafood, small towns")
 - "atmosphere": any of ${JSON.stringify(VIBE_OPTIONS.atmosphere)}
 - "adventureLevel": one of ${JSON.stringify(VIBE_OPTIONS.adventureLevel)} ("none" means relaxed), or null if the images don't say
+- "activityLevel": one of ${JSON.stringify(VIBE_OPTIONS.activityLevel)}, only with adventureLevel "active" and only when the images clearly show how hard the activity is (a flat lakeside path is "easy", an exposed summit scramble is "expert"). Otherwise null
 - "foodDrink": any of ${JSON.stringify(VIBE_OPTIONS.foodDrink)}
 - "interests": any of ${JSON.stringify(VIBE_OPTIONS.interests)} ("instagram" means photo spots, "activities" means adventures)
 
@@ -104,6 +105,7 @@ Return a JSON object with this exact structure:
     "summary": "...",
     "atmosphere": [],
     "adventureLevel": null,
+    "activityLevel": null,
     "foodDrink": [],
     "interests": []
   },

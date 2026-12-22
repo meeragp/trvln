@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
+import { adventureLabelFor } from "../_shared/activityLevel.ts";
 import { GROUP_SIZE_MAX, travelersLabelFor } from "../_shared/party.ts";
 import { isBudgetSet, originsOf } from "../_shared/tripPreferences.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -56,6 +57,7 @@ const PreferencesSchema = z.object({
   flightDirectness: z.enum(['nonstop', 'short-layover', 'long-layover']).default('short-layover'),
   atmosphere: z.array(z.string().max(50)).max(10).default([]),
   adventureLevel: z.enum(['none', 'family', 'active', 'adrenaline']).default('active'),
+  activityLevel: z.string().max(50).optional(),
   guidedPreference: z.enum(['self-guided', 'some-guided', 'fully-guided']).default('some-guided'),
   foodDrink: z.array(z.string().max(50)).max(10).default([]),
   interests: z.array(z.string().max(50)).max(20).default([]),
@@ -157,6 +159,7 @@ serve(async (req) => {
       flightDirectness,
       atmosphere,
       adventureLevel,
+      activityLevel,
       guidedPreference,
       foodDrink,
       interests,
@@ -233,13 +236,6 @@ serve(async (req) => {
     }
 
     // Adventure level labels
-    const adventureLabels: Record<string, string> = {
-      'none': 'Relaxed',
-      'family': 'Family-friendly',
-      'active': 'Active',
-      'adrenaline': 'Adrenaline junky'
-    };
-
     // Build date context
     let dateContext = "";
     if (dateFlexibility === "strict" && startDate && endDate) {
@@ -278,7 +274,7 @@ ${reachLine(reach, departureCity)}
 ## VIBE
 Traveling as: ${travelersLabelFor(travelers, groupSize)}
 Atmosphere: ${atmosphere?.length > 0 ? atmosphere.join(", ") : "Not specified"}
-Adventure level: ${adventureLabels[adventureLevel] || adventureLevel || "Not specified"}
+Adventure level: ${adventureLabelFor(adventureLevel, activityLevel) || "Not specified"}
 Guided preference: ${guidedPreference || "some-guided"}
 Food & drink preferences: ${foodDrink?.length > 0 ? foodDrink.join(", ") : "Not specified"}
 Interests (ranked): ${interests?.length > 0 ? interests.join(" > ") : "Not specified"}
