@@ -22,7 +22,7 @@ const LEVEL_MEANING: Record<ActivityLevel, string> = {
   easy: "EASY — gentle walks and flat trails of an hour or two, calm-water paddles, relaxed bike paths; no fitness or experience needed",
   moderate: "MODERATE — half-day hikes with some climbing, a few hours of kayaking or cycling; regular fitness, no technical skill",
   hard: "HARD — full-day hikes with big climbs, long paddles and rides, overnight or hut-to-hut routes; fit and experienced, but nothing technical or exposed",
-  expert: "EXPERT — black-diamond difficulty: very steep, rough, exposed or technical routes, serious water; very fit and skilled. Scrambling is welcome but not required",
+  expert: "EXPERT — the most difficult trails: very steep, rough, exposed or technical routes, serious water; very fit and skilled. Scrambling is welcome but not required",
 };
 
 export const activityLevelOf = (value: unknown): ActivityLevel | null =>
