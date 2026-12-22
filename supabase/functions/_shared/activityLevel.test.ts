@@ -13,7 +13,7 @@ Deno.test("an active trip says how hard it should be", () => {
 
 Deno.test("tough overnight hikes are hard; scrambling is what makes a trip expert", () => {
   const hard = adventureLabelFor("active", "hard");
-  assert(hard.includes("Overnight") && hard.includes("no scrambling"));
+  assert(hard.includes("overnight") && hard.includes("no scrambling"));
   assert(!adventureLabelFor("active", "expert").includes("multi-day"));
 });
 
@@ -28,4 +28,10 @@ Deno.test("the level is ignored unless Active is picked, or when it is missing o
 Deno.test("research is steered only away from the ordinary level", () => {
   assertEquals(activityLevelClause("active", "moderate"), "");
   assert(activityLevelClause("active", "expert").includes("elevation gain"));
+});
+
+Deno.test("an expert plan has a floor, which stays out of the search", () => {
+  assert(adventureLabelFor("active", "expert").includes("at least one is a real scramble"));
+  assert(!activityLevelClause("active", "expert").includes("full days"));
+  assert(!adventureLabelFor("active", "easy").includes("full days"));
 });
