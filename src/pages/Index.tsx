@@ -213,7 +213,7 @@ const clearPendingBatch = () => {
   try { window.localStorage.removeItem(PENDING_BATCH_KEY); } catch { /* ignore */ }
 };
 
-// Variants are generated one at a time, on demand, so the pending batch is
+// Variants are generated one at a time, so the pending batch is
 // built up and torn down job by job. Only a variant that actually started has a
 // job on the server; recording one that never ran would make the next load poll
 // for a row that will never exist.
@@ -407,12 +407,16 @@ const Index = () => {
   // the value it started under and bails out once it no longer matches, so a
   // superseded run can't overwrite the current one's results or loading flags.
   const runIdRef = useRef(0);
-  // Only the first variant is generated up front; the rest are generated when
-  // the user actually opens them. These hold what a later variant needs to run.
+  // Variants are generated one after another. This holds what the later ones
+  // need to run.
   const generationContextRef = useRef<GenerationContext | null>(null);
   // Variants already kicked off, so re-opening a tab mid-generation doesn't
   // start a second run for the same theme.
   const startedVariantsRef = useRef<Set<string>>(new Set());
+  // The run whose options are all written without being opened (see the effect
+  // after startVariant). Any newer run, a new search or opening a saved trip
+  // moves runIdRef on and so switches this off.
+  const autoWriteRunRef = useRef<number | null>(null);
   // Options the traveler passed on. One still waiting its turn in the
   // generation queue is skipped, and their ids are never handed out again.
   const discardedRef = useRef<Set<string>>(new Set());
@@ -551,12 +555,18 @@ const Index = () => {
     (async () => {
       await Promise.all(pending.jobs.map(pollJob));
       if (isStale()) return; // a new generation took over
+      // Carry on with the rest of the options, as long as the trip on screen
+      // is the one that was being written. Not before the running ones land:
+      // two at once starve each other (see enqueueVariant).
+      if (itineraries.some(it => it.batchId === pending.batchId)) autoWriteRunRef.current = runId;
       setIsGenerating(false);
       setIsReconnecting(false);
       clearPendingBatch();
     })();
 
     return () => { unmounted = true; };
+    // Runs once, on the trip restored with the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const getHeaders = useCallback(() => functionHeaders(), []);
@@ -1187,7 +1197,7 @@ const Index = () => {
 
   // Generate one variant end to end: stream it, and if the stream dies while the
   // server is still working, poll the job it left behind. Used both for the
-  // variant generated up front and for the ones generated when opened.
+  // first variant and for the ones after it.
   const runVariant = useCallback(async (
     theme: ThemeRef,
     ctx: GenerationContext,
@@ -1196,7 +1206,6 @@ const Index = () => {
     resumeBatchId?: string,
   ): Promise<{ ok: boolean; stillPending: boolean; error?: unknown }> => {
     const isStale = () => runIdRef.current !== ctx.runId;
-    startedVariantsRef.current.add(theme.id);
 
     const jobId = ctx.jobIdByTheme[theme.id] ?? crypto.randomUUID();
     ctx.jobIdByTheme[theme.id] = jobId;
@@ -1278,21 +1287,26 @@ const Index = () => {
   // search calls pushed one variant's research from ~30s to ~114s, another's
   // plan pass from ~79s to ~96s, and both were killed mid-generation while the
   // third — the one that won the race for throughput — finished first. The
-  // traveler can only watch one variant anyway, so the others wait their turn,
-  // with their loading flag set immediately so the loading scene shows while
-  // queued.
+  // traveler can only watch one variant anyway, so the others wait their turn.
+  // One they open while it waits has its loading flag set immediately, so the
+  // loading scene shows while queued.
   const generationChainRef = useRef<Promise<unknown>>(Promise.resolve());
   const enqueueVariant = useCallback((
     theme: ThemeRef,
     ctx: GenerationContext,
     resumeBatchId?: string,
   ): Promise<{ ok: boolean; stillPending: boolean; error?: unknown }> => {
+    // Started from the moment it is queued: opening it again while it waits
+    // must not queue it twice.
+    startedVariantsRef.current.add(theme.id);
     setLoadingVariants(prev => ({ ...prev, [theme.id]: true }));
     const run = generationChainRef.current.then(() => {
       // The queue outlives any single trip: a variant enqueued before a
       // regenerate or reset should not run against the old context.
       if (runIdRef.current !== ctx.runId || discardedRef.current.has(theme.id)) {
         setLoadingVariants(prev => ({ ...prev, [theme.id]: false }));
+        // Never ran: if it ends up kept after all, it can still be written.
+        if (runIdRef.current === ctx.runId) startedVariantsRef.current.delete(theme.id);
         return { ok: false, stillPending: false };
       }
       return runVariant(theme, ctx, resumeBatchId);
@@ -1674,7 +1688,6 @@ const Index = () => {
     })();
   }, [user, entitlements, itineraries, resumeLockedVariants]);
 
-  // Opening a variant that hasn't been generated yet starts it.
   // A variant whose stream was cut off is otherwise stuck: its partial content
   // passes the "already has content" guard and its id is in startedVariants, so
   // re-clicking the tab does nothing and the error card's advice to regenerate
@@ -1704,8 +1717,15 @@ const Index = () => {
     });
   }, [itineraries, activeVariant, loadingVariants, enqueueVariant, rebuildContextFromVariants]);
 
+  const itinerariesRef = useRef(itineraries);
+  itinerariesRef.current = itineraries;
+  const activeVariantRef = useRef(activeVariant);
+  activeVariantRef.current = activeVariant;
+
   // Starts writing an option not written yet (no-op for one already started).
-  const startVariant = useCallback((theme: ItineraryVariant) => {
+  // `auto`: nobody opened it, so its phone text is sent only if they are on it
+  // by the time it's done.
+  const startVariant = useCallback((theme: ItineraryVariant, auto = false) => {
     if (theme.content || startedVariantsRef.current.has(theme.id)) return;
 
     // After a reload the original context is gone, but a variant only needs the
@@ -1717,7 +1737,8 @@ const Index = () => {
       // Passed on while it was being written: nothing to tell them.
       if (discardedRef.current.has(theme.id)) return;
       if (result.ok) {
-        notifyVariantReady(theme, theme.destination?.[0] ?? destinationRef.current);
+        const onScreen = itinerariesRef.current[activeVariantRef.current]?.id === theme.id;
+        if (!auto || onScreen) notifyVariantReady(theme, theme.destination?.[0] ?? destinationRef.current);
         return;
       }
       if (runIdRef.current !== ctx.runId) return;
@@ -1733,6 +1754,18 @@ const Index = () => {
     });
   }, [enqueueVariant, rebuildContextFromVariants]);
 
+  // Write every option of a new trip, first to last, without waiting for each
+  // to be opened. The next one is picked only once nothing is being written, so
+  // one the traveler opens meanwhile (already queued by then) goes first.
+  useEffect(() => {
+    if (isGenerating || autoWriteRunRef.current !== runIdRef.current) return;
+    if (Object.values(loadingVariants).some(Boolean)) return;
+    const next = itineraries.find(it =>
+      !it.content && !startedVariantsRef.current.has(it.id) &&
+      !replacingOptions[it.id] && !discardedRef.current.has(it.id));
+    if (next) startVariant(next, true);
+  }, [isGenerating, itineraries, loadingVariants, replacingOptions, startVariant]);
+
   const handleSelectVariant = useCallback((index: number) => {
     setActiveVariant(index);
     const theme = itineraries[index];
@@ -1744,12 +1777,9 @@ const Index = () => {
   // it for a new one, remove it, or keep it with a note for when it is
   // written. And they can ask for another. What they passed on, and why, goes
   // into their preferences, so every later suggestion steers away from it.
-  // New options are only suggested here, not written: like the others, each
-  // is written when opened (or straight away when it takes the open slot).
-  const itinerariesRef = useRef(itineraries);
-  itinerariesRef.current = itineraries;
-  const activeVariantRef = useRef(activeVariant);
-  activeVariantRef.current = activeVariant;
+  // New options are only suggested here, not written: on a new trip each is
+  // written in its turn like the others, on a saved one when it is opened (or
+  // straight away when it takes the open slot).
   const comparingRef = useRef(comparing);
   comparingRef.current = comparing;
 
@@ -1794,7 +1824,7 @@ const Index = () => {
     if (action === 'note') {
       if (option.content || loadingVariants[option.id]) return;
       setItineraries(prev => prev.map(it => (it.id === option.id ? { ...it, note: reason } : it)));
-      toast({ title: "Got it", description: `We'll plan ${option.name} with that in mind when you open it.` });
+      toast({ title: "Got it", description: `We'll plan ${option.name} with that in mind.` });
       return;
     }
     if (action === 'remove' && itineraries.length < 2) return;
@@ -2009,17 +2039,16 @@ const Index = () => {
       setItineraries(themes.map(t => ({ ...t, content: "" })));
       setLoadingVariants({});
 
-      // Generate only the first variant now. Producing all three up front meant
-      // waiting on the slowest of three long generations before seeing anything,
-      // and two of them were usually never opened. The rest start when the user
-      // actually switches to them.
+      // Generate the first variant now; the rest follow one at a time once it
+      // is done (see the effect after startVariant), so the first is on screen
+      // as soon as it can be.
       const ctx: GenerationContext = {
         preferences: effectivePreferences,
         batchId,
         jobIdByTheme: {},
         runId,
         // Every variant of this trip reuses the one research pass, including
-        // the ones generated later when the user switches themes.
+        // the ones generated after the first.
         researchId,
       };
       generationContextRef.current = ctx;
@@ -2028,6 +2057,7 @@ const Index = () => {
       // lookup.
       void researchDone.then(ok => { if (!ok) ctx.researchId = null; });
       startedVariantsRef.current = new Set();
+      autoWriteRunRef.current = runId;
 
       const result = await enqueueVariant(themes[0], ctx);
       if (isStale()) return; // a newer generation took over while we streamed
@@ -2039,11 +2069,12 @@ const Index = () => {
         toast({
           title: `${themes[0].emoji} ${themes[0].name} is ready!`,
           description: themes.length > 1
-            ? "Tap another theme to build a different version of the trip"
+            ? "Have a look while we plan the other options"
             : "Explore your trip below",
         });
       } else if (result.error instanceof Error && result.error.message === 'payment_required') {
         // Stale client state slipped past the pre-check — the server said pay.
+        autoWriteRunRef.current = null;
         setView('input');
         setShowPaywall(true);
       } else {

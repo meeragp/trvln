@@ -83,6 +83,21 @@ describe("trip chooser", () => {
     expect(onSelect).toHaveBeenCalledWith(1);
   });
 
+  it("marks the option being planned beside its name, before anything is written", () => {
+    render(
+      <ItinerarySwitcher
+        variants={[variant("a", "Desert", pictured()), variant("b", "Coast"), variant("c", "Glaciers")]}
+        activeIndex={0}
+        onSelect={vi.fn()}
+        loadingVariants={{ b: true }}
+      />,
+    );
+    const coast = screen.getByRole("button", { name: /Coast/ });
+    expect(within(coast).getByRole("img", { name: "Planning this trip" })).toBeInTheDocument();
+    expect(within(coast).getByText("Coast tagline")).toBeInTheDocument();
+    expect(screen.getAllByRole("img", { name: "Planning this trip" })).toHaveLength(1);
+  });
+
   it("sets the trips' moments side by side, and opens or starts one", () => {
     const onOpen = vi.fn();
     render(

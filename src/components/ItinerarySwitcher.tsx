@@ -126,11 +126,7 @@ export function ItinerarySwitcher({
               className="h-28 w-full md:h-36"
               fallback={
                 <div className="flex h-28 w-full items-center bg-accent px-4 md:h-36">
-                  {isLoading ? (
-                    <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-                  ) : (
-                    <p className="text-sm leading-snug text-muted-foreground line-clamp-3">{variant.tagline}</p>
-                  )}
+                  <p className="text-sm leading-snug text-muted-foreground line-clamp-3">{variant.tagline}</p>
                 </div>
               }
             />
@@ -138,7 +134,9 @@ export function ItinerarySwitcher({
               <span className="flex items-center gap-2 text-[15px] font-medium text-foreground">
                 <span className="text-base leading-none">{variant.emoji}</span>
                 <span className="truncate">{variant.name}</span>
-                {isLoading && hasContent && <Loader2 className="ml-auto h-3 w-3 shrink-0 animate-spin" />}
+                {isLoading && (
+                  <Loader2 role="img" aria-label="Planning this trip" className="ml-auto h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
+                )}
               </span>
               {place && <span className="truncate text-[13px] text-muted-foreground">{place}</span>}
               {variant.note && !hasContent && (
