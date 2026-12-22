@@ -19,6 +19,7 @@ import {
   type DestinationHints, type InferableField, type InferredFields,
 } from "@/lib/inspirationInsights";
 import { bedroomsFor, clampGroupSize, GROUP_SIZE_MAX, GROUP_SIZE_MIN, isGroupTrip, partySize } from "@/lib/party";
+import { useDailyWishes, WISH_COUNT } from "@/lib/dailyWishes";
 import { format, differenceInDays } from "date-fns";
 import type { DateRange } from "react-day-picker";
 
@@ -165,21 +166,6 @@ const flightBudgetLabels = [
   { min: 25, max: 50, label: "Moderate" },
   { min: 50, max: 75, label: "Comfortable" },
   { min: 75, max: 100, label: "Premium" },
-];
-
-// Starting points for someone who knows the feeling they want but not the
-// place. Each one carries a constraint, so the planner has something to work
-// with even if the traveler adds nothing else.
-// Group trips are mixed in, so a crew sees the app plans for them too.
-const wishPrompts = [
-  "Somewhere warm in February, under 6 hours away",
-  "A girls' weekend for 6: beach, brunch, no early alarms",
-  "First time in Japan, beyond Tokyo",
-  "A family of 5, a week of easy beach days with the kids",
-  "A food city I can explore on foot",
-  "8 friends from 3 cities, meeting somewhere in the middle",
-  "A long weekend that feels like a real trip",
-  "Surprise me: one week, $1,500 each all in",
 ];
 
 const durationOptions = [
@@ -381,6 +367,8 @@ export function TripInputForm({
       mediaRef.current?.addUrl(text.trim());
     }
   };
+
+  const wishes = useDailyWishes();
 
   const applyWish = (wish: string) => {
     updatePreferences({ additionalNotes: wish });
@@ -667,24 +655,34 @@ export function TripInputForm({
         />
       </section>
 
-      <section className="min-w-0">
-        <h3 className="font-body text-[15px] font-semibold tracking-normal">Not sure where yet? Start with a wish</h3>
-        <p className="mb-3 mt-1 text-sm text-muted-foreground">Tap one and we'll suggest places that fit. Edit it to make it yours.</p>
-        <ul className="border-b border-border">
-          {wishPrompts.map((wish, i) => (
-            <li key={wish} className={cn("border-t", i === 0 ? "border-foreground" : "border-border")}>
-              <button
-                type="button"
-                onClick={() => applyWish(wish)}
-                className="group flex w-full items-center justify-between gap-4 py-3.5 text-left"
-              >
-                <span className="font-display text-2xl leading-tight group-hover:text-primary md:text-[28px]">{wish}</span>
-                <ArrowRight aria-hidden="true" className="h-5 w-5 shrink-0 text-muted-foreground group-hover:text-foreground" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
+      {/* Starting points for someone who knows the feeling they want but not
+          the place. Left out if today's can't be loaded. */}
+      {wishes !== null && (
+        <section className="min-w-0">
+          <h3 className="mb-3 font-body text-[15px] font-semibold tracking-normal">Not sure where yet? Start with a wish</h3>
+          <ul className="border-b border-border" aria-busy={!wishes || undefined}>
+            {Array.from({ length: WISH_COUNT }, (_, i) => wishes?.[i]).map((wish, i) => (
+              <li key={i} className={cn("border-t", i === 0 ? "border-foreground" : "border-border")}>
+                {wish ? (
+                  <button
+                    type="button"
+                    onClick={() => applyWish(wish)}
+                    className="group flex w-full items-center justify-between gap-4 py-3.5 text-left"
+                  >
+                    <span className="font-display text-2xl leading-tight group-hover:text-primary md:text-[28px]">{wish}</span>
+                    <ArrowRight aria-hidden="true" className="h-5 w-5 shrink-0 text-muted-foreground group-hover:text-foreground" />
+                  </button>
+                ) : (
+                  // Same height as a wish, so nothing moves when they arrive.
+                  <div aria-hidden="true" className="py-3.5 font-display text-2xl leading-tight md:text-[28px]">
+                    <span className="inline-block h-4 w-3/5 animate-pulse rounded bg-muted" />
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   );
 
