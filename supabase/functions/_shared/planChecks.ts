@@ -71,6 +71,30 @@ export function dedupeAnchors(days: PlanDay[], keep: (dayIndex: number, anchor: 
   return findings;
 }
 
+// "Descent and lakeside rest", "Summit, descent and recovery": the way down
+// from a hike, listed again as if it were a stop of its own.
+const OUTING_PART = /^(the )?(summit,? (and )?)?descent\b/i;
+
+/** Remove an activity that is only the way down from an outing earlier the
+ *  same day, whose duration already covers it. Mutates and returns `days`,
+ *  or an empty list when the writer returned none. */
+export function dropOutingParts(days: unknown): unknown[] {
+  if (!Array.isArray(days)) return [];
+  for (const day of days) {
+    // A bus to the trailhead is not an outing a descent could belong to.
+    let outing = false;
+    for (const period of Array.isArray(day?.periods) ? day.periods : []) {
+      if (!Array.isArray(period?.activities)) continue;
+      period.activities = period.activities.filter((a: { name?: unknown; tags?: unknown } | null) => {
+        if (outing && OUTING_PART.test(String(a?.name ?? "").trim())) return false;
+        if (!(Array.isArray(a?.tags) && a.tags.includes("transit"))) outing = true;
+        return true;
+      });
+    }
+  }
+  return days;
+}
+
 const placeKey = (s: unknown) =>
   String(s ?? "").split(",")[0].toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
 const samePlace = (a: string, b: string) => !!a && !!b && (a === b || a.includes(b) || b.includes(a));

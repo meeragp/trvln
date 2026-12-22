@@ -1,5 +1,5 @@
 import { deepStrictEqual as assertEquals, strictEqual } from "node:assert/strict";
-import { dedupeAnchors, reconcileStayNights } from "./planChecks.ts";
+import { dedupeAnchors, dropOutingParts, reconcileStayNights } from "./planChecks.ts";
 
 Deno.test("dedupeAnchors drops a repeated anchor from the later day only", () => {
   const days = [
@@ -69,4 +69,18 @@ Deno.test("reconcileStayNights keeps a base named differently from its days", ()
     { location: "Porto", nights: 2 },
     { location: "Douro Valley", nights: 3, area: "Pinhão riverfront" },
   ]);
+});
+
+Deno.test("a hike's way down is not a second activity; real stops stay", () => {
+  const names = (days: unknown[]) =>
+    (days as { periods: { activities: { name: string }[] }[] }[])[0].periods.map(p => p.activities.map(a => a.name));
+  const day = (...periods: string[][]) => [{ periods: periods.map(p => ({ activities: p.map(name => ({ name })) })) }];
+  assertEquals(names(dropOutingParts(day(["Mount Rundle scramble"], ["Summit, descent and recovery"], ["Bow River walk"]))),
+    [["Mount Rundle scramble"], [], ["Bow River walk"]]);
+  assertEquals(names(dropOutingParts(day(["Cory Pass"], ["Descent through Gargoyle Valley", "Hot springs"]))), [["Cory Pass"], ["Hot springs"]]);
+  assertEquals(names(dropOutingParts(day(["Canoe"], ["Summit Trail hike"]))), [["Canoe"], ["Summit Trail hike"]]);
+  assertEquals(names(dropOutingParts(day(["Descent into the Grand Canyon"]))), [["Descent into the Grand Canyon"]]);
+  const byShuttle = [{ periods: [{ activities: [{ name: "Shuttle", tags: ["transit"] }, { name: "Descent into the Grand Canyon" }] }] }];
+  assertEquals(names(dropOutingParts(byShuttle)), [["Shuttle", "Descent into the Grand Canyon"]]);
+  assertEquals(dropOutingParts(undefined), []);
 });
