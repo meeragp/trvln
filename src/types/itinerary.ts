@@ -6,6 +6,8 @@ export interface GeoPoint {
   lat: number;
   lng: number;
   placeId?: string;
+  // What Google calls the place; absent on stops placed before it was kept.
+  placeName?: string;
 }
 
 // Every stop (activity or dining option) carries a stable id once its trip

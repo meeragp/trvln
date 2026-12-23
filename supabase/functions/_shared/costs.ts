@@ -56,7 +56,7 @@ const PLACES_TEXT_SEARCH_FEE_USD = 0.035;
 // Google Places API (New) Place Photo: $7 per 1,000 photo requests.
 const PLACES_PHOTO_FEE_USD = 0.007;
 // Google Places API (New) Place Details at the Pro field tier (display name):
-// $17 per 1,000 requests.
+// $17 per 1,000 requests. Asking only for the id and photos is free.
 const PLACES_DETAILS_FEE_USD = 0.017;
 
 // Dated model ids ("claude-haiku-4-5-20251001") price as their base model,

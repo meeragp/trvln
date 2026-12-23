@@ -10,7 +10,7 @@ import { isPhoto, momentsFor, needsPictures } from "@/lib/tripPictures";
 import type { GeoPoint, ItineraryData, PlacePhoto } from "@/types/itinerary";
 
 export type StopPhotosRequest = {
-  stops: { placeId: string; label: string; names: string[] }[];
+  stops: { placeId: string; label: string; names: string[]; placeName?: string }[];
   /** Photos the trip already shows, so no stop repeats one. */
   avoid: string[];
 };
@@ -35,6 +35,7 @@ export function buildStopPhotosRequest(data: ItineraryData, dayIdx: number): Sto
       placeId,
       label: label.slice(0, 200),
       names: [name, mapQuery].filter((n): n is string => !!n).map(n => n.slice(0, 200)),
+      ...(coords.placeName ? { placeName: coords.placeName.slice(0, 200) } : {}),
     });
   };
   for (const period of day.periods ?? []) {

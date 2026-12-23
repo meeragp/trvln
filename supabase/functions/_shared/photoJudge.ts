@@ -12,19 +12,26 @@ import type { PlacePhoto } from "./placePhotos.ts";
 // first. A place with none keeps its drawn icon, which looks better than a
 // bad photo.
 //
-// Each photo looked at costs one Place Photo request, so callers pass few.
+// Each photo looked at costs one Place Photo request, so a place's first photo
+// is looked at alone, and the next ones only when it is not a great one.
 // ============================================================================
 
 export type PhotoGroup = {
   /** What the photo should show ("Dinner at Desert Bistro"). */
   label: string;
   photos: PlacePhoto[];
+  /** How many different photos of the place are wanted; one when not said. */
+  need?: number;
 };
 
-/** How many of a place's photos are worth paying to look at. */
+type Scored = { photo: PlacePhoto; score: number };
+
+/** The most of a place's photos worth paying to look at. */
 export const JUDGED_PER_PLACE = 3;
 /** The lowest score (0 to 10) a photo is shown at. */
 export const MIN_SCORE = 6;
+/** A photo this good is taken without looking for a better one. */
+export const GREAT_SCORE = 8;
 
 export const JUDGE_PROMPT = `You are the photo editor of a beautiful travel magazine, choosing pictures for a trip plan. For each numbered stop you are shown a few photos, each introduced by its id. Score every photo from 0 to 10 for how much it would make a traveler want to be there.
 
@@ -41,7 +48,7 @@ const scoreId = (group: number, photo: number) => `${group + 1}${String.fromChar
 
 /** Each group's photos worth showing, best first, from the model's scores.
  *  Null when the answer scores nothing, which is a failure, not a verdict. */
-export function applyScores(answer: unknown, groups: PhotoGroup[]): PlacePhoto[][] | null {
+export function applyScores(answer: unknown, groups: PhotoGroup[]): Scored[][] | null {
   const scores = answer && typeof answer === "object" ? (answer as Record<string, unknown>).scores : null;
   if (!scores || typeof scores !== "object") return null;
   const of = (g: number, p: number) => {
@@ -53,8 +60,7 @@ export function applyScores(answer: unknown, groups: PhotoGroup[]): PlacePhoto[]
     g.photos
       .map((photo, j) => ({ photo, score: of(i, j) ?? 0 }))
       .filter(x => x.score >= MIN_SCORE)
-      .sort((a, b) => b.score - a.score)
-      .map(x => x.photo));
+      .sort((a, b) => b.score - a.score));
 }
 
 function base64(bytes: Uint8Array): string {
@@ -80,22 +86,40 @@ async function thumbnail(photo: PlacePhoto, placesKey: string): Promise<string |
   }
 }
 
+type JudgeOptions = { placesKey: string | undefined; geminiKey: string | undefined; costs?: CostTracker; phase?: string };
+
 /**
- * Look at each group's photos (the first JUDGED_PER_PLACE) and keep the ones
- * worth showing, best first. Null when they could not be judged: the caller
- * decides whether to show them unjudged or try again another time. Never
- * throws.
+ * Each group's photos worth showing, best first. A group is null when its
+ * photos could not be judged: the caller decides whether to show them
+ * unjudged or try again another time. Never throws.
  */
-export async function judgePhotos(
+export async function pickBestPhotos(groups: PhotoGroup[], opts: JudgeOptions): Promise<(PlacePhoto[] | null)[]> {
+  const need = (g: PhotoGroup) => Math.min(g.need ?? 1, JUDGED_PER_PLACE);
+  const first = await judge(groups.map(g => ({ ...g, photos: g.photos.slice(0, need(g)) })), opts);
+  if (!first) return groups.map(() => null);
+  const more = groups.map((g, i) => ({
+    ...g,
+    photos: first[i].filter(x => x.score >= GREAT_SCORE).length >= need(g) ? [] : g.photos.slice(need(g), JUDGED_PER_PLACE),
+  }));
+  const second = await judge(more, opts);
+  return groups.map((_, i) => {
+    // Nothing good yet, and the rest could not be judged: not a verdict.
+    if (!second && more[i].photos.length && !first[i].length) return null;
+    return [...first[i], ...(second?.[i] ?? [])].sort((a, b) => b.score - a.score).map(x => x.photo);
+  });
+}
+
+/** Score every photo given, dropping the poor ones; null when that failed. */
+async function judge(
   groups: PhotoGroup[],
-  opts: { placesKey: string | undefined; geminiKey: string | undefined; costs?: CostTracker; phase?: string },
-): Promise<PlacePhoto[][] | null> {
+  opts: JudgeOptions,
+): Promise<Scored[][] | null> {
   const { placesKey, geminiKey, costs, phase = "photo_judge" } = opts;
   if (!groups.some(g => g.photos.length)) return groups.map(() => []);
   if (!placesKey || !geminiKey) return null;
   try {
     // Any photo that would not load is out: it would not load on the page.
-    const asked = groups.map(g => g.photos.slice(0, JUDGED_PER_PLACE));
+    const asked = groups.map(g => g.photos);
     costs?.addGooglePlacePhotos(`${phase}_thumbnails`, asked.flat().length);
     const loaded = await Promise.all(asked.map(async photos =>
       (await Promise.all(photos.map(async photo => ({ photo, url: await thumbnail(photo, placesKey) }))))

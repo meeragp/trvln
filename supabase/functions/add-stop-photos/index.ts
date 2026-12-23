@@ -17,6 +17,7 @@ const RequestSchema = z.object({
     placeId: z.string().regex(/^[A-Za-z0-9_-]{1,300}$/),
     label: z.string().min(1).max(200),
     names: z.array(z.string().min(1).max(200)).min(1).max(2),
+    placeName: z.string().max(200).optional(),
   })).min(1).max(12),
   avoid: z.array(z.string().max(1200)).max(60).optional(),
 });
