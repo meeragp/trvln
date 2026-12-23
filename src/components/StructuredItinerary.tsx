@@ -201,6 +201,10 @@ interface FeedbackState {
   // or booking page is never shown under the new name.
   updatedPrice?: string;
   updatedUrl?: string;
+  // Every place this stop has already been, and what was asked each time, so
+  // the next suggestion is new and still meets the earlier requests.
+  rejectedNames?: string[];
+  earlierRequests?: string[];
 }
 
 /** Why locked parts are locked, for viewers who can't unlock them. */
@@ -208,7 +212,6 @@ export type LockedNote = { day: { title: string; body: string }; bookings: strin
 
 interface Props {
   data: ItineraryData;
-  rawItinerary?: string;
   tripPreferences?: {
     cities?: string[];
     atmosphere?: string[];
@@ -254,7 +257,25 @@ const shortDate = (iso: string) => {
 const dayCardDate = (d: Date) => d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 const dayHeadingDate = (d: Date) => d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 
-export function StructuredItinerary({ data, rawItinerary, tripPreferences, editButton, editPanel, onUnlockRequest, lockedLabel, lockedNote, renderStopFooter, readOnly, stayPagesLoading, onDayShown }: Props) {
+const fullDate = (d: Date) => d.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+
+/** What a swap needs to know of the plan, with earlier swaps applied. */
+const planOutline = (data: ItineraryData, swaps: Record<ActivityKey, FeedbackState>) => ({
+  days: data.days.map((day, d) => ({
+    dayNumber: day.dayNumber,
+    title: day.title,
+    location: day.location,
+    transitNote: day.transitNote,
+    periods: (day.periods ?? []).map((period, p) => ({
+      label: period.label,
+      activities: (period.activities ?? []).map((a, i) => ({ name: swaps[activityKey(d, p, i)]?.updatedName ?? a.name })),
+      dining: (period.dining ?? []).map((o, i) => ({ name: swaps[diningKey(d, p, i)]?.updatedName ?? o.name })),
+    })),
+  })),
+  alternatives: data.alternatives?.map(a => ({ title: a.title, description: a.description })),
+});
+
+export function StructuredItinerary({ data, tripPreferences, editButton, editPanel, onUnlockRequest, lockedLabel, lockedNote, renderStopFooter, readOnly, stayPagesLoading, onDayShown }: Props) {
   const [activeTab, setActiveTab] = useState<Tab>('overview');
   const [activeDayIdx, setActiveDayIdx] = useState(0);
   const [activeStopKey, setActiveStopKey] = useState<ActivityKey | null>(null);
@@ -356,6 +377,13 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     [data.days, hasFormDates, tripPreferences?.flexibleDays, tripPreferences?.startDate, tripPreferences?.endDate],
   );
   const activeDayDate = datesByDay[activeDayIdx];
+  // When a stop happens, for finding it a replacement: its day's date, or on
+  // a trip without settled dates, the dates the plan was written for.
+  const stopDate = useCallback((dayIdx: number): string | undefined => {
+    const date = datesByDay[dayIdx];
+    if (date) return fullDate(date);
+    return recommendedDates ? `trip dates ${recommendedDates.slice(0, 150)}` : undefined;
+  }, [datesByDay, recommendedDates]);
   const firstStay = stayDatesByLocation.find(Boolean);
   const lastStay = [...stayDatesByLocation].reverse().find(Boolean);
   const stayAdults = adultsFor(tripPreferences?.travelers, tripPreferences?.groupSize);
@@ -429,6 +457,8 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     itemContent: string,
     itemContext: string,
     itemType: 'structured-activity' | 'structured-dining',
+    currentName: string,
+    itemDate?: string,
     itemPrice?: string,
   ) => {
     const state = feedbacks[key] ?? { vote: null, comment: '', isSubmitting: false };
@@ -445,8 +475,11 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             itemContext,
             itemType,
             ...(itemPrice ? { itemPrice } : {}),
+            ...(itemDate ? { itemDate } : {}),
+            rejectedNames: [...(state.rejectedNames ?? []), currentName].slice(-30),
+            earlierRequests: (state.earlierRequests ?? []).slice(-10),
             feedback: { vote: state.vote, comment: state.comment },
-            fullItinerary: rawItinerary || JSON.stringify(data),
+            fullItinerary: JSON.stringify(planOutline(data, feedbacks)),
             tripPreferences: tripPreferences || {},
           }),
         }
@@ -477,7 +510,14 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             updatedDescription = stripMarkdown(result.updatedContent);
           }
         }
-        setFeedback(key, { isSubmitting: false, updatedName, updatedDescription, updatedPrice, updatedUrl });
+        const request = state.comment.trim();
+        setFeedback(key, {
+          isSubmitting: false, updatedName, updatedDescription, updatedPrice, updatedUrl,
+          rejectedNames: [...(state.rejectedNames ?? []), currentName],
+          earlierRequests: request ? [...(state.earlierRequests ?? []), request] : state.earlierRequests,
+          // The vote and note were about the place that just left.
+          vote: null, comment: '',
+        });
         toast({ title: "Updated!", description: "This recommendation has been refreshed." });
       } else {
         setFeedback(key, { isSubmitting: false });
@@ -487,7 +527,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
       setFeedback(key, { isSubmitting: false });
       toast({ title: "Couldn't update", description: "Please try again", variant: "destructive" });
     }
-  }, [data, rawItinerary, tripPreferences, feedbacks]);
+  }, [data, tripPreferences, feedbacks]);
 
   const handleSubmitFeedback = useCallback((
     key: ActivityKey,
@@ -507,9 +547,11 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
       `${currentName}: ${currentDescription}`,
       `Day ${day.dayNumber}: ${day.title} > ${period.label}`,
       'structured-activity',
+      currentName,
+      stopDate(dayIdx),
       currentPrice,
     );
-  }, [data, feedbacks, submitItemFeedback]);
+  }, [data, stopDate, feedbacks, submitItemFeedback]);
 
   const handleSubmitDiningFeedback = useCallback((
     key: ActivityKey,
@@ -530,9 +572,11 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
       `${currentName}: ${currentDescription}`,
       `Day ${day.dayNumber}: ${day.title} > ${period.label}`,
       'structured-dining',
+      currentName,
+      stopDate(dayIdx),
       currentPrice,
     );
-  }, [data, feedbacks, submitItemFeedback]);
+  }, [data, stopDate, feedbacks, submitItemFeedback]);
 
   // ── Day route ──────────────────────────────────────────────────────────
   // Items swapped through the feedback flow keep their old coordinates, which
@@ -884,7 +928,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             <div className="flex justify-end">
               <Button size="sm" onClick={spec.onSubmit} disabled={fb.isSubmitting}>
                 {fb.isSubmitting ? (
-                  <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />Updating...</>
+                  <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />Finding a match…</>
                 ) : (
                   <><Send className="w-3.5 h-3.5 mr-1.5" />Submit</>
                 )}

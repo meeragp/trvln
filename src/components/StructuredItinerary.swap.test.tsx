@@ -41,6 +41,8 @@ describe("swapping a restaurant from feedback", () => {
 
     const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
     expect(body.itemType).toBe("structured-dining");
+    // No fixed dates: the dates the plan was written for.
+    expect(body.itemDate).toBe(`trip dates ${makeItinerary().summary.recommendedDates}`);
     expect(body.itemPrice).toBe("$10–$15/person");
     expect(body.feedback).toEqual({ vote: null, comment: "somewhere fancier" });
 
@@ -50,5 +52,47 @@ describe("swapping a restaurant from feedback", () => {
     const link = within(swapped).getAllByRole("link").map(a => a.getAttribute("href"));
     expect(link).toEqual([newUrl]);
     expect(screen.queryByText("Moab Diner")).not.toBeInTheDocument();
+  });
+
+  it("asks again with the date, every place turned down and what was asked before", async () => {
+    const names = ["Sunset Grill", "Desert Bistro"];
+    const fetchMock = vi.fn(async () => {
+      const name = names.shift()!;
+      return new Response(JSON.stringify({
+        changed: true,
+        replacement: { name, description: "Dinner above town.", url: "https://www.google.com/maps/search/?api=1&query=x" },
+      }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const sent = (n: number) => JSON.parse((fetchMock.mock.calls[n] as unknown as [string, RequestInit])[1].body as string);
+    const ask = (name: string, text: string) => {
+      const card = cardOf(name);
+      fireEvent.click(within(card).getByTitle("Request a change"));
+      const box = within(card).getByRole("textbox");
+      // The last note was about the place that left.
+      expect(box).toHaveValue("");
+      fireEvent.change(box, { target: { value: text } });
+      fireEvent.click(within(card).getByRole("button", { name: /Submit/ }));
+    };
+
+    const data = makeItinerary();
+    const end = new Date(2026, 11, 31 + data.days.length - 1);
+    const iso = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, "0")}-${String(end.getDate()).padStart(2, "0")}`;
+    render(<StructuredItinerary data={data} tripPreferences={{ dateFlexibility: "strict", startDate: "2026-12-31", endDate: iso }} />);
+    openDays();
+
+    ask("Moab Diner", "fun, lively but also romantic");
+    await screen.findByText("Sunset Grill");
+    expect(sent(0).itemDate).toBe("Thursday, December 31, 2026");
+    expect(sent(0).rejectedNames).toEqual(["Moab Diner"]);
+    expect(sent(0).earlierRequests).toEqual([]);
+
+    ask("Sunset Grill", "fancier");
+    await screen.findByText("Desert Bistro");
+    expect(sent(1).rejectedNames).toEqual(["Moab Diner", "Sunset Grill"]);
+    expect(sent(1).earlierRequests).toEqual(["fun, lively but also romantic"]);
+    // The plan it is fitted into is the one on screen, not the original.
+    expect(sent(1).fullItinerary).toContain("Sunset Grill");
+    expect(sent(1).fullItinerary).not.toContain("Moab Diner");
   });
 });
