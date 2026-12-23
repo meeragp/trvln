@@ -251,7 +251,8 @@ export const SEARCHAPI: FareProvider = {
       ]),
     };
   },
-  searchTimeoutMs: 15_000,
+  // Measured: most searches take 2-6s, one in six about 15s.
+  searchTimeoutMs: 25_000,
 };
 
 export const SERPAPI: FareProvider = {
@@ -416,16 +417,29 @@ const money = (n: number, currency: string) =>
 
 const stopCount = (it: Itinerary) => Math.max(0, (it.flights?.length ?? 1) - 1);
 
-/** The Google Flights page for this search, so the traveler lands on the same
- *  fares and dates and can change them there. */
+// Google Flights' own search links carry the search in `tfs`: a small
+// protobuf, base64. A `?q=Flights from SEA to DEN…` link only fills in the
+// dates and leaves the airports blank; this one opens the results.
+//   Info       { 3: repeated Leg; 8: passenger (1 adult); 9: seat (1 economy); 19: trip (1 round trip, 3 multi-city) }
+//   Leg        { 2: date "YYYY-MM-DD"; 13: repeated Airport from; 14: repeated Airport to }
+//   Airport    { 1: type (1 airport); 2: IATA code }
+const varint = (n: number) => { const b: number[] = []; while (n > 127) { b.push((n & 127) | 128); n >>>= 7; } b.push(n); return b; };
+const pbBytes = (field: number, bytes: number[]) => [...varint((field << 3) | 2), ...varint(bytes.length), ...bytes];
+const pbString = (field: number, text: string) => pbBytes(field, [...new TextEncoder().encode(text)]);
+const pbInt = (field: number, n: number) => [...varint(field << 3), ...varint(n)];
+const pbAirports = (field: number, list: string) => list.split(",").flatMap(code => pbBytes(field, [...pbInt(1, 1), ...pbString(2, code)]));
+const pbLeg = (date: string, from: string, to: string) => pbBytes(3, [...pbString(2, date), ...pbAirports(13, from), ...pbAirports(14, to)]);
+
+/** The Google Flights results page for this search, so the traveler lands on
+ *  the same fares and dates and can change them there. */
 export function googleFlightsUrl(q: FareQuery, response?: FlightsResponse | null): string {
   if (response?.search_metadata?.google_flights_url) return response.search_metadata.google_flights_url;
   const r = routeOf(q);
-  const from = r?.from ?? q.origin, arrive = r?.arrive ?? q.arriveAt.join(",");
-  const legs = r?.leave
-    ? `${from} to ${arrive} on ${q.out} then ${r.leave} to ${from} on ${q.back}`
-    : `${from} to ${arrive} on ${q.out} returning ${q.back}`;
-  return `https://www.google.com/travel/flights?q=${encodeURIComponent(`Flights from ${legs}`)}`;
+  if (!r) return "https://www.google.com/travel/flights";
+  const legs = [pbLeg(q.out, r.from, r.arrive), pbLeg(q.back, r.leave ?? r.arrive, r.from)];
+  const bytes = [...legs.flat(), ...pbInt(8, 1), ...pbInt(9, 1), ...pbInt(19, r.leave ? 3 : 1)];
+  const tfs = btoa(String.fromCharCode(...bytes));
+  return `https://www.google.com/travel/flights/search?tfs=${encodeURIComponent(tfs)}&hl=en&gl=us&curr=${q.currency ?? "USD"}`;
 }
 
 function toOption(it: Itinerary, url: string, currency: string, badge?: string): FlightOption | null {
@@ -476,6 +490,14 @@ export function pickFlightOptions(
     if (!it || seen.has(it) || options.length >= max) continue;
     seen.add(it);
     const option = toOption(it, url, currency, badge);
+    if (option) options.push(option);
+  }
+  // When the cheapest is also the fastest, the next cheapest fill the slots.
+  for (const it of byPrice) {
+    if (options.length >= max) break;
+    if (seen.has(it)) continue;
+    seen.add(it);
+    const option = toOption(it, url, currency);
     if (option) options.push(option);
   }
   return options;

@@ -65,19 +65,33 @@ The picker stored "All San Francisco Bay Airports" as `SFB`, which is Orlando Sa
 
 ## Checking it on live calls
 
-`scripts/compare-fares.ts` runs five real routes, plus a month window, through each provider that has a key. It writes a page listing every provider's cheapest fare next to a link to the same search on Google Flights. The docs don't state, and this checks:
-
-- the fares match the Google Flights page
-- a round-trip `price` is the round-trip total, per person with `adults=1`
-- whether `search_metadata.google_flights_url` comes back (if not, a `?q=` link is used)
+`scripts/compare-fares.ts` runs five real routes, plus a month window, through each provider that has a key. It writes a page listing every provider's cheapest fare next to a link to the same search on Google Flights.
 
 ```
 SEARCHAPI_API_KEY=... deno run -A scripts/compare-fares.ts
 ```
 
+Run on 2026-12-23 with SearchApi (about 17 searches across two runs), then each link opened on Google Flights:
+
+| Route | SearchApi cheapest | Google Flights page |
+|---|---|---|
+| New York → London, Feb 6–13 | $633 | $633 |
+| Bay Area → Tokyo, Feb 21 – Mar 3 | $827 | $827 |
+| Seattle → Denver, Jan 22–25 | $66 | $66 |
+| Chicago → Cancún, Feb 11–17 | $434 | "Cheapest from $434" |
+| Boston → Lisbon, home from Porto, Mar 8–17 | $726 | $726 "entire trip" |
+| New York → London, cheapest week in February | Feb 1–8, $568 | (calendar's 7-night price for Feb 1: $568) |
+
+What this settled:
+
+- Prices match Google Flights to the dollar.
+- A price is the whole round trip (or multi-city trip) for one adult, taxes included, so it is the per-person figure the budget uses. Google's page says so beside each price.
+- SearchApi returns no `search_metadata.google_flights_url`. A `?q=Flights from SEA to DEN…` link fills in only the dates and leaves the airports blank. So links are built the way Google Flights' own search links are: the search encoded in `tfs` (see `googleFlightsUrl`). They opened the matching results for every route, the multi-city one included.
+- SearchApi searches took 1–6s, and up to 15s for some (Chicago → Cancún, Boston → Lisbon). The search timeout is 25s.
+
 ## To turn it on
 
-1. Run the comparison above and check the links.
+1. Run the comparison above and check the links (done once, see above).
 2. Add the secret: `supabase secrets set SEARCHAPI_API_KEY=...` (or in the Supabase dashboard: Edge Functions → Secrets).
 3. Deploy as usual (the workflow deploys every function on merge).
 4. Generate a month trip and check the logs: the `[fares]` line shows the provider, the dates picked and the first fare per origin.

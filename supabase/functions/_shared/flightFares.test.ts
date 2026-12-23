@@ -229,6 +229,18 @@ Deno.test("cheapest, fastest and top pick, each once, in the plan's shape", () =
   assertEquals(options[0].airline, "United + Azores Airlines");
 });
 
+Deno.test("when the cheapest is also the fastest, the next cheapest fill the slots", () => {
+  const cheapFast = { flights: [seg("SEA", "DEN", "2027-01-22 13:33", "Frontier", "F9 1", 169)], total_duration: 169, price: 66 };
+  const options = pickFlightOptions({
+    best_flights: [cheapFast],
+    other_flights: [
+      { flights: [seg("SEA", "DEN", "2027-01-22 06:45", "Southwest", "WN 2", 150)], total_duration: 170, price: 157 },
+      { flights: [seg("SEA", "DEN", "2027-01-22 09:00", "United", "UA 3", 175)], total_duration: 175, price: 140 },
+    ],
+  }, { url: "u" });
+  assertEquals(options.map(o => [o.price, o.badge]), [["$66", "Best value"], ["$140", undefined], ["$157", undefined]]);
+});
+
 Deno.test("a traveler who wants nonstop sees the nonstop first", () => {
   const options = pickFlightOptions(response, { url: "u", flightDirectness: "nonstop" });
   assertEquals(options.map(o => o.badge), ["Nonstop", "Best value", "Top pick"]);
@@ -241,9 +253,20 @@ Deno.test("an empty answer gives no options", () => {
 
 Deno.test("the link opens the same search on Google Flights", () => {
   assertEquals(googleFlightsUrl(trip, { search_metadata: { google_flights_url: "https://g.test/x" } }), "https://g.test/x");
-  assertEquals(decodeURIComponent(googleFlightsUrl(trip).split("q=")[1]), "Flights from JFK to PDL on 2027-03-10 returning 2027-03-17");
-  assertEquals(decodeURIComponent(googleFlightsUrl({ ...trip, arriveAt: ["LIS"], leaveFrom: ["OPO"] }).split("q=")[1]),
-    "Flights from JFK to LIS on 2027-03-10 then OPO to JFK on 2027-03-17");
+  // Checked against Google Flights on 2026-12-23: this link opened the
+  // Seattle → Denver results for Jan 22-25 with the same $66 fare SearchApi
+  // returned, and the New York one (three airports) the same $633.
+  assertEquals(googleFlightsUrl({ origin: "SEA", arriveAt: ["DEN"], out: "2027-01-22", back: "2027-01-25" }),
+    "https://www.google.com/travel/flights/search?tfs=" +
+    encodeURIComponent("Gh4SCjIwMjctMDEtMjJqBwgBEgNTRUFyBwgBEgNERU4aHhIKMjAyNy0wMS0yNWoHCAESA0RFTnIHCAESA1NFQUABSAGYAQE=") +
+    "&hl=en&gl=us&curr=USD");
+  const tfsOf = (url: string) => atob(decodeURIComponent(new URL(url).searchParams.get("tfs")!));
+  const nyc = tfsOf(googleFlightsUrl({ ...trip, origin: "NYC", arriveAt: ["LHR"] }));
+  for (const code of ["JFK", "LGA", "EWR", "LHR"]) assert(nyc.includes(code));
+  // Home from another city: a multi-city search, the second leg from Porto.
+  const openJaw = tfsOf(googleFlightsUrl({ ...trip, arriveAt: ["LIS"], leaveFrom: ["OPO"] }));
+  assert(openJaw.indexOf("OPO") > openJaw.indexOf("2027-03-17"));
+  assertEquals(openJaw.charCodeAt(openJaw.length - 1), 3);
 });
 
 Deno.test("a failed request is null, never a throw", async () => {
