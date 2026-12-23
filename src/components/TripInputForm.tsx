@@ -99,8 +99,6 @@ interface TripInputFormProps {
   inferred?: InferredFields | null;
   /** Where those came from, as a phrase: "your photos and videos" */
   inferredFrom?: string;
-  /** A few words on the trip the inspiration reads as */
-  inspirationSummary?: string;
   /** When-to-go and what-your-budget-gets hints for the chosen places. */
   destinationHints?: DestinationHints | null;
   /** Tells the page which step is showing, so it can drop the big hero once
@@ -282,7 +280,7 @@ function Row({ label, hint, htmlFor, busy, children }: {
 
 export function TripInputForm({
   preferences, onPreferencesChange, onGenerate, isGenerating, onFramesReady,
-  isIdentifyingLocations, isReadingNotes, isFillingForm, isWaitingForBestTime, onInspirationSettled, inferred, inferredFrom, inspirationSummary,
+  isIdentifyingLocations, isReadingNotes, isFillingForm, isWaitingForBestTime, onInspirationSettled, inferred, inferredFrom,
   destinationHints, onStepChange,
 }: TripInputFormProps) {
   const [currentStep, setStep] = useState(0);
@@ -438,32 +436,8 @@ export function TripInputForm({
     !preferences.noFlight && mark('flightDirectness'),
   ].filter(Boolean).length;
 
-  // A short list of what the inspiration already answered, shown on the first
-  // step so the traveler can see it was understood before moving on
-  const carriedOver = [
-    whenInferred && (preferences.dateFlexibility === 'strict' && preferences.startDate && preferences.endDate
-      ? `${format(preferences.startDate, "MMM d")} – ${format(preferences.endDate, "MMM d")}`
-      : preferences.dateFlexibility === 'month'
-        ? whenIsSuggestion ? `${preferences.targetMonth} (best time to go)` : preferences.targetMonth
-        : null),
-    durationInferred && (preferences.durationFlexibility === 'strict'
-      ? `${preferences.durationDays} days`
-      : durationOptions.find(o => o.value === preferences.durationFlexibility)?.label),
-    (mark('travelers') || (isGroupTrip(preferences.travelers) && mark('groupSize')))
-      && [
-        travelerOptions.find(o => o.id === preferences.travelers)?.label,
-        isGroupTrip(preferences.travelers) && mark('groupSize') && `${clampGroupSize(preferences.groupSize)} people`,
-      ].filter(Boolean).join(', '),
-    mark('budgetAccommodation') && `~${stayPrice} a night${headCount && headCount > 1 ? ' each' : ''}`,
-    !preferences.noFlight && mark('budgetFlight') && `~${flightPrice} flights`,
-    preferences.noFlight && mark('noFlight') && 'No flight',
-    departureInferred && `From ${preferences.departureCity}`,
-    !preferences.noFlight && mark('flightDirectness') && layoverOptions.find(o => o.value === preferences.flightDirectness)?.label,
-    mark('guidedPreference') && guidedOptions.find(o => o.id === preferences.guidedPreference)?.label,
-  ].filter((x): x is string => !!x);
-  const vibePicks = countInferred(preferences, inferred, ['atmosphere', 'adventureLevel', 'foodDrink', 'interests']);
-  if (isActiveTrip && mark('activityLevel')) carriedOver.push(`${activity.label} activities`);
-  if (vibePicks > 0) carriedOver.push(`${vibePicks} vibe pick${vibePicks === 1 ? '' : 's'}`);
+  // The inspiration answered something, even if it named no place
+  const hasInferences = logisticsMarks > 0 || whenIsSuggestion || inferredVibeCount > 0;
 
   const renderStepper = () => (
     <ol className="flex flex-wrap gap-x-6 gap-y-1 border-b border-foreground pb-3 text-sm">
@@ -560,7 +534,7 @@ export function TripInputForm({
         </div>
 
         {/* What we found in their media: the thumbnails are their own frames */}
-        {(hasMedia || placeCount > 0 || isIdentifyingLocations || isReadingNotes || carriedOver.length > 0) && (
+        {(hasMedia || placeCount > 0 || isIdentifyingLocations || isReadingNotes || hasInferences) && (
           <div className="mt-2 flex flex-col gap-5">
             {hasMedia && (
               <ul className="flex gap-3 overflow-x-auto pb-1">
@@ -578,19 +552,8 @@ export function TripInputForm({
                       ? `We spotted ${placeCount} place${placeCount === 1 ? '' : 's'}`
                       : `${placeCount} place${placeCount === 1 ? '' : 's'} on your list`}
               </h3>
-              {inspirationSummary ? (
-                <p className="mt-1 text-[15px] text-muted-foreground">Reads as {inspirationSummary}.</p>
-              ) : isReadingNotes && (
+              {isReadingNotes && (
                 <p className="mt-1 text-[15px] text-muted-foreground">Reading what you wrote…</p>
-              )}
-              {carriedOver.length > 0 && (
-                <p className="mt-2 flex items-baseline gap-2.5 text-[15px]">
-                  <InferredMark from={inferredFrom} className="translate-y-[1px]" />
-                  <span>
-                    <span className="text-muted-foreground">Carried over to the next steps: </span>
-                    {carriedOver.join(' · ')}
-                  </span>
-                </p>
               )}
 
               {placeCount > 0 && (

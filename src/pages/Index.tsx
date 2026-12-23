@@ -792,7 +792,6 @@ const Index = () => {
       : notesReading?.reading
         ? notesText ? 'what you wrote' : 'your video captions'
         : preferences.cities[0] ? `what we know about ${preferences.cities[0]}` : 'your inspiration';
-  const inspirationSummary = mediaReading?.vibe?.summary || notesReading?.reading?.vibe?.summary || '';
 
   // With no destination in the preferences, each theme comes back set in its
   // own destination; the first is where the batch's research pass resolved,
@@ -2491,7 +2490,6 @@ const Index = () => {
             onInspirationSettled={readNotesNow}
             inferred={filledFields}
             inferredFrom={inferredFrom}
-            inspirationSummary={inspirationSummary}
             destinationHints={destinationHints}
             onStepChange={setInputStep}
             onFramesReady={async (frameUrls, source) => {
