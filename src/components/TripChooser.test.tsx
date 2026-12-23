@@ -83,6 +83,39 @@ describe("trip chooser", () => {
     expect(onSelect).toHaveBeenCalledWith(1);
   });
 
+  it("marks the option being planned beside its name, before anything is written", () => {
+    render(
+      <ItinerarySwitcher
+        variants={[variant("a", "Desert", pictured()), variant("b", "Coast"), variant("c", "Glaciers")]}
+        activeIndex={0}
+        onSelect={vi.fn()}
+        loadingVariants={{ b: true }}
+      />,
+    );
+    const coast = screen.getByRole("button", { name: /Coast/ });
+    expect(within(coast).getByRole("img", { name: "Planning this trip" })).toBeInTheDocument();
+    expect(within(coast).getByText("Coast tagline")).toBeInTheDocument();
+    expect(screen.getAllByRole("img", { name: "Planning this trip" })).toHaveLength(1);
+  });
+
+  it("marks options waiting to be planned, and ready ones until they are opened", () => {
+    const card = (name: RegExp) => within(screen.getByRole("button", { name }));
+    const props = {
+      variants: [variant("a", "Desert", pictured()), variant("b", "Coast", pictured()), variant("c", "Glaciers")],
+      onSelect: vi.fn(),
+      loadingVariants: {},
+    };
+    const { rerender } = render(<ItinerarySwitcher {...props} activeIndex={0} unopened={{ b: true }} />);
+    expect(card(/Coast/).getByRole("img", { name: "Ready to open" })).toBeInTheDocument();
+    expect(card(/Glaciers/).getByRole("img", { name: "Not planned yet" })).toBeInTheDocument();
+    expect(card(/Desert/).queryByRole("img", { name: /Ready|Not planned/ })).not.toBeInTheDocument();
+    rerender(<ItinerarySwitcher {...props} activeIndex={1} unopened={{ b: true }} />);
+    expect(screen.queryByRole("img", { name: "Ready to open" })).not.toBeInTheDocument();
+    // A shared trip's viewer gets no marks.
+    rerender(<ItinerarySwitcher {...props} activeIndex={0} />);
+    expect(screen.queryByRole("img", { name: /Ready|Not planned/ })).not.toBeInTheDocument();
+  });
+
   it("sets the trips' moments side by side, and opens or starts one", () => {
     const onOpen = vi.fn();
     render(

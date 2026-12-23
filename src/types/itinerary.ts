@@ -6,6 +6,8 @@ export interface GeoPoint {
   lat: number;
   lng: number;
   placeId?: string;
+  // What Google calls the place; absent on stops placed before it was kept.
+  placeName?: string;
 }
 
 // Every stop (activity or dining option) carries a stable id once its trip
@@ -160,6 +162,9 @@ export interface ItineraryData {
   // on screen (lib/tripPictures.ts). Absent until then, and on trips saved
   // before they existed.
   pictures?: TripPictures;
+  // A photo for each stop, by Google place id; null when the place has none
+  // worth showing. Looked up a day at a time (lib/stopPhotos.ts).
+  stopPhotos?: Record<string, PlacePhoto | null>;
   // Present only on preview-tier (un-entitled) generations. Locked booking
   // items are counted here, never shipped — the UI sizes its placeholder rows
   // from the counts.

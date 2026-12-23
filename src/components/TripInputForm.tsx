@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
+import { ACTIVITY_LEVELS, activityLevelIndex, type ActivityLevel } from "@/lib/activityLevel";
 import { flightCost, formatPrice, stayPerNight } from "@/lib/budgetScale";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar as CalendarComponent } from "@/components/ui/calendar";
@@ -18,6 +19,7 @@ import {
   type DestinationHints, type InferableField, type InferredFields,
 } from "@/lib/inspirationInsights";
 import { bedroomsFor, clampGroupSize, GROUP_SIZE_MAX, GROUP_SIZE_MIN, isGroupTrip, partySize } from "@/lib/party";
+import { useDailyWishes, WISH_COUNT } from "@/lib/dailyWishes";
 import { format, differenceInDays } from "date-fns";
 import type { DateRange } from "react-day-picker";
 
@@ -56,6 +58,9 @@ export interface TripPreferences {
   groupSize?: number;
   atmosphere: string[];
   adventureLevel: string;
+  // How hard the activities should be. Asked, and used, only when
+  // adventureLevel is 'active'; trips saved before it existed lack it.
+  activityLevel?: ActivityLevel;
   guidedPreference: 'fully-guided' | 'some-guided' | 'self-guided';
   foodDrink: string[];
   interests: string[];
@@ -94,8 +99,6 @@ interface TripInputFormProps {
   inferred?: InferredFields | null;
   /** Where those came from, as a phrase: "your photos and videos" */
   inferredFrom?: string;
-  /** A few words on the trip the inspiration reads as */
-  inspirationSummary?: string;
   /** When-to-go and what-your-budget-gets hints for the chosen places. */
   destinationHints?: DestinationHints | null;
   /** Tells the page which step is showing, so it can drop the big hero once
@@ -161,21 +164,6 @@ const flightBudgetLabels = [
   { min: 25, max: 50, label: "Moderate" },
   { min: 50, max: 75, label: "Comfortable" },
   { min: 75, max: 100, label: "Premium" },
-];
-
-// Starting points for someone who knows the feeling they want but not the
-// place. Each one carries a constraint, so the planner has something to work
-// with even if the traveler adds nothing else.
-// Group trips are mixed in, so a crew sees the app plans for them too.
-const wishPrompts = [
-  "Somewhere warm in February, under 6 hours away",
-  "A girls' weekend for 6: beach, brunch, no early alarms",
-  "First time in Japan, beyond Tokyo",
-  "A family of 5, a week of easy beach days with the kids",
-  "A food city I can explore on foot",
-  "8 friends from 3 cities, meeting somewhere in the middle",
-  "A long weekend that feels like a real trip",
-  "Surprise me: one week, $1,500 each all in",
 ];
 
 const durationOptions = [
@@ -292,7 +280,7 @@ function Row({ label, hint, htmlFor, busy, children }: {
 
 export function TripInputForm({
   preferences, onPreferencesChange, onGenerate, isGenerating, onFramesReady,
-  isIdentifyingLocations, isReadingNotes, isFillingForm, isWaitingForBestTime, onInspirationSettled, inferred, inferredFrom, inspirationSummary,
+  isIdentifyingLocations, isReadingNotes, isFillingForm, isWaitingForBestTime, onInspirationSettled, inferred, inferredFrom,
   destinationHints, onStepChange,
 }: TripInputFormProps) {
   const [currentStep, setStep] = useState(0);
@@ -378,6 +366,8 @@ export function TripInputForm({
     }
   };
 
+  const wishes = useDailyWishes();
+
   const applyWish = (wish: string) => {
     updatePreferences({ additionalNotes: wish });
     notesRef.current?.focus();
@@ -410,7 +400,10 @@ export function TripInputForm({
   // Whether a field (or one choice in a list) shows a value the app filled in
   const mark = (field: InferableField, option?: string) => isInferred(preferences, inferred, field, option);
   const marked = (field: InferableField, option?: string) => ({ inferred: mark(field, option), inferredFrom });
-  const inferredVibeCount = countInferred(preferences, inferred, VIBE_FIELDS);
+  // The activity slider only shows (and counts) while Active is picked
+  const isActiveTrip = preferences.adventureLevel === 'active';
+  const activity = ACTIVITY_LEVELS[activityLevelIndex(preferences.activityLevel)];
+  const inferredVibeCount = countInferred(preferences, inferred, VIBE_FIELDS.filter(f => f !== 'activityLevel' || isActiveTrip));
 
   // The suggested travel windows are stored as the target month, so they need
   // no fields of their own and reach the planner like a month typed by hand
@@ -443,31 +436,8 @@ export function TripInputForm({
     !preferences.noFlight && mark('flightDirectness'),
   ].filter(Boolean).length;
 
-  // A short list of what the inspiration already answered, shown on the first
-  // step so the traveler can see it was understood before moving on
-  const carriedOver = [
-    whenInferred && (preferences.dateFlexibility === 'strict' && preferences.startDate && preferences.endDate
-      ? `${format(preferences.startDate, "MMM d")} – ${format(preferences.endDate, "MMM d")}`
-      : preferences.dateFlexibility === 'month'
-        ? whenIsSuggestion ? `${preferences.targetMonth} (best time to go)` : preferences.targetMonth
-        : null),
-    durationInferred && (preferences.durationFlexibility === 'strict'
-      ? `${preferences.durationDays} days`
-      : durationOptions.find(o => o.value === preferences.durationFlexibility)?.label),
-    (mark('travelers') || (isGroupTrip(preferences.travelers) && mark('groupSize')))
-      && [
-        travelerOptions.find(o => o.id === preferences.travelers)?.label,
-        isGroupTrip(preferences.travelers) && mark('groupSize') && `${clampGroupSize(preferences.groupSize)} people`,
-      ].filter(Boolean).join(', '),
-    mark('budgetAccommodation') && `~${stayPrice} a night${headCount && headCount > 1 ? ' each' : ''}`,
-    !preferences.noFlight && mark('budgetFlight') && `~${flightPrice} flights`,
-    preferences.noFlight && mark('noFlight') && 'No flight',
-    departureInferred && `From ${preferences.departureCity}`,
-    !preferences.noFlight && mark('flightDirectness') && layoverOptions.find(o => o.value === preferences.flightDirectness)?.label,
-    mark('guidedPreference') && guidedOptions.find(o => o.id === preferences.guidedPreference)?.label,
-  ].filter((x): x is string => !!x);
-  const vibePicks = countInferred(preferences, inferred, ['atmosphere', 'adventureLevel', 'foodDrink', 'interests']);
-  if (vibePicks > 0) carriedOver.push(`${vibePicks} vibe pick${vibePicks === 1 ? '' : 's'}`);
+  // The inspiration answered something, even if it named no place
+  const hasInferences = logisticsMarks > 0 || whenIsSuggestion || inferredVibeCount > 0;
 
   const renderStepper = () => (
     <ol className="flex flex-wrap gap-x-6 gap-y-1 border-b border-foreground pb-3 text-sm">
@@ -564,7 +534,7 @@ export function TripInputForm({
         </div>
 
         {/* What we found in their media: the thumbnails are their own frames */}
-        {(hasMedia || placeCount > 0 || isIdentifyingLocations || isReadingNotes || carriedOver.length > 0) && (
+        {(hasMedia || placeCount > 0 || isIdentifyingLocations || isReadingNotes || hasInferences) && (
           <div className="mt-2 flex flex-col gap-5">
             {hasMedia && (
               <ul className="flex gap-3 overflow-x-auto pb-1">
@@ -582,19 +552,8 @@ export function TripInputForm({
                       ? `We spotted ${placeCount} place${placeCount === 1 ? '' : 's'}`
                       : `${placeCount} place${placeCount === 1 ? '' : 's'} on your list`}
               </h3>
-              {inspirationSummary ? (
-                <p className="mt-1 text-[15px] text-muted-foreground">Reads as {inspirationSummary}.</p>
-              ) : isReadingNotes && (
+              {isReadingNotes && (
                 <p className="mt-1 text-[15px] text-muted-foreground">Reading what you wrote…</p>
-              )}
-              {carriedOver.length > 0 && (
-                <p className="mt-2 flex items-baseline gap-2.5 text-[15px]">
-                  <InferredMark from={inferredFrom} className="translate-y-[1px]" />
-                  <span>
-                    <span className="text-muted-foreground">Carried over to the next steps: </span>
-                    {carriedOver.join(' · ')}
-                  </span>
-                </p>
               )}
 
               {placeCount > 0 && (
@@ -659,24 +618,34 @@ export function TripInputForm({
         />
       </section>
 
-      <section className="min-w-0">
-        <h3 className="font-body text-[15px] font-semibold tracking-normal">Not sure where yet? Start with a wish</h3>
-        <p className="mb-3 mt-1 text-sm text-muted-foreground">Tap one and we'll suggest places that fit. Edit it to make it yours.</p>
-        <ul className="border-b border-border">
-          {wishPrompts.map((wish, i) => (
-            <li key={wish} className={cn("border-t", i === 0 ? "border-foreground" : "border-border")}>
-              <button
-                type="button"
-                onClick={() => applyWish(wish)}
-                className="group flex w-full items-center justify-between gap-4 py-3.5 text-left"
-              >
-                <span className="font-display text-2xl leading-tight group-hover:text-primary md:text-[28px]">{wish}</span>
-                <ArrowRight aria-hidden="true" className="h-5 w-5 shrink-0 text-muted-foreground group-hover:text-foreground" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
+      {/* Starting points for someone who knows the feeling they want but not
+          the place. Left out if today's can't be loaded. */}
+      {wishes !== null && (
+        <section className="min-w-0">
+          <h3 className="mb-3 font-body text-[15px] font-semibold tracking-normal">Not sure where yet? Start with a wish</h3>
+          <ul className="border-b border-border" aria-busy={!wishes || undefined}>
+            {Array.from({ length: WISH_COUNT }, (_, i) => wishes?.[i]).map((wish, i) => (
+              <li key={i} className={cn("border-t", i === 0 ? "border-foreground" : "border-border")}>
+                {wish ? (
+                  <button
+                    type="button"
+                    onClick={() => applyWish(wish)}
+                    className="group flex w-full items-center justify-between gap-4 py-3.5 text-left"
+                  >
+                    <span className="font-display text-2xl leading-tight group-hover:text-primary md:text-[28px]">{wish}</span>
+                    <ArrowRight aria-hidden="true" className="h-5 w-5 shrink-0 text-muted-foreground group-hover:text-foreground" />
+                  </button>
+                ) : (
+                  // Same height as a wish, so nothing moves when they arrive.
+                  <div aria-hidden="true" className="py-3.5 font-display text-2xl leading-tight md:text-[28px]">
+                    <span className="inline-block h-4 w-3/5 animate-pulse rounded bg-muted" />
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   );
 
@@ -1066,6 +1035,26 @@ export function TripInputForm({
             </Option>
           ))}
         </div>
+        {isActiveTrip && (
+          <div className="mt-5 max-w-md">
+            <p id="activity-level-label" className="text-[15px] text-muted-foreground">How hard should the activities be?</p>
+            <Slider
+              aria-labelledby="activity-level-label"
+              valueText={`${activity.label}: ${activity.example}`}
+              value={[activityLevelIndex(preferences.activityLevel)]}
+              onValueChange={([value]) => updatePreferences({ activityLevel: ACTIVITY_LEVELS[value].id })}
+              min={0}
+              max={ACTIVITY_LEVELS.length - 1}
+              step={1}
+              className="w-full py-3"
+            />
+            <p className="inline-flex items-center gap-2.5 font-display text-2xl">
+              {activity.label}
+              {mark('activityLevel') && <InferredMark from={inferredFrom} />}
+            </p>
+            <p className="mt-1 text-sm text-muted-foreground">{activity.example}</p>
+          </div>
+        )}
       </Row>
 
       <Row label="Guided vs. self-serve" hint="Pick one">

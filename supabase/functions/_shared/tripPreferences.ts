@@ -4,6 +4,7 @@
 // in exactly the same words.
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { groupPlanningNotes, GROUP_SIZE_MAX, type Party, partyFor, stayBudgetFor, travelersLabelFor } from "./party.ts";
+import { adventureLabelFor } from "./activityLevel.ts";
 import { calendarDay, dayLabel } from "./commitments.ts";
 
 export const PreferencesSchema = z.object({
@@ -35,6 +36,8 @@ export const PreferencesSchema = z.object({
   flightDirectness: z.string().max(50).default('short-layover'),
   atmosphere: z.array(z.string().max(50)).max(10).default([]),
   adventureLevel: z.string().max(50).default('active'),
+  // How hard an 'active' trip's activities should be (see activityLevel.ts)
+  activityLevel: z.string().max(50).optional(),
   guidedPreference: z.string().max(50).default('some-guided'),
   foodDrink: z.array(z.string().max(50)).max(10).default([]),
   interests: z.array(z.string().max(50)).max(20).default([]),
@@ -58,6 +61,8 @@ export type TripContext = {
   durationContext: string;
   dateContext: string;
   guidedLabel: string;
+  /** Adventure level, with how hard the activities should be; empty if none. */
+  adventureLabel: string;
   travelersLabel: string;
   /** How a group changes the plan, as prompt lines; empty for solo and couple. */
   groupNotes: string;
@@ -289,6 +294,7 @@ export function describeTrip(preferences: TripPreferences): TripContext {
     'some-guided': 'Mix of guided activities and self-exploration',
     'self-guided': 'Self-guided only - no guided tours, DIY everything'
   };
+  const adventureLabel = adventureLabelFor(preferences.adventureLevel, preferences.activityLevel);
   const guidedLabel = guidedLabels[guidedPreference as string] || 'No preference';
 
   // Who is travelling, and how many, changes rooms, pace and where dinner makes sense
@@ -298,7 +304,7 @@ export function describeTrip(preferences: TripPreferences): TripContext {
   const origins = originsOf(preferences.departureCity, preferences.extraDepartures);
 
   return {
-    budgetInfo, flightBudget, durationContext, dateContext, guidedLabel, travelersLabel, groupNotes,
+    budgetInfo, flightBudget, durationContext, dateContext, guidedLabel, adventureLabel, travelersLabel, groupNotes,
     stayBudgetSet: isBudgetSet(preferences.stayBudgetSet),
     flightBudgetSet: isBudgetSet(preferences.flightBudgetSet),
     origins,

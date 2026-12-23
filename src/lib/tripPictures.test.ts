@@ -4,7 +4,7 @@ import { mergeEditedItinerary, buildEditableItinerary } from "@/lib/itineraryEdi
 import {
   applyTripPictures, buildPicturesRequest, coverPhoto, dayPictureFor, momentsFor, momentTarget, needsPictures,
   photoSrc, readPicturesResponse, type PicturesResponse,
-  coverKey, coverOption, needsCover, variantCover, PICTURES_VERSION,
+  coverKey, coverOption, needsCover, tripMonth, variantCover, PICTURES_VERSION,
 } from "@/lib/tripPictures";
 import type { PlacePhoto } from "@/types/itinerary";
 
@@ -131,9 +131,9 @@ describe("trip pictures", () => {
     expect(momentTarget(data, { title: "Day nine", dayNumber: 9 })).toBeNull();
   });
 
-  it("loads a photo through the place-photo function by its name", () => {
-    expect(photoSrc(photo("arch"), 400)).toBe(
-      "http://localhost:54321/functions/v1/place-photo?name=places%2FParch%2Fphotos%2Farch&w=400",
+  it("loads a photo through the place-photo function by its name, with what finds it again once that expires", () => {
+    expect(photoSrc({ ...photo("arch"), width: 1600, height: 1000 }, 400)).toBe(
+      "http://localhost:54321/functions/v1/place-photo?name=places%2FParch%2Fphotos%2Farch&w=400&pw=1600&ph=1000&by=Ana",
     );
   });
 });
@@ -146,6 +146,20 @@ describe("trip option covers", () => {
     expect(coverOption(variant, "Mexico")).toEqual({ id: "v1", name: "Baja Desert Coast", tagline: "Whales and desert islands", place: "La Paz, Mexico" });
     expect(coverOption({ id: "v2", name: "Food crawl" }, "Lisbon, Portugal")?.place).toBe("Lisbon, Portugal");
     expect(coverOption({ id: "v3", name: "Food crawl" }, "")).toBeNull();
+  });
+
+  it("says when the trip is, so the cover fits its season", () => {
+    expect(coverOption(variant, "Mexico", "August")?.when).toBe("August");
+    expect(tripMonth(new Date(2027, 7, 3), new Date(2027, 7, 9))).toBe("August");
+    expect(tripMonth(new Date(2027, 7, 28), new Date(2027, 8, 4))).toBe("August–September");
+    expect(tripMonth(undefined, undefined, " October ")).toBe("October");
+    expect(tripMonth(undefined, undefined, "")).toBeUndefined();
+  });
+
+  it("no longer counts a cover found before the month was asked about", () => {
+    const old = { ...variant, cover: { for: JSON.stringify([variant.name, variant.tagline]), photo: photo("ski") } };
+    expect(variantCover(old)).toBeNull();
+    expect(needsCover(old)).toBe(true);
   });
 
   it("keeps a looked-up cover first, even once the trip has its own photos", () => {

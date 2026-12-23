@@ -59,6 +59,9 @@ const PERPLEXITY_FAST_SEARCH_FEE_USD = 0.001;
 const PLACES_TEXT_SEARCH_FEE_USD = 0.035;
 // Google Places API (New) Place Photo: $7 per 1,000 photo requests.
 const PLACES_PHOTO_FEE_USD = 0.007;
+// Google Places API (New) Place Details at the Pro field tier (display name):
+// $17 per 1,000 requests. Asking only for the id and photos is free.
+const PLACES_DETAILS_FEE_USD = 0.017;
 
 // Dated model ids ("claude-haiku-4-5-20251001") price as their base model,
 // and Gemini's "models/" prefix is dropped ("models/gemini-4-hydrogen").
@@ -183,6 +186,17 @@ export class CostTracker {
       inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0,
       requests,
       usd: round6(requests * PLACES_TEXT_SEARCH_FEE_USD),
+    });
+  }
+
+  // Google Places Place Details: flat per-request pricing, like Text Search.
+  addGooglePlaceDetails(phase: string, requests: number) {
+    if (!requests) return;
+    this.entries.push({
+      phase, vendor: "google", model: "places-details",
+      inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0,
+      requests,
+      usd: round6(requests * PLACES_DETAILS_FEE_USD),
     });
   }
 

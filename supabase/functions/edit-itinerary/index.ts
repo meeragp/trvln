@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
+import { adventureLabelFor } from "../_shared/activityLevel.ts";
 import { GROUP_SIZE_MAX, groupPlanningNotes, partyFor, travelersLabelFor } from "../_shared/party.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { type Coords, geocodeDays, restoreCoords, takeCoords } from "../_shared/geocode.ts";
@@ -46,6 +47,7 @@ const TripPreferencesSchema = z.object({
   flightDirectness: z.string().max(50).optional(),
   atmosphere: z.array(z.string().max(50)).max(10).optional(),
   adventureLevel: z.string().max(50).optional(),
+  activityLevel: z.string().max(50).optional(),
   guidedPreference: z.string().max(50).optional(),
   foodDrink: z.array(z.string().max(50)).max(10).optional(),
   interests: z.array(z.string().max(50)).max(20).optional(),
@@ -67,13 +69,6 @@ const guidedLabels: Record<string, string> = {
   'fully-guided': 'Prefer guided tours and organized activities',
   'some-guided': 'Mix of guided activities and self-exploration',
   'self-guided': 'Self-guided only - no guided tours, DIY everything'
-};
-
-const adventureLabels: Record<string, string> = {
-  'none': 'Relaxed',
-  'family': 'Family-friendly',
-  'active': 'Active',
-  'adrenaline': 'Adrenaline junky'
 };
 
 serve(async (req) => {
@@ -171,7 +166,7 @@ ${flightContext}${!stayBudgetSet && (tripPreferences.noFlight || !flightBudgetSe
 **VIBE**:
 - Traveling as: ${travelersLabelFor(tripPreferences.travelers, tripPreferences.groupSize)}
 - Atmosphere: ${tripPreferences.atmosphere?.join(', ') || 'No preference'}
-- Adventure level: ${adventureLabels[tripPreferences.adventureLevel || ''] || tripPreferences.adventureLevel || 'No preference'}
+- Adventure level: ${adventureLabelFor(tripPreferences.adventureLevel, tripPreferences.activityLevel) || 'No preference'}
 - Guided vs self-serve: ${guidedLabel}
 - Food & drink: ${tripPreferences.foodDrink?.join(', ') || 'No preference'}
 - Interests (ranked): ${tripPreferences.interests?.join(' > ') || 'No preference'}
@@ -231,7 +226,7 @@ Rules for the JSON output:
 - A day carrying "locked": true or "generationFailed": true intentionally has no periods (or empty periods) — copy such days through EXACTLY as received, flags included. NEVER invent content for them.
 - All string values are plain text — no markdown asterisks, no HTML
 ${TRAVELER_VOICE_RULE} An edit is no exception: a changed or new item never mentions the edit, what it replaced, or the request behind it.
-- New places need real URLs: Google Maps search links for restaurants and attractions (https://www.google.com/maps/search/?api=1&query=NAME+CITY), booking.com search links for hotels, Airbnb search links for vacation rentals (https://www.airbnb.com/s/NEIGHBORHOOD--CITY/homes), getyourguide.com search links for tours
+- New places need real URLs: Google Maps search links for restaurants and attractions (https://www.google.com/maps/search/?api=1&query=NAME+CITY), booking.com search links for hotels, Airbnb search links for vacation rentals (https://www.airbnb.com/s/NEIGHBORHOOD--CITY/homes), getyourguide.com search links for tours. A new hike is the exception: omit its bookingUrl and tag it "hiking" (the app links the trail on AllTrails) — never a Google Maps link for a hike
 - Never invent a restaurant or hotel to fill a slot — only add places you are confident exist
 - A vacation rental ("type": "Vacation rental") is named by the kind of place and its area ("Whole apartment in Alfama"), never as a specific listing, with "area" set to "NEIGHBORHOOD, CITY". If the traveler asks for an Airbnb, VRBO or apartment, add or swap in one of these
 - Every place to stay you add or swap in must be in a neighborhood known to be safe for visitors, including after dark. Never move a stay into an area with a reputation for crime or one visitors are told to avoid, even if the traveler asks for something cheaper — choose the cheapest option in a safe area instead and say why

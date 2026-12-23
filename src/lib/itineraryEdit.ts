@@ -60,7 +60,7 @@ export const buildEditableItinerary = (variant: {
   structuredData?: ItineraryData;
 }): string => {
   if (!variant.structuredData) return variant.content;
-  const { sources: _sources, access: _access, pictures: _pictures, ...editable } = variant.structuredData;
+  const { sources: _sources, access: _access, pictures: _pictures, stopPhotos: _stopPhotos, ...editable } = variant.structuredData;
   // A hotel's looked-up pages are re-attached by name after the edit, never
   // passed through the model, which could change a URL it cannot check.
   const accommodation = editable.accommodation?.map(loc => ({
@@ -122,6 +122,7 @@ export const mergeEditedItinerary = (
     sources: previous.sources,
     access: previous.access,
     ...(previous.pictures ? { pictures: previous.pictures } : {}),
+    ...(previous.stopPhotos ? { stopPhotos: previous.stopPhotos } : {}),
   };
 };
 

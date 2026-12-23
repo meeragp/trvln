@@ -111,7 +111,7 @@ export function ShareDialog({
               title={`All ${themeCount} options`}
               body="They compare every option side by side, pick a favorite and say what they'd change in each."
               note={stillWriting > 0
-                ? `${stillWriting} still being written. Share again once ${stillWriting === 1 ? "it's" : "they're"} done to add ${stillWriting === 1 ? "it" : "them"}.`
+                ? `${stillWriting} still being written. ${stillWriting === 1 ? "It joins" : "They join"} the link on ${stillWriting === 1 ? "its" : "their"} own once done.`
                 : undefined}
               disabled={readyCount === 0}
               onClick={() => onChoose("trip")}
@@ -196,7 +196,7 @@ export function ShareDialog({
           {wholeTrip ? (
             <p className="text-xs text-muted-foreground leading-relaxed">
               Only you see who picked what, in each option's Crew's take.
-              {stillWriting > 0 && ` ${stillWriting} more ${stillWriting === 1 ? "option is" : "options are"} still being written: share again once done to add ${stillWriting === 1 ? "it" : "them"} to this link.`}
+              {stillWriting > 0 && ` ${stillWriting} more ${stillWriting === 1 ? "option is" : "options are"} still being written, and ${stillWriting === 1 ? "joins" : "join"} this link on ${stillWriting === 1 ? "its" : "their"} own once done.`}
             </p>
           ) : themeCount > 1 && readyCount > 0 ? (
             <p className="text-xs text-muted-foreground leading-relaxed">

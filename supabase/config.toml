@@ -65,9 +65,15 @@ verify_jwt = false
 [functions.add-trip-pictures]
 verify_jwt = false
 
+[functions.add-stop-photos]
+verify_jwt = false
+
 [functions.trip-covers]
 verify_jwt = false
 
 # Serves <img> tags, which send no Authorization header.
 [functions.place-photo]
+verify_jwt = false
+
+[functions.daily-wishes]
 verify_jwt = false

@@ -49,6 +49,7 @@ const trip: TripContext = {
   durationContext: "7 day trip",
   dateContext: "Target: July",
   guidedLabel: "Self-guided only - no guided tours, DIY everything",
+  adventureLabel: "Active",
   travelersLabel: "A couple",
   groupNotes: "",
   stayBudgetSet: true,

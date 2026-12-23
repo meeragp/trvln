@@ -25,3 +25,10 @@ Deno.test("shapeCovers: maps answers to options by number, skipping junk", () =>
   assertEquals([...out], [["b", "Balandra Beach, La Paz, Mexico"]]);
   assertEquals(shapeCovers("nope", options).size, 0);
 });
+
+Deno.test("buildCoverPrompt: says when the trip is, so the sight fits the season", () => {
+  const p = buildCoverPrompt([{ id: "w", name: "Alpine Summer", place: "Whistler, Canada", when: "August" }]);
+  assert(p.includes('"when":"August"'));
+  assert(p.includes("never a ski run"));
+  assert(!buildCoverPrompt(options).includes('"when"'));
+});

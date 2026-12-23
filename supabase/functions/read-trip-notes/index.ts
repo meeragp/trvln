@@ -71,6 +71,7 @@ Return a JSON object with exactly this structure:
     "summary": "<at most 10 words, lower case, the trip they describe, e.g. \\"warm beach week, seafood and slow mornings\\">",
     "atmosphere": [<any of ${JSON.stringify(VIBE_OPTIONS.atmosphere)}>],
     "adventureLevel": <one of ${JSON.stringify(VIBE_OPTIONS.adventureLevel)} ("none" means relaxed) or null>,
+    "activityLevel": <one of ${JSON.stringify(VIBE_OPTIONS.activityLevel)} or null>,
     "foodDrink": [<any of ${JSON.stringify(VIBE_OPTIONS.foodDrink)}>],
     "interests": [<any of ${JSON.stringify(VIBE_OPTIONS.interests)}> ("instagram" means photo spots, "activities" means adventures)]
   }
@@ -85,6 +86,7 @@ Rules:
 - "noFlight": true only for a road trip, train trip, or somewhere they will drive to.
 - "travelers": "couple" for a partner, honeymoon or anniversary; "family" for travelling with children; "friends" for a group of friends; "solo" for alone.
 - "groupSize": only for "friends" or "family", and only when they give a number: "a family of 4" is 4; "me and 5 friends" is 6; "us and our two kids" is 4. Null when no number is given.
+- "activityLevel": how hard hikes, kayaking, cycling and the like should be. Few people say it outright, so strong clues count too, and the least able person going decides. "easy": "chill hikes", "nothing strenuous", beginners, grandparents, a pregnancy, a bad knee or small children coming along. "hard": "challenging hikes", "we want big days", "we hike every weekend", backpacking or hut-to-hut. "expert": black-diamond trails, scrambling, via ferrata, mountaineering. A named route takes its real difficulty (Half Dome is "hard"). Set adventureLevel to "active" with it, "chill hikes" included, but only when the trip includes such activities. With no clue, or only a wish to hike, leave it null: the form asks them.
 - "guidedPreference": "fully-guided" if they want tours or everything arranged, "self-guided" if they want to do it on their own.
 - "flightDirectness": "nonstop" only if they ask for direct or nonstop flights.`;
 

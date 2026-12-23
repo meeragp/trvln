@@ -18,8 +18,9 @@ import type { CostTracker } from "./costs.ts";
 //     exception is Google's top answer when it is itself a sight (a landmark,
 //     natural feature, park, ruin...): the same site often goes by another
 //     language's name ("Train cemetery" is "Cementerio de Trenes");
-//   - of the place's photos, the first landscape one, so it fills a wide tile
-//     without cropping a portrait shot to a sliver.
+//   - of the place's photos, the large landscape ones come first, so a wide
+//     tile is filled without blur or cropping a portrait shot to a sliver;
+//     photoJudge.ts then picks the best-looking of them.
 //
 // The photo itself is served by the place-photo function, which needs only the
 // photo's resource name stored here. Google's terms ask that each photo's
@@ -166,21 +167,38 @@ const traceOf = (query: string, status: number, places: unknown, picked: Json | 
   picked: picked ? displayNameOf(picked) : null,
 });
 
-/** Of a place's photos (in Google's order), the first landscape one among the
- *  first few, else the first. */
+/** Of a place's photos (in Google's order), the first large landscape one,
+ *  else the first landscape one, else the first. */
 export function pickPhoto(photos: unknown): Json | null {
   return rankPhotos(photos)[0] ?? null;
 }
 
-/** A place's first few photos, landscape ones first, each group in Google's
- *  order: the choices when one place stands for several moments or days. */
+/** The photo picked earlier, found among the place's photos under its new
+ *  name by its size and author; null when it is gone. */
+export function samePhoto(photos: unknown, was: { width: number; height: number; by: string }): Json | null {
+  if (!Array.isArray(photos) || !was.width || !was.height || !was.by) return null;
+  return photos.find((p): p is Json => {
+    if (!p || typeof p !== "object" || typeof (p as Json).name !== "string") return false;
+    const { widthPx, heightPx, authorAttributions } = p as Json;
+    const author = Array.isArray(authorAttributions) ? (authorAttributions[0] as Json | undefined)?.displayName : null;
+    return widthPx === was.width && heightPx === was.height &&
+      typeof author === "string" && author.slice(0, 120) === was.by;
+  }) ?? null;
+}
+
+/** A place's photos, large landscape ones first, then other landscape ones,
+ *  then the rest, each group in Google's order. A panorama counts as the
+ *  rest: cropped to a tile, it is a sliver of itself. */
 export function rankPhotos(photos: unknown): Json[] {
   if (!Array.isArray(photos)) return [];
   const usable = photos.filter((p): p is Json =>
-    !!p && typeof p === "object" && typeof (p as Json).name === "string").slice(0, 6);
-  const isWide = (p: Json) =>
-    typeof p.widthPx === "number" && typeof p.heightPx === "number" && p.widthPx >= p.heightPx * 1.2;
-  return [...usable.filter(isWide), ...usable.filter(p => !isWide(p))];
+    !!p && typeof p === "object" && typeof (p as Json).name === "string").slice(0, 10);
+  const tier = (p: Json) => {
+    const { widthPx: w, heightPx: h } = p;
+    if (typeof w !== "number" || typeof h !== "number" || w < h * 1.2 || w > h * 2.4) return 2;
+    return w >= 1200 ? 0 : 1;
+  };
+  return [0, 1, 2].flatMap(t => usable.filter(p => tier(p) === t));
 }
 
 /**

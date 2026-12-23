@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
-import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, CircleCheck, Clock, Loader2 } from "lucide-react";
 import type { ItineraryVariant } from "@/pages/Index";
 import { TripPhoto } from "@/components/TripPhoto";
 import { momentsFor, variantCover, variantPlace } from "@/lib/tripPictures";
@@ -11,6 +11,10 @@ interface ItinerarySwitcherProps {
   activeIndex: number;
   onSelect: (index: number) => void;
   loadingVariants: Record<string, boolean>;
+  // Options written but not opened yet, by id. Given on the organizer's own
+  // screen, where each card also says whether its plan is waiting or ready;
+  // a shared trip's viewer sees neither.
+  unopened?: Record<string, boolean>;
   // In the side-by-side view no single trip is open, so none is marked.
   noneActive?: boolean;
   // Shaping the options (the organizer's own screen only; a shared trip's
@@ -35,6 +39,7 @@ export function ItinerarySwitcher({
   activeIndex,
   onSelect,
   loadingVariants,
+  unopened,
   noneActive,
   onPass,
   replacing = {},
@@ -84,6 +89,8 @@ export function ItinerarySwitcher({
   };
   const arrow = "absolute top-1/2 z-10 hidden h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-input bg-card/95 text-foreground shadow-medium backdrop-blur-sm transition-colors hover:border-foreground md:flex";
 
+  const statusIcon = "ml-auto h-4 w-4 shrink-0";
+
   return (
     <div className="relative">
     {canScroll.left && (
@@ -126,11 +133,7 @@ export function ItinerarySwitcher({
               className="h-28 w-full md:h-36"
               fallback={
                 <div className="flex h-28 w-full items-center bg-accent px-4 md:h-36">
-                  {isLoading ? (
-                    <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-                  ) : (
-                    <p className="text-sm leading-snug text-muted-foreground line-clamp-3">{variant.tagline}</p>
-                  )}
+                  <p className="text-sm leading-snug text-muted-foreground line-clamp-3">{variant.tagline}</p>
                 </div>
               }
             />
@@ -138,7 +141,13 @@ export function ItinerarySwitcher({
               <span className="flex items-center gap-2 text-[15px] font-medium text-foreground">
                 <span className="text-base leading-none">{variant.emoji}</span>
                 <span className="truncate">{variant.name}</span>
-                {isLoading && hasContent && <Loader2 className="ml-auto h-3 w-3 shrink-0 animate-spin" />}
+                {isLoading ? (
+                  <Loader2 role="img" aria-label="Planning this trip" className={cn(statusIcon, "animate-spin text-muted-foreground")} />
+                ) : unopened && !hasContent ? (
+                  <Clock role="img" aria-label="Not planned yet" className={cn(statusIcon, "text-muted-foreground")} />
+                ) : unopened?.[variant.id] && !isActive ? (
+                  <CircleCheck role="img" aria-label="Ready to open" className={cn(statusIcon, "text-primary")} />
+                ) : null}
               </span>
               {place && <span className="truncate text-[13px] text-muted-foreground">{place}</span>}
               {variant.note && !hasContent && (

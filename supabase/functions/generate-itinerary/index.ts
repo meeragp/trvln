@@ -25,7 +25,8 @@ import { checkStaySafety, describeChanges } from "../_shared/staySafety.ts";
 import { handleCreateCheckoutSession, handleConfirmCheckout, handleStripeWebhook } from "../_shared/stripeHttp.ts";
 import { completeTripDetails, settleBy } from "../_shared/tripDetails.ts";
 import { applyLiveFares, fareProviderFromEnv, faresForPrompt, fareWindow, type LiveFares, liveFares } from "../_shared/flightFares.ts";
-import { dedupeAnchors, reconcileStayNights, type PlanStay } from "../_shared/planChecks.ts";
+import { activityPlanRule, activityReviewCheck } from "../_shared/activityLevel.ts";
+import { dedupeAnchors, dropOutingParts, reconcileStayNights, type PlanStay } from "../_shared/planChecks.ts";
 import { calendarBlock, commitmentKeeper, pinCommitments, tripCalendar, tripDayCount } from "../_shared/commitments.ts";
 import { readAnthropicStream } from "../_shared/anthropicStream.ts";
 import { TRAVELER_VOICE_RULE } from "../_shared/planningTalk.ts";
@@ -505,7 +506,9 @@ STRICT RULES:
 - No markdown code fences in the actual output — the above \`\`\` are just for illustration
 - Hard caps on every trip-level list — these bound how long the plan takes to write, and the whole generation runs against a fixed wall clock: at most 3 flights.options, at most 3 accommodation options per location, at most 6 bookingChecklist items (the ones with real lead times or consequences), at most 2 alternatives. Fewer is always acceptable; choosing the best two beats listing four.
 - Every day must have exactly 3 periods: Morning, Afternoon, Evening
-- Give each period the number of activities the day actually warrants: 1 to 3. Two is common, but a period built around a single real thing — a long walk, a day trip, a lunch that runs into the afternoon — takes exactly one, and padding it to two is the clearest tell that an itinerary was generated rather than planned. A day that is genuinely one big thing may run one activity per period throughout.
+- Give each period the number of activities the day actually warrants, up to 3. Two is common, but a period built around a single real thing — a long walk, a day trip, a lunch that runs into the afternoon — takes exactly one, and padding it to two is the clearest tell that an itinerary was generated rather than planned.
+- ONE OUTING IS ONE ACTIVITY. List a hike, climb, paddle or ride once, in the period it starts in, with a duration that covers all of it, return included. Its descent, summit or packed lunch belongs in its description, never in an entry of its own. When it fills the next period too, that period's activities array is empty: [].
+- THE DAY HAS TO FIT IN THE DAY: activities, travel and meals together, with at most one outing of 5 hours or more. A backup or an either/or choice is never an activity, because the traveler reads the list as a schedule: pick one, and name the backup in the day's transitNote.
 - EVERY activity gets a "mapQuery": the one place a Google Maps search would land on for it, plus its town ("Gruta do Carvão, Ponta Delgada"). It pins the stop on the day's map, and a stop without one is a hole in the traveler's route. Every activity happens somewhere: for a wander or open time, name the neighborhood, square or street it centers on ("Alfama, Lisbon"); for a hike, its trailhead; for a drive, transfer or boat, where it ends; for downtime at the stay, the stay's name; for an arrival, the airport or station. Never put a restaurant in an activity's mapQuery; meals are pinned from their dining entry.
 - The day map reads each period as one route: Morning's breakfast comes before its activities, Afternoon's lunch before its activities, and Evening's dinner after its activities. Order activities so that sequence moves forward through the area.
 - Deliberate open time is a legitimate entry and often the most human thing on the page: an unstructured hour in a named neighborhood, a slow morning after a late arrival, an afternoon left free because the day before was long. Name it as an activity and say what it is for. This is not a way to fill space you could not research — that is a different thing and it reads differently.
@@ -613,7 +616,7 @@ const TRIP_PLAN_TOOL = {
       dayPlan: {
         type: "array",
         description:
-          "Write this FIRST. One entry per day of the trip: dayNumber, title, location, area (the one neighborhood/zone the day clusters in), anchors (2-4 short named activities from the research that define the day, each with a word on where it sits), optional transitNote, and a dining object mapping Morning/Afternoon/Evening to the assigned restaurant names. Every restaurant name and every anchor across the whole array must be different, except a stay's own dining room.",
+          "Write this FIRST. One entry per day of the trip: dayNumber, title, location, area (the one neighborhood/zone the day clusters in), anchors (1-4 short named activities from the research that the traveler will do that day, never a backup, and no more than its hours hold, each with a word on where it sits), optional transitNote, and a dining object mapping Morning/Afternoon/Evening to the assigned restaurant names. Every restaurant name and every anchor across the whole array must be different, except a stay's own dining room.",
       },
       stays: {
         type: "array",
@@ -1052,8 +1055,8 @@ Each element follows the days[] schema in the system prompt exactly.
 **Rules for this pass:**
 - dayNumber, title, location and transitNote come from the day_roster entry for your day. Keep them as written — except the title, where a finding below tells you to change it.
 - Write the day's "overview" yourself: 1–2 sentences the traveler reads first, explaining how the day fits together — the logic of the order, the distances, the pacing. Not a restatement of the title.
-- Exactly 3 periods — Morning, Afternoon, Evening — each with 1 to 3 activities: the number the day actually warrants, per the system rules. A period built around one real thing takes exactly one, and deliberate open time in a named place is a legitimate activity. Do not pad a period to two.
-- **YOUR DAY'S \`anchors\` ARE ITS ASSIGNED ACTIVITIES**, planned in one pass that saw the whole trip. Build the day from them: every anchor appears as an activity, placed in the period that suits it best, plus at most small connective things near them. Anchors listed on OTHER days belong to those days — never use one, even if it would fit yours better. If one of YOUR anchors is the same activity as an earlier day's, however it is worded, the earlier day keeps it: leave yours out and give the time to something new nearby. (A roster entry without anchors leaves the choice to you, under the same rules.)
+- Exactly 3 periods — Morning, Afternoon, Evening — each with the number of activities the day actually warrants, up to 3, per the system rules. A period built around one real thing takes exactly one, a period an earlier outing still fills has none, and deliberate open time in a named place is a legitimate activity. Do not pad a period to two.
+- **YOUR DAY'S \`anchors\` ARE ITS ASSIGNED ACTIVITIES**, planned in one pass that saw the whole trip. Build the day from them: every anchor appears as an activity, placed in the period that suits it best, plus at most small connective things near them. The one exception: leave out an anchor that is only a backup for another one, or that cannot fit in the day's hours after a bigger one. Anchors listed on OTHER days belong to those days — never use one, even if it would fit yours better. If one of YOUR anchors is the same activity as an earlier day's, however it is worded, the earlier day keeps it: leave yours out and give the time to something new nearby. (A roster entry without anchors leaves the choice to you, under the same rules.)
 - **EVERY ACTIVITY HAS A "mapQuery"** — the findable place it happens at, plus its town. A wander gets its neighborhood, a drive its destination, downtime the stay's name. None may be left out.
 - **STAY IN YOUR DAY'S \`area\` AND ROUTE IT LIKE A LOCAL.** Order the periods' stops so the traveler moves through the area without backtracking or crossing it twice; where two stops are a short walk apart, say so in one of their descriptions. Everything in this day — activities and meals — should sit within the area unless the transitNote says the day moves.
 - **THE DINING IS ALREADY ASSIGNED.** Use exactly the names in your day's roster entry, in the order given: the first is "isPrimary": true, a second is "isPrimary": false. Do not substitute a name, do not add one, do not drop one — with one exception: if the research says an assigned place is closed at that meal on this day (it does not serve that meal, opens later, or closes for this date's holiday), drop it, and if another real establishment from the research that appears nowhere in <names_taken> below is open then and nearby, use it instead. Your job is to write each one's description, priceRange and url from the research.
@@ -1279,7 +1282,7 @@ async function handleResume(args: {
             });
             costs.addAnthropic(`day_slice_${label}`, result.model, result.usage);
             const parsed = result.data as { days?: unknown[] };
-            return { dayNumbers, days: Array.isArray(parsed.days) ? parsed.days as Record<string, unknown>[] : [] };
+            return { dayNumbers, days: dropOutingParts(parsed.days) as Record<string, unknown>[] };
           }).catch((err: unknown) => {
             console.error(`[resume] slice ${dayNumbers.join("+")} failed:`, err);
             return { dayNumbers, days: [] as Record<string, unknown>[] };
@@ -1608,7 +1611,6 @@ serve(async (req) => {
       departureCity,
       flightDirectness,
       atmosphere,
-      adventureLevel,
       guidedPreference,
       foodDrink,
       interests,
@@ -1616,7 +1618,7 @@ serve(async (req) => {
     } = preferences;
 
     const trip = describeTrip(preferences);
-    const { budgetInfo, flightBudget, durationContext, dateContext, guidedLabel, travelersLabel, groupNotes, stayBudgetSet, flightBudgetSet, origins, originsNotes } = trip;
+    const { budgetInfo, flightBudget, durationContext, dateContext, guidedLabel, adventureLabel, travelersLabel, groupNotes, stayBudgetSet, flightBudgetSet, origins, originsNotes } = trip;
 
     // Theme variant context
     const themeContext = themeContextFor(themeVariant);
@@ -1688,6 +1690,7 @@ serve(async (req) => {
 ${departureLineFor(origins)}`;
     }
 
+    const levelRule = activityPlanRule(preferences.adventureLevel, preferences.activityLevel);
     const userInputsBlock = `
 **INSPIRATION (destinations)**: ${inspirationContext || "No specific destinations — use preferences to guide choice"}
 ${themeDestination
@@ -1706,7 +1709,7 @@ ${calendarText ? `\n${calendarText}\n` : ""}
 **VIBE**:
 - Traveling as: ${travelersLabel}
 - Atmosphere: ${atmosphere?.length > 0 ? atmosphere.join(", ") : "No preference"}
-- Adventure level: ${adventureLevel || "No preference"}
+- Adventure level: ${adventureLabel || "No preference"}${levelRule ? `. ${levelRule}` : ""}
 - Guided vs self-serve: ${guidedLabel}
 - Food & drink: ${foodDrink?.length > 0 ? foodDrink.join(", ") : "No preference"}
 - Interests (ranked): ${interests?.length > 0 ? interests.join(" > ") : "No preference"}
@@ -1986,6 +1989,7 @@ ${themeContext ? themeContext + "\n\n" : ""}${researchInstructions}
 
 **If something specific isn't in the research, use these SEARCH URL patterns as fallback:**
 - Places: https://www.google.com/maps/search/?api=1&query=PLACE+NAME+CITY
+- Hikes: the trail's AllTrails page (https://www.alltrails.com/trail/...) when the research gives one; otherwise omit bookingUrl and tag the activity "hiking" — never a Google Maps link for a hike
 - Tours: https://www.getyourguide.com/s/?q=TOUR+DESCRIPTION+CITY
 - Hotels: https://www.booking.com/searchresults.html?ss=HOTEL+NAME+CITY${startDate ? `&checkin=${formatDateForBooking(startDate)}` : ''}${endDate ? `&checkout=${formatDateForBooking(endDate)}` : ''}
 - Vacation rentals: https://www.airbnb.com/s/NEIGHBORHOOD--CITY/homes${startDate && endDate ? `?checkin=${formatDateForBooking(startDate)}&checkout=${formatDateForBooking(endDate)}` : ''}
@@ -2094,9 +2098,9 @@ Call the \`emit_trip_plan\` tool. Its input takes these fields — and **there i
 **dayPlan replaces the "days" array for this pass:**
 - One entry per day of the trip. The number of entries IS the trip length — decide it from the duration constraints above.${calendar.length ? `
 - **Each day falls on the date in the TRIP CALENDAR above.**${commitments.length ? " Before choosing anything else, put every FIXED event on the day of its date — on each of its days if it spans several — as that day's first anchor, and name it in the day's title. Then plan the free days around them." : ""}` : ""}
-- dayNumber, title, location and transitNote are the same fields as in the days[] schema. Omit transitNote on days with no travel.
+- dayNumber, title, location and transitNote are the same fields as in the days[] schema. Omit transitNote on days with no travel and no backup to name.
 - **area is the one neighborhood, zone or valley the day clusters in** — a few words. A day lives in its area. Sequence the days so the trip flows through the destination: consecutive days sit in adjacent areas or along the route, and once the trip leaves an area it does not double back (returning to the gateway for departure is the exception). This ordering cannot be fixed later — the day passes write days independently and cannot move them.
-- **anchors are the 2-4 activities that define the day** — short names copied from the research, each with a word on where it sits (e.g. "Jerónimos cloisters, Belém"). THIS IS ALSO WHERE ACTIVITY UNIQUENESS IS DECIDED: the day passes cannot see each other's days, so an activity that anchors two days will be written twice. Before finishing, read back over the whole array exactly as with restaurants — no anchor may repeat across days, and every anchor must sit in or near its day's area.
+- **anchors are the 1-4 activities that define the day** — short names copied from the research, each with a word on where it sits (e.g. "Jerónimos cloisters, Belém"). THIS IS ALSO WHERE ACTIVITY UNIQUENESS IS DECIDED: the day passes cannot see each other's days, so an activity that anchors two days will be written twice. Before finishing, read back over the whole array exactly as with restaurants — no anchor may repeat across days, and every anchor must sit in or near its day's area. Every anchor gets scheduled, so together they must fit the day's hours: an outing of 5 hours or more is that day's only big anchor, and often its only one. A bad-weather backup is never an anchor; name it in the transitNote.
 - **dining holds the ASSIGNED RESTAURANT NAMES for that day's three periods — names only.** No descriptions, no prices, no URLs; pass 2 writes those from the research.
 - **EVERY ENTRY MUST BE A REAL ESTABLISHMENT'S PROPER NAME, copied from the research.** "Ristorante Il Cavatappi", "Osteria del Beccaccino", "Bar Il Molo" are names. "Trattoria in Varenna village", "Dinner at a lakeside ristorante", "a family-run osteria", "Lakefront café" are CATEGORY DESCRIPTIONS, not names. A category description is never acceptable — not as a top pick, not as a second option, not to complete a day. It is the same failure as inventing a restaurant, and it is worse than leaving the slot empty, because the traveler is handed a search box instead of a table.
 - **RUNNING OUT OF NAMES IS AN ACCEPTABLE OUTCOME. PADDING IS NOT.** If the research does not contain enough named establishments to fill every period, leave the extra periods out — give an empty array, or omit the period key. A trip with nine real named restaurants and twelve empty slots is correct. A trip with twenty-one filled slots where half are categories is a failure. For each meal left empty, add a note naming the day and what the traveler can do instead (eat at the stay, pack a picnic, eat near the next stop); do not say the research ran short.
@@ -2125,7 +2129,7 @@ Put all of this in the \`emit_trip_plan\` tool call. Do not write the itinerary 
       if (part === "overview") return `- **summary** — duration is ${plan.dayCount} day${plan.dayCount === 1 ? "" : "s"}. highlights are the trip's top experiences, each one an anchor (or a fixed event) that the roster above puts on a day, named as the roster names it — never a place or activity that no day in the roster includes, however well it suits the destination. weather is what to expect on the trip's dates, from the seasonal research, following the summary.weather rule. assumptions holds the constraints the traveler must accept from the research (conditions, access, conflicts the research reported), following the summary.assumptions rules; reservations and permits go in the booking checklist, which another call writes.${plan.notes.length ? ` These planner's notes are already added to assumptions, so do not restate them in any wording: ${JSON.stringify(plan.notes)}.` : ""} Leave totalBudget out: it is filled in from the budget.
 - **alternatives** — additions that fit around this plan without replacing a day.
 - **flights** — ${noFlight ? "no flight is needed: set skip to true and options to []." : "routed to where day 1 begins and home from where the last day ends."}`;
-      if (part === "costs") return `- **budget** — price the Accommodation line from the stays above ${nights}, Activities from what the roster actually does, and Flights from the flight research and the traveler's flight budget. Every line's range and the total are PER PERSON: what one traveler pays${travelersLabel === "Not specified" || travelersLabel === "Solo traveler" ? "" : ` (${travelersLabel})`}, with shared costs such as rooms, rental cars and private guides split evenly across everyone going. The page labels them per person and works out the total for the whole party itself, so never give group totals in the ranges.${stayBudgetSet && (noFlight || flightBudgetSet) ? "" : ` ${NO_BUDGET_RULE}`}`;
+      if (part === "costs") return `- **budget** — price the Accommodation line from the stays above ${nights}, Activities from what the roster actually does, and Flights from the flight research and the traveler's flight budget. Every line's range and the total are PER PERSON: what one traveler pays${travelersLabel === "Not specified" || travelersLabel === "Solo traveler" ? "" : ` (${travelersLabel})`}, with shared costs such as rooms, rental cars and private guides split evenly across everyone going. The page labels them per person and works out the total for the whole party itself, so never give group totals in the ranges. Every amount is in US dollars, written "$1,234": convert local prices (C$, €, £, ¥ and the like) to US dollars and never mix two currencies. The total is one range that adds up every line, flights included, never "X plus Y flights".${stayBudgetSet && (noFlight || flightBudgetSet) ? "" : ` ${NO_BUDGET_RULE}`}`;
       return `- **bookingChecklist** — what in THIS plan has a real lead time: the stays above, ${noFlight ? "" : "flights, "}and any anchor or restaurant in the roster that the research says needs booking, a permit or a reservation.`;
     };
     const buildDetailsInstruction = (
@@ -2838,10 +2842,11 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
             // Deliberately not the whole userInputsBlock. The review needs what
             // the traveler wanted, not every field they filled in, and the
             // prompt is on the critical path.
+            const reviewLevelCheck = activityReviewCheck(preferences.adventureLevel, preferences.activityLevel);
             const critiquePrompt = `You are reading a travel plan before it gets written up, the way a senior planner reads a junior's draft. You are not rewriting it — you are saying what is wrong with it.
 
 The traveler asked for: ${durationContext}, ${stayBudgetSet ? `${budgetInfo.label} budget` : "no budget given"}, ${dateContext}.
-Interests: ${interests?.join(" > ") || "none stated"}. Atmosphere: ${atmosphere?.join(", ") || "none stated"}. Adventure level: ${adventureLevel || "none stated"}. Traveling as: ${travelersLabel}.${groupNotes ? " Check that stays, tables and transport fit the whole group." : ""}
+Interests: ${interests?.join(" > ") || "none stated"}. Atmosphere: ${atmosphere?.join(", ") || "none stated"}. Adventure level: ${adventureLabel || "none stated"}. Traveling as: ${travelersLabel}.${groupNotes ? " Check that stays, tables and transport fit the whole group." : ""}
 In their words: ${tripNotes || "nothing further"}
 ${sourcePlan?.tripCharacter ? `What this trip actually is: ${sourcePlan.tripCharacter}` : ""}${sourcePlan?.avoid?.length ? `\n\nThings that would make this feel canned to this traveler:\n${sourcePlan.avoid.map(a => `- ${a}`).join("\n")}` : ""}
 
@@ -2849,12 +2854,13 @@ The plan, one entry per day:
 ${JSON.stringify(rosterForReview)}
 
 Look for these specifically:
-1. **Pacing** — every day the same intensity, a heavy day scheduled on arrival, a long run with no let-up, or a final day that assumes an evening the traveler does not have.
+1. **Pacing** — a day whose anchors cannot all fit in its hours (two outings of 5 hours or more is always too much), a backup listed as an anchor, every day the same intensity, a heavy day scheduled on arrival, a long run with no let-up, or a final day that assumes an evening the traveler does not have.
 2. **Geography** — a day whose stops are scattered across the map, or a move that costs more of the day than it gives back.
-3. **Fit** — anything on the canned list above, or an inclusion that contradicts something the traveler explicitly asked for.
+3. **Fit** — anything on the canned list above, or an inclusion that contradicts something the traveler explicitly asked for, including an outing clearly easier or harder than the level they gave.
 4. **Omission** — something they said they came for that appears nowhere, or lands so late that one bad weather day would take it from them.
 5. **Repetition** — two days that would read almost identically to the person living them.${commitments.length ? `
-6. **Fixed events** — the traveler is attending ${commitments.map(c => c.name).join("; ")} on the dates given. Each plan entry carries its date: an event day with a long hike, a big outing or a far-off anchor around the event, or a free day crammed so full that the event day pays for it.` : ""}
+6. **Fixed events** — the traveler is attending ${commitments.map(c => c.name).join("; ")} on the dates given. Each plan entry carries its date: an event day with a long hike, a big outing or a far-off anchor around the event, or a free day crammed so full that the event day pays for it.` : ""}${reviewLevelCheck ? `
+${commitments.length ? 7 : 6}. ${reviewLevelCheck}` : ""}
 
 Report **at most the three most significant** problems, worst first. Each must name its day number and the concrete fix, in ONE sentence of AT MOST 250 characters — anything longer is cut off mid-word before the writer sees it, so edit yourself down rather than being truncated. A plan with nothing wrong is a normal outcome — say so rather than filling the quota.
 
@@ -3066,7 +3072,7 @@ or
           costs.addAnthropic(`day_slice_${label}`, result.model, result.usage);
           const parsed = result.data as { days?: unknown[] };
           void beacon(`${label}_written`);
-          return { days: Array.isArray(parsed.days) ? parsed.days : [], tokens: result.outputTokens };
+          return { days: dropOutingParts(parsed.days), tokens: result.outputTokens };
         }).then(
           value => ({ ok: true as const, value }),
           // Settled at creation, not at await. Every slice starts at once but
