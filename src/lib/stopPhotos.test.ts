@@ -36,7 +36,8 @@ describe("stop photos", () => {
     const found = readStopPhotos({ photos: { diner: null, arches: photo("arches"), other: photo("other") } }, request)!;
     expect(Object.keys(found).sort()).toEqual(["arches", "diner"]);
     const next = applyStopPhotos(data, found);
-    expect(buildStopPhotosRequest(next, 0)).toBeNull();
+    // Saved, closed and opened again.
+    expect(buildStopPhotosRequest(JSON.parse(JSON.stringify(next)), 0)).toBeNull();
     expect(stopPhotoFor(next, next.days[0].periods[1].activities[0].coords)?.placeId).toBe("arches");
   });
 

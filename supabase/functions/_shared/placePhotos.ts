@@ -173,6 +173,19 @@ export function pickPhoto(photos: unknown): Json | null {
   return rankPhotos(photos)[0] ?? null;
 }
 
+/** The photo picked earlier, found among the place's photos under its new
+ *  name by its size and author; null when it is gone. */
+export function samePhoto(photos: unknown, was: { width: number; height: number; by: string }): Json | null {
+  if (!Array.isArray(photos) || !was.width || !was.height || !was.by) return null;
+  return photos.find((p): p is Json => {
+    if (!p || typeof p !== "object" || typeof (p as Json).name !== "string") return false;
+    const { widthPx, heightPx, authorAttributions } = p as Json;
+    const author = Array.isArray(authorAttributions) ? (authorAttributions[0] as Json | undefined)?.displayName : null;
+    return widthPx === was.width && heightPx === was.height &&
+      typeof author === "string" && author.slice(0, 120) === was.by;
+  }) ?? null;
+}
+
 /** A place's photos, large landscape ones first, then other landscape ones,
  *  then the rest, each group in Google's order. A panorama counts as the
  *  rest: cropped to a tile, it is a sliver of itself. */

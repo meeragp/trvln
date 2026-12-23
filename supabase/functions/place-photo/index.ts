@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
-import { PHOTO_NAME, pickPhoto } from "../_shared/placePhotos.ts";
+import { PHOTO_NAME, pickPhoto, samePhoto } from "../_shared/placePhotos.ts";
 
 // Serves one Google Places photo for an <img> tag: GET
 //   /place-photo?name=places/{placeId}/photos/{photoId}&w=800
@@ -8,8 +8,9 @@ import { PHOTO_NAME, pickPhoto } from "../_shared/placePhotos.ts";
 // stores the photo's resource name (see _shared/placePhotos.ts).
 //
 // Google's photo names can expire. When one has, the place's current photos
-// are fetched by its id and the first landscape one is served instead, so a
-// trip saved months ago still shows its picture.
+// are fetched by its id and the same one is served, found by its size and
+// author (&pw, &ph, &by); if it is gone, the first landscape one is. So a trip
+// saved months ago still shows its picture.
 //
 // Only Places photo names are accepted, and only a few widths, so this cannot
 // be pointed at anything else.
@@ -35,14 +36,14 @@ async function photoUri(name: string, width: number, apiKey: string): Promise<st
   return typeof uri === "string" && /^https:\/\//.test(uri) ? uri : null;
 }
 
-async function currentPhotoName(placeId: string, apiKey: string): Promise<string | null> {
+async function currentPhotoName(placeId: string, apiKey: string, was: { width: number; height: number; by: string }): Promise<string | null> {
   const response = await fetch(`https://places.googleapis.com/v1/places/${placeId}`, {
     headers: { "X-Goog-Api-Key": apiKey, "X-Goog-FieldMask": "photos" },
     signal: AbortSignal.timeout(6_000),
   });
   if (!response.ok) return null;
   const data = await response.json().catch(() => null);
-  const photo = pickPhoto(data?.photos);
+  const photo = samePhoto(data?.photos, was) ?? pickPhoto(data?.photos);
   return photo && PHOTO_NAME.test(photo.name as string) ? photo.name as string : null;
 }
 
@@ -67,8 +68,11 @@ serve(async (req) => {
     if (!uri) {
       // The name may have expired: ask the place for its photos now.
       const placeId = name.split("/")[1];
-      const fresh = await currentPhotoName(placeId, apiKey);
-      costs.addGooglePlaces("place_photo_refresh", 1);
+      const fresh = await currentPhotoName(placeId, apiKey, {
+        width: Number(url.searchParams.get("pw")) || 0,
+        height: Number(url.searchParams.get("ph")) || 0,
+        by: url.searchParams.get("by") ?? "",
+      });
       if (fresh && fresh !== name) {
         photos++;
         uri = await photoUri(fresh, width, apiKey);

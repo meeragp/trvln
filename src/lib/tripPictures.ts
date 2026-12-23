@@ -224,9 +224,13 @@ export async function fetchTripPictures(request: PicturesRequest, headers: Recor
   }
 }
 
-/** Where an <img> loads a Places photo from. */
+/** Where an <img> loads a Places photo from. Google's photo names expire, so
+ *  its size and author go along: the server finds the same photo again by them. */
 export function photoSrc(photo: PlacePhoto, width: 400 | 800 | 1200 = 800): string {
-  return `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/place-photo?name=${encodeURIComponent(photo.name)}&w=${width}`;
+  const by = photo.attributions[0]?.displayName;
+  return `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/place-photo?name=${encodeURIComponent(photo.name)}&w=${width}` +
+    (photo.width && photo.height ? `&pw=${photo.width}&ph=${photo.height}` : "") +
+    (by ? `&by=${encodeURIComponent(by)}` : "");
 }
 
 /** Where a trip option goes, as short as it can be said. */
