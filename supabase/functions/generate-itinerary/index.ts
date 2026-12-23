@@ -24,7 +24,7 @@ import { geocodeDays, knownPlaceCoords } from "../_shared/geocode.ts";
 import { checkStaySafety, describeChanges } from "../_shared/staySafety.ts";
 import { handleCreateCheckoutSession, handleConfirmCheckout, handleStripeWebhook } from "../_shared/stripeHttp.ts";
 import { completeTripDetails, settleBy } from "../_shared/tripDetails.ts";
-import { applyLiveFares, faresForPrompt, fareWindow, type LiveFares, liveFares } from "../_shared/flightFares.ts";
+import { applyLiveFares, fareProviderFromEnv, faresForPrompt, fareWindow, type LiveFares, liveFares } from "../_shared/flightFares.ts";
 import { dedupeAnchors, reconcileStayNights, type PlanStay } from "../_shared/planChecks.ts";
 import { calendarBlock, commitmentKeeper, pinCommitments, tripCalendar, tripDayCount } from "../_shared/commitments.ts";
 import { readAnthropicStream } from "../_shared/anthropicStream.ts";
@@ -1587,9 +1587,10 @@ serve(async (req) => {
     // Optional, unlike the two keys above: without it, dining grounds on web
     // research alone (the pre-Places behavior) — see fetchDiningPlaces.
     const GOOGLE_PLACES_API_KEY = Deno.env.get("GOOGLE_PLACES_API_KEY")?.trim();
-    // Live Google Flights fares (see _shared/flightFares.ts). Without it the
-    // flights are written from the research, as before.
-    const SERPAPI_API_KEY = Deno.env.get("SERPAPI_API_KEY")?.trim();
+    // Live Google Flights fares (see _shared/flightFares.ts): SEARCHAPI_API_KEY
+    // or SERPAPI_API_KEY, FLIGHT_FARES_PROVIDER to choose when both are set.
+    // Without either the flights are written from the research, as before.
+    const fareSource = fareProviderFromEnv(name => Deno.env.get(name));
 
     const {
       media,
@@ -2406,7 +2407,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
       // Resolves to null when there is nothing to search or no answer.
       let faresPromise: Promise<LiveFares | null> = Promise.resolve(null);
       const startFares = (current: Skeleton, dayCount: number) => {
-        if (noFlight || !SERPAPI_API_KEY || origins.length === 0) return;
+        if (noFlight || !fareSource || origins.length === 0) return;
         const gateways = (current.gateways ?? {}) as { arrive?: unknown; leave?: unknown; month?: unknown };
         const arriveAt = Array.isArray(gateways.arrive) ? gateways.arrive.map(String) : [];
         const leaveFrom = Array.isArray(gateways.leave) ? gateways.leave.map(String) : [];
@@ -2420,12 +2421,12 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
           return;
         }
         const start = Date.now();
-        faresPromise = liveFares({ apiKey: SERPAPI_API_KEY, origins, arriveAt, leaveFrom, window, flightDirectness })
+        faresPromise = liveFares({ ...fareSource, origins, arriveAt, leaveFrom, window, flightDirectness })
           .then(fares => {
             timings.live_fares = Date.now() - start;
             if (fares) {
-              costs.addSerpApi("live_fares", fares.searches);
-              console.log(`[fares] ${fares.outbound}–${fares.return}${fares.picked ? " (picked)" : ""}: ${fares.results.map(r => `${r.origin} ${r.options[0]?.price}`).join(", ")} in ${timings.live_fares}ms`);
+              costs.addFlightSearches(fares.provider, "live_fares", fares.searches);
+              console.log(`[fares] ${fares.provider} ${fares.outbound}–${fares.return}${fares.picked ? " (picked)" : ""}: ${fares.results.map(r => `${r.origin} ${r.options[0]?.price}`).join(", ")} in ${timings.live_fares}ms`);
             }
             void beacon(fares ? "live_fares" : "live_fares_none");
             return fares;
@@ -2460,7 +2461,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
           if (part !== "overview") await staysWritten;
           // The budget prices its Flights line from live fares when they are
           // in. It already waited for the hotels, so this rarely waits at all.
-          const fares = part === "costs" ? await settleBy(faresPromise, Date.now() + 10_000) : null;
+          const fares = part === "costs" ? await settleBy(faresPromise, Date.now() + 15_000) : null;
           const faresBlock = fares?.ok ? faresForPrompt(fares.value) : "";
           const accommodation = Array.isArray(current.accommodation) && current.accommodation.length
             ? current.accommodation : plan.stays;

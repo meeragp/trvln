@@ -43,9 +43,10 @@ const PRICE: Record<string, TokenPrice> = {
   "gemini-3.5-flash-lite": { inPerM: 0.30, outPerM: 2.50 },
 };
 
-// SerpApi: $25 for 1,000 searches on the Starter plan; larger plans cost
-// less per search. Update with the plan in use.
-const SERPAPI_SEARCH_FEE_USD = 0.025;
+// Google Flights fares, per search on each provider's entry plan: SearchApi
+// $40 for 10,000, SerpApi $25 for 1,000. Larger plans cost less per search;
+// update with the plan in use.
+const FLIGHT_SEARCH_FEE_USD = { searchapi: 0.004, serpapi: 0.025 } as const;
 // Perplexity Search API (/search): $5 per 1,000 requests, no tokens.
 const PERPLEXITY_REQUEST_FEE_USD = 0.005;
 // Agent API web_search with Fast Search, as `effort: "fast"` runs it: $1 per
@@ -70,7 +71,7 @@ function priceFor(model: string): TokenPrice | null {
 
 export type CostEntry = {
   phase: string;
-  vendor: "anthropic" | "perplexity" | "google" | "serpapi";
+  vendor: "anthropic" | "perplexity" | "google" | "searchapi" | "serpapi";
   model: string;
   inputTokens: number;
   outputTokens: number;
@@ -161,16 +162,16 @@ export class CostTracker {
     });
   }
 
-  // SerpApi (Google Flights fares and price calendar): flat per-search
-  // pricing. Searches SerpApi answers from its one-hour cache are free, so
-  // this can overstate a regenerated trip slightly.
-  addSerpApi(phase: string, requests: number) {
+  // Google Flights fares and price calendar (SearchApi or SerpApi): flat
+  // per-search pricing. A search answered from SerpApi's one-hour cache is
+  // free, so this can overstate a regenerated trip slightly.
+  addFlightSearches(vendor: keyof typeof FLIGHT_SEARCH_FEE_USD, phase: string, requests: number) {
     if (!requests) return;
     this.entries.push({
-      phase, vendor: "serpapi", model: "google-flights",
+      phase, vendor, model: "google-flights",
       inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0,
       requests,
-      usd: round6(requests * SERPAPI_SEARCH_FEE_USD),
+      usd: round6(requests * FLIGHT_SEARCH_FEE_USD[vendor]),
     });
   }
 

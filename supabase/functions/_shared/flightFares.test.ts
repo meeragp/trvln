@@ -1,7 +1,7 @@
 import { deepStrictEqual as assertEquals, ok as assert } from "node:assert/strict";
 import {
-  airportIds, applyLiveFares, calendarParams, dateRangeLabel, faresForPrompt, fareSearchParams, fareWindow, fetchSerp,
-  type FlightsResponse, googleFlightsUrl, liveFares, monthWindow, pickDates, pickFlightOptions,
+  airportIds, applyLiveFares, dateRangeLabel, fareProviderFromEnv, faresForPrompt, fareWindow, fetchFareJson,
+  type FlightsResponse, googleFlightsUrl, liveFares, monthWindow, pickDates, pickFlightOptions, SEARCHAPI, SERPAPI,
 } from "./flightFares.ts";
 
 const today = new Date("2026-12-18T12:00:00Z");
@@ -73,7 +73,7 @@ Deno.test("weekends start on a Friday, long weekends on a Thursday or Friday", (
 });
 
 const march = { kind: "range" as const, from: "2027-03-01", to: "2027-03-31", anchor: "2027-03-01", nights: 6 };
-const cal = (prices: [string, number][]) => ({ prices: prices.map(([outbound_date, price]) => ({ outbound_date, price })) });
+const cal = (prices: [string, number][]) => prices.map(([outbound, price]) => ({ outbound, price }));
 
 Deno.test("the cheapest outbound date in the window wins", () => {
   assertEquals(pickDates([cal([["2027-03-03", 640], ["2027-03-10", 455], ["2027-03-17", 470], ["2027-04-02", 300]])], march),
@@ -97,41 +97,95 @@ Deno.test("with no calendar the trip starts on the planned date", () => {
   assertEquals(pickDates([null], { ...march, anchor: "2027-03-12" }), { out: "2027-03-12", back: "2027-03-18", priced: false });
 });
 
-// ── Requests ──
+// ── Providers ──
 
-Deno.test("the calendar request covers the window for the trip's nights", () => {
-  assertEquals(calendarParams("NYC", ["PDL"], march), {
-    hl: "en", adults: "1", travel_class: "1", stops: "0",
-    engine: "google_flights_calendar", currency: "USD", type: "1",
+Deno.test("SearchApi is the default; FLIGHT_FARES_PROVIDER or the only key present decides otherwise", () => {
+  const env = (vars: Record<string, string>) => (name: string) => vars[name];
+  assertEquals(fareProviderFromEnv(env({ SEARCHAPI_API_KEY: "a", SERPAPI_API_KEY: "b" }))?.provider.id, "searchapi");
+  assertEquals(fareProviderFromEnv(env({ SERPAPI_API_KEY: "b" }))?.provider.id, "serpapi");
+  assertEquals(fareProviderFromEnv(env({ SEARCHAPI_API_KEY: "a", SERPAPI_API_KEY: "b", FLIGHT_FARES_PROVIDER: "SerpApi" }))?.apiKey, "b");
+  // Asked for one whose key is missing: off, rather than quietly the other.
+  assertEquals(fareProviderFromEnv(env({ SEARCHAPI_API_KEY: "a", FLIGHT_FARES_PROVIDER: "serpapi" })), null);
+  assertEquals(fareProviderFromEnv(env({ SEARCHAPI_API_KEY: "  " })), null);
+});
+
+Deno.test("SearchApi's calendar asks 14 departure days at a time, returns following by the trip's nights", () => {
+  const reqs = SEARCHAPI.calendarRequests("NYC", ["PDL"], march, { today });
+  assertEquals(reqs.map(r => [r.outbound_date_start, r.outbound_date_end, r.return_date_start, r.return_date_end]), [
+    ["2027-03-01", "2027-03-14", "2027-03-07", "2027-03-20"],
+    ["2027-03-15", "2027-03-28", "2027-03-21", "2027-04-03"],
+    ["2027-03-29", "2027-03-31", "2027-04-04", "2027-04-06"],
+  ]);
+  const r = reqs[0];
+  assertEquals([r.engine, r.flight_type, r.departure_id, r.arrival_id, r.outbound_date, r.return_date, r.gl, r.currency, r.adults],
+    ["google_flights_calendar", "round_trip", "JFK,LGA,EWR", "PDL", "2027-03-01", "2027-03-07", "us", "USD", "1"]);
+  // Never more than 200 departure × return pairs per request.
+  for (const q of reqs) {
+    const n = (Date.parse(q.outbound_date_end) - Date.parse(q.outbound_date_start)) / 86_400_000 + 1;
+    assert(n * n <= 200);
+  }
+});
+
+Deno.test("SearchApi's calendar stops at its 330-day horizon", () => {
+  const far = { ...march, from: "2027-11-01", to: "2027-11-30" };
+  const reqs = SEARCHAPI.calendarRequests("JFK", ["PDL"], far, { today });
+  // Today + 329 days is 2027-11-12; the last return must not pass it.
+  assertEquals(reqs.map(r => [r.outbound_date_start, r.outbound_date_end, r.return_date_end]), [["2027-11-01", "2027-11-06", "2027-11-12"]]);
+});
+
+Deno.test("SearchApi's calendar keeps only pairs the trip's length apart", () => {
+  const body = { calendar: [
+    { departure: "2027-03-01", return: "2027-03-07", price: 455 },
+    { departure: "2027-03-01", return: "2027-03-08", price: 300 },
+    { departure: "2027-03-02", return: "2027-03-08" },
+    { departure: "2027-03-02", return: "2027-03-08", has_no_flights: true },
+  ] };
+  assertEquals(SEARCHAPI.calendarPrices(body, march), [{ outbound: "2027-03-01", price: 455 }]);
+});
+
+Deno.test("SerpApi's calendar is one request with the trip's nights", () => {
+  assertEquals(SERPAPI.calendarRequests("NYC", ["PDL"], march, {}), [{
+    gl: "us", hl: "en", engine: "google_flights_calendar", type: "1", currency: "USD", adults: "1", travel_class: "1", stops: "0",
     departure_id: "JFK,LGA,EWR", arrival_id: "PDL",
     date_range_start: "2027-03-01", date_range_end: "2027-03-31", round_trip_days: "6",
-  });
-  assertEquals(calendarParams("", ["PDL"], march), null);
+  }]);
+  assertEquals(SERPAPI.calendarPrices({ prices: [{ outbound_date: "2027-03-03", return_date: "2027-03-09", price: 640 }] }, march), [{ outbound: "2027-03-03", price: 640 }]);
+  assertEquals(SERPAPI.calendarRequests("", ["PDL"], march, {}), []);
 });
 
 const trip = { origin: "JFK", arriveAt: ["PDL"], out: "2027-03-10", back: "2027-03-17" };
 
 Deno.test("a round trip when the trip flies home from where it landed", () => {
-  const p = fareSearchParams(trip)!;
-  assertEquals([p.engine, p.type, p.departure_id, p.arrival_id, p.outbound_date, p.return_date],
-    ["google_flights", "1", "JFK", "PDL", "2027-03-10", "2027-03-17"]);
-  assertEquals(p.adults, "1");
-  assertEquals(fareSearchParams({ ...trip, leaveFrom: ["pdl"] })!.type, "1");
+  const a = SEARCHAPI.searchParams(trip)!;
+  assertEquals([a.engine, a.flight_type, a.departure_id, a.arrival_id, a.outbound_date, a.return_date, a.gl, a.adults],
+    ["google_flights", "round_trip", "JFK", "PDL", "2027-03-10", "2027-03-17", "us", "1"]);
+  const s = SERPAPI.searchParams({ ...trip, leaveFrom: ["pdl"] })!;
+  assertEquals([s.type, s.outbound_date, s.return_date, s.gl], ["1", "2027-03-10", "2027-03-17", "us"]);
+});
+
+Deno.test("SerpApi searches deep, so its fares match the Google Flights page", () => {
+  assertEquals(SERPAPI.searchParams(trip)!.deep_search, "true");
 });
 
 Deno.test("an open-jaw trip is a two-leg multi-city search", () => {
-  const p = fareSearchParams({ ...trip, origin: "NYC", arriveAt: ["LIS"], leaveFrom: ["OPO"] })!;
-  assertEquals(p.type, "3");
-  assertEquals(JSON.parse(p.multi_city_json), [
-    { departure_id: "JFK,LGA,EWR", arrival_id: "LIS", date: "2027-03-10" },
-    { departure_id: "OPO", arrival_id: "JFK,LGA,EWR", date: "2027-03-17" },
+  const q = { ...trip, origin: "NYC", arriveAt: ["LIS"], leaveFrom: ["OPO"] };
+  const a = SEARCHAPI.searchParams(q)!;
+  assertEquals(a.flight_type, "multi_city");
+  assertEquals(JSON.parse(a.multi_city_json), [
+    { departure_id: "JFK,LGA,EWR", arrival_id: "LIS", outbound_date: "2027-03-10" },
+    { departure_id: "OPO", arrival_id: "JFK,LGA,EWR", outbound_date: "2027-03-17" },
   ]);
+  const s = SERPAPI.searchParams(q)!;
+  assertEquals(s.type, "3");
+  assertEquals(JSON.parse(s.multi_city_json)[1], { departure_id: "OPO", arrival_id: "JFK,LGA,EWR", date: "2027-03-17" });
 });
 
 Deno.test("no search without an airport at each end", () => {
-  assertEquals(fareSearchParams({ ...trip, origin: "" }), null);
-  assertEquals(fareSearchParams({ ...trip, arriveAt: ["Azores"] }), null);
-  assertEquals(fareSearchParams({ ...trip, back: "2027-03-01" }), null);
+  for (const p of [SEARCHAPI, SERPAPI]) {
+    assertEquals(p.searchParams({ ...trip, origin: "" }), null);
+    assertEquals(p.searchParams({ ...trip, arriveAt: ["Azores"] }), null);
+    assertEquals(p.searchParams({ ...trip, back: "2027-03-01" }), null);
+  }
 });
 
 // ── Results ──
@@ -186,25 +240,30 @@ Deno.test("an empty answer gives no options", () => {
 });
 
 Deno.test("the link opens the same search on Google Flights", () => {
-  const p = fareSearchParams(trip)!;
-  assertEquals(googleFlightsUrl(p, { search_metadata: { google_flights_url: "https://g.test/x" } }), "https://g.test/x");
-  assertEquals(decodeURIComponent(googleFlightsUrl(p).split("q=")[1]), "Flights from JFK to PDL on 2027-03-10 returning 2027-03-17");
+  assertEquals(googleFlightsUrl(trip, { search_metadata: { google_flights_url: "https://g.test/x" } }), "https://g.test/x");
+  assertEquals(decodeURIComponent(googleFlightsUrl(trip).split("q=")[1]), "Flights from JFK to PDL on 2027-03-10 returning 2027-03-17");
+  assertEquals(decodeURIComponent(googleFlightsUrl({ ...trip, arriveAt: ["LIS"], leaveFrom: ["OPO"] }).split("q=")[1]),
+    "Flights from JFK to LIS on 2027-03-10 then OPO to JFK on 2027-03-17");
 });
 
 Deno.test("a failed request is null, never a throw", async () => {
-  const p = fareSearchParams(trip)!;
+  const p = SEARCHAPI.searchParams(trip)!;
   const errored = (() => Promise.resolve(new Response(JSON.stringify({ error: "Invalid API key." }), { status: 401 }))) as typeof fetch;
-  assertEquals(await fetchSerp(p, "k", { fetchImpl: errored }), null);
+  assertEquals(await fetchFareJson(SEARCHAPI, p, "k", { fetchImpl: errored }), null);
   const offline = (() => Promise.reject(new TypeError("network down"))) as typeof fetch;
-  assertEquals(await fetchSerp(p, "k", { fetchImpl: offline }), null);
+  assertEquals(await fetchFareJson(SEARCHAPI, p, "k", { fetchImpl: offline }), null);
+  const notJson = (() => Promise.resolve(new Response("<html>", { status: 502 }))) as typeof fetch;
+  assertEquals(await fetchFareJson(SERPAPI, p, "k", { fetchImpl: notJson }), null);
 });
 
 // ── The whole lookup, against a fake SerpApi ──
 
-function fakeSerp(byEngine: Record<string, (q: URLSearchParams) => unknown>) {
+function fakeProvider(byEngine: Record<string, (q: URLSearchParams) => unknown>) {
   const asked: URLSearchParams[] = [];
-  const fetchImpl = ((url: string) => {
+  const fetchImpl = ((url: string, init?: RequestInit) => {
     const q = new URL(url).searchParams;
+    const auth = (init?.headers as Record<string, string> | undefined)?.Authorization;
+    if (auth) q.set("authorization", auth);
     asked.push(q);
     const body = byEngine[q.get("engine")!]?.(q);
     return Promise.resolve(new Response(JSON.stringify(body ?? { error: "no fake" }), { status: body ? 200 : 500 }));
@@ -212,24 +271,54 @@ function fakeSerp(byEngine: Record<string, (q: URLSearchParams) => unknown>) {
   return { fetchImpl, asked };
 }
 
-Deno.test("a month trip: the calendar picks the dates, then the fares are searched on them", async () => {
-  const { fetchImpl, asked } = fakeSerp({
-    google_flights_calendar: () => cal([["2027-03-03", 640], ["2027-03-10", 455]]),
+Deno.test("a month trip on SearchApi: the calendar picks the dates, then the fares are searched on them", async () => {
+  const { fetchImpl, asked } = fakeProvider({
+    // Each chunk answers for its own days; the 10th is cheapest for 6 nights.
+    google_flights_calendar: q => ({ calendar: [
+      { departure: q.get("outbound_date_start"), return: q.get("return_date_start"), price: 640 },
+      ...(q.get("outbound_date_start") === "2027-03-01" ? [
+        { departure: "2027-03-10", return: "2027-03-16", price: 455 },
+        { departure: "2027-03-10", return: "2027-03-12", price: 120 },
+      ] : []),
+    ] }),
     google_flights: () => response,
   });
   const fares = await liveFares({
-    apiKey: "secret", origins: ["JFK"], arriveAt: ["PDL"], window: march, fetchImpl, now: today,
+    provider: SEARCHAPI, apiKey: "secret", origins: ["JFK"], arriveAt: ["PDL"], window: march, fetchImpl, now: today,
   });
-  assertEquals(fares && [fares.outbound, fares.return, fares.picked, fares.searches], ["2027-03-10", "2027-03-16", true, 2]);
+  assertEquals(fares && [fares.outbound, fares.return, fares.picked, fares.provider, fares.searches], ["2027-03-10", "2027-03-16", true, "searchapi", 4]);
   assertEquals(fares!.results[0].options.length, 3);
   const search = asked.find(q => q.get("engine") === "google_flights")!;
-  assertEquals([search.get("outbound_date"), search.get("return_date"), search.get("api_key")], ["2027-03-10", "2027-03-16", "secret"]);
+  assertEquals([search.get("outbound_date"), search.get("return_date")], ["2027-03-10", "2027-03-16"]);
+  // SearchApi's key goes in a header, never the URL.
+  assertEquals([search.get("authorization"), search.get("api_key")], ["Bearer secret", null]);
+});
+
+Deno.test("a month trip on SerpApi: one calendar request, then a deep search", async () => {
+  const { fetchImpl, asked } = fakeProvider({
+    google_flights_calendar: () => ({ prices: [{ outbound_date: "2027-03-03", price: 640 }, { outbound_date: "2027-03-10", price: 455 }] }),
+    google_flights: () => response,
+  });
+  const fares = await liveFares({ provider: SERPAPI, apiKey: "k", origins: ["JFK"], arriveAt: ["PDL"], window: march, fetchImpl, now: today });
+  assertEquals(fares && [fares.outbound, fares.provider, fares.searches], ["2027-03-10", "serpapi", 2]);
+  assertEquals(asked.find(q => q.get("engine") === "google_flights")!.get("deep_search"), "true");
+  assertEquals(asked[0].get("api_key"), "k");
+});
+
+Deno.test("one failed calendar chunk costs only its days", async () => {
+  const { fetchImpl } = fakeProvider({
+    google_flights_calendar: q => q.get("outbound_date_start") === "2027-03-01" ? null
+      : { calendar: [{ departure: "2027-03-20", return: "2027-03-26", price: 500 }] },
+    google_flights: () => response,
+  });
+  const fares = await liveFares({ provider: SEARCHAPI, apiKey: "k", origins: ["JFK"], arriveAt: ["PDL"], window: march, fetchImpl, now: today });
+  assertEquals(fares?.outbound, "2027-03-20");
 });
 
 Deno.test("exact dates skip the calendar; several origins share the list", async () => {
-  const { fetchImpl, asked } = fakeSerp({ google_flights: () => response });
+  const { fetchImpl, asked } = fakeProvider({ google_flights: () => response });
   const fares = await liveFares({
-    apiKey: "k", origins: ["JFK", "Houston (IAH, HOU)", "nowhere"], arriveAt: ["PDL"],
+    provider: SEARCHAPI, apiKey: "k", origins: ["JFK", "Houston (IAH, HOU)", "nowhere"], arriveAt: ["PDL"],
     window: { kind: "fixed", out: "2027-03-10", back: "2027-03-17" }, fetchImpl,
   });
   assertEquals(asked.map(q => q.get("engine")), ["google_flights", "google_flights"]);
@@ -238,9 +327,9 @@ Deno.test("exact dates skip the calendar; several origins share the list", async
 });
 
 Deno.test("no fares from any origin is null, so the research's flights stay", async () => {
-  const { fetchImpl } = fakeSerp({});
-  assertEquals(await liveFares({ apiKey: "k", origins: ["JFK"], arriveAt: ["PDL"], window: march, fetchImpl }), null);
-  assertEquals(await liveFares({ apiKey: "k", origins: ["JFK"], arriveAt: [], window: march, fetchImpl }), null);
+  const { fetchImpl } = fakeProvider({});
+  assertEquals(await liveFares({ provider: SEARCHAPI, apiKey: "k", origins: ["JFK"], arriveAt: ["PDL"], window: march, fetchImpl, now: today }), null);
+  assertEquals(await liveFares({ provider: SERPAPI, apiKey: "k", origins: ["JFK"], arriveAt: [], window: march, fetchImpl }), null);
 });
 
 // ── Into the plan ──
@@ -251,7 +340,7 @@ Deno.test("date labels", () => {
 });
 
 const liveFor = (picked: boolean) => ({
-  outbound: "2027-03-10", return: "2027-03-16", picked, searches: 2, searchedAt: "2026-12-18T12:00:00.000Z",
+  outbound: "2027-03-10", return: "2027-03-16", picked, provider: "searchapi" as const, searches: 2, searchedAt: "2026-12-18T12:00:00.000Z",
   results: [{ origin: "JFK", url: "https://g.test/x", options: pickFlightOptions(response, { url: "https://g.test/x" }), insights: response.price_insights }],
 });
 

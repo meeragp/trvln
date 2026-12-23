@@ -1,4 +1,4 @@
-// Live fares from Google Flights, through SerpApi.
+// Live fares from Google Flights, through SearchApi or SerpApi.
 //
 // Without this the flight options in a plan are written by the model from a
 // Perplexity search: the airline and route are usually right, but the price
@@ -13,14 +13,12 @@
 // approximate date, for the trip's own length. One price-calendar lookup per
 // origin finds them; the traveler changes them on Google Flights.
 //
-// Not stated in SerpApi's docs, and to confirm on a live call: that a
-// round-trip `price` is the round-trip total (it is on Google Flights) and is
-// per traveler with adults=1, and that the calendar's round_trip_days counts
-// nights (the return date is worked out here, not read from the calendar).
+// Neither provider's docs state, so scripts/compare-fares.ts checks on live
+// calls: that a round-trip `price` is the round-trip total (it is on Google
+// Flights) and is per traveler with adults=1.
 
 import { calendarDay } from "./commitments.ts";
 
-const ENDPOINT = "https://serpapi.com/search.json";
 const DAY_MS = 86_400_000;
 
 // ── Airports ────────────────────────────────────────────────────────────────
@@ -150,38 +148,15 @@ export function fareWindow(prefs: DatePrefs, dayCount: number, planMonth?: strin
   return month ? { kind: "range", ...month, nights, weekdays } : null;
 }
 
-// ── SerpApi ─────────────────────────────────────────────────────────────────
+// ── Providers ───────────────────────────────────────────────────────────────
+//
+// Two services read Google Flights for us, and a 2026 benchmark found them
+// returning the same cheapest fare to the dollar, so the choice is cost and
+// terms: SearchApi (about $4 per 1,000 searches) is the default, SerpApi
+// (about $25) the alternative. Each one builds its own requests and reads its
+// own calendar; the flight results come back in the same shape.
 
-type CalendarResponse = {
-  prices?: { outbound_date?: string; return_date?: string; price?: number; low_price?: boolean }[];
-  error?: string;
-};
-
-type Airport = { id?: string; name?: string; time?: string };
-type Segment = { departure_airport?: Airport; arrival_airport?: Airport; duration?: number; airline?: string; flight_number?: string };
-type Layover = { id?: string; name?: string; duration?: number; overnight?: boolean };
-export type Itinerary = { flights?: Segment[]; layovers?: Layover[]; total_duration?: number; price?: number; booking_token?: string };
-export type FlightsResponse = {
-  best_flights?: Itinerary[];
-  other_flights?: Itinerary[];
-  price_insights?: { lowest_price?: number; price_level?: string; typical_price_range?: number[] };
-  search_metadata?: { google_flights_url?: string };
-  error?: string;
-};
-
-const BASE = { hl: "en", adults: "1", travel_class: "1", stops: "0" } as const;
-
-/** The price calendar for a range window: one price per outbound date. */
-export function calendarParams(origin: string, arriveAt: string[], w: Extract<FareWindow, { kind: "range" }>, currency = "USD"): Record<string, string> | null {
-  const from = airportIds(origin);
-  const arrive = codes(arriveAt);
-  if (!from || !arrive.length) return null;
-  return {
-    ...BASE, engine: "google_flights_calendar", currency, type: "1",
-    departure_id: from, arrival_id: arrive.join(","),
-    date_range_start: w.from, date_range_end: w.to, round_trip_days: String(w.nights),
-  };
-}
+type RangeWindow = Extract<FareWindow, { kind: "range" }>;
 
 export type FareQuery = {
   origin: string;
@@ -193,62 +168,201 @@ export type FareQuery = {
   currency?: string;
 };
 
-/** The flight search for one origin on set dates. Stops are not filtered: a
- *  nonstop preference ranks the results instead of emptying them. */
-export function fareSearchParams(q: FareQuery): Record<string, string> | null {
+/** One day's price in a calendar: the trip leaving that day for its length. */
+export type CalendarPrice = { outbound: string; price: number };
+
+export type FareProvider = {
+  id: "searchapi" | "serpapi";
+  label: string;
+  endpoint: string;
+  /** How the key is sent: a bearer header keeps it out of URLs and logs. */
+  auth: "bearer" | "query";
+  /** The calendar requests covering a window (more than one when the
+   *  provider caps how many days one request may span). */
+  calendarRequests(origin: string, arriveAt: string[], w: RangeWindow, opts: { currency?: string; today?: Date }): Record<string, string>[];
+  calendarPrices(body: unknown, w: RangeWindow): CalendarPrice[];
+  /** The flight search for one origin on set dates. Stops are not filtered:
+   *  a nonstop preference ranks the results instead of emptying them. */
+  searchParams(q: FareQuery): Record<string, string> | null;
+  searchTimeoutMs: number;
+};
+
+// Prices depend on where the search is made from and in what currency, so
+// both are always stated: a US point of sale, in dollars, for one adult.
+const POINT_OF_SALE = { gl: "us", hl: "en" } as const;
+
+const routeOf = (q: FareQuery) => {
   const from = airportIds(q.origin);
   const arrive = codes(q.arriveAt);
   const leave = codes(q.leaveFrom);
   if (!from || !arrive.length || !q.out || !q.back || q.back < q.out) return null;
-  const base = { ...BASE, engine: "google_flights", currency: q.currency ?? "USD" };
-  if (!leave.length || leave.join(",") === arrive.join(",")) {
-    return { ...base, type: "1", departure_id: from, arrival_id: arrive.join(","), outbound_date: q.out, return_date: q.back };
+  const openJaw = leave.length > 0 && leave.join(",") !== arrive.join(",");
+  return { from, arrive: arrive.join(","), leave: openJaw ? leave.join(",") : null };
+};
+
+export const SEARCHAPI: FareProvider = {
+  id: "searchapi",
+  label: "SearchApi",
+  endpoint: "https://www.searchapi.io/api/v1/search",
+  auth: "bearer",
+  // One calendar request may cover at most 200 departure × return pairs. A
+  // trip of fixed length needs the return range to follow the departure range,
+  // so a window is asked for 14 departure days at a time (14 × 14 = 196) and
+  // only the pairs the trip's length apart are kept. Dates past 330 days out
+  // are not offered.
+  calendarRequests(origin, arriveAt, w, { currency = "USD", today = new Date() }) {
+    const from = airportIds(origin);
+    const arrive = codes(arriveAt);
+    if (!from || !arrive.length) return [];
+    const lastReturn = addDays(today.toISOString().slice(0, 10), 329);
+    const requests: Record<string, string>[] = [];
+    for (let a = w.from; a <= w.to; a = addDays(a, 14)) {
+      let b = addDays(a, 13) < w.to ? addDays(a, 13) : w.to;
+      if (addDays(b, w.nights) > lastReturn) b = addDays(lastReturn, -w.nights);
+      if (b < a) break;
+      requests.push({
+        ...POINT_OF_SALE, engine: "google_flights_calendar", flight_type: "round_trip",
+        currency, adults: "1", travel_class: "economy", stops: "any",
+        departure_id: from, arrival_id: arrive.join(","),
+        outbound_date: a, return_date: addDays(a, w.nights),
+        outbound_date_start: a, outbound_date_end: b,
+        return_date_start: addDays(a, w.nights), return_date_end: addDays(b, w.nights),
+      });
+    }
+    return requests;
+  },
+  calendarPrices(body, w) {
+    const days = (body as { calendar?: { departure?: string; return?: string; price?: number }[] })?.calendar ?? [];
+    return days.flatMap(d => {
+      const out = calendarDay(d.departure), back = calendarDay(d.return);
+      return out && back && typeof d.price === "number" && daysApart(out, back) === w.nights ? [{ outbound: out, price: d.price }] : [];
+    });
+  },
+  searchParams(q) {
+    const r = routeOf(q);
+    if (!r) return null;
+    const base = { ...POINT_OF_SALE, engine: "google_flights", currency: q.currency ?? "USD", adults: "1", travel_class: "economy", stops: "any" };
+    if (!r.leave) return { ...base, flight_type: "round_trip", departure_id: r.from, arrival_id: r.arrive, outbound_date: q.out, return_date: q.back };
+    return {
+      ...base, flight_type: "multi_city",
+      multi_city_json: JSON.stringify([
+        { departure_id: r.from, arrival_id: r.arrive, outbound_date: q.out },
+        { departure_id: r.leave, arrival_id: r.from, outbound_date: q.back },
+      ]),
+    };
+  },
+  searchTimeoutMs: 15_000,
+};
+
+export const SERPAPI: FareProvider = {
+  id: "serpapi",
+  label: "SerpApi",
+  endpoint: "https://serpapi.com/search.json",
+  auth: "query",
+  // One request per window: a price per outbound date for a trip of
+  // round_trip_days. The return date is worked out here, not read back.
+  calendarRequests(origin, arriveAt, w, { currency = "USD" }) {
+    const from = airportIds(origin);
+    const arrive = codes(arriveAt);
+    if (!from || !arrive.length) return [];
+    return [{
+      ...POINT_OF_SALE, engine: "google_flights_calendar", type: "1", currency, adults: "1", travel_class: "1", stops: "0",
+      departure_id: from, arrival_id: arrive.join(","),
+      date_range_start: w.from, date_range_end: w.to, round_trip_days: String(w.nights),
+    }];
+  },
+  calendarPrices(body) {
+    const prices = (body as { prices?: { outbound_date?: string; price?: number }[] })?.prices ?? [];
+    return prices.flatMap(p => {
+      const out = calendarDay(p.outbound_date);
+      return out && typeof p.price === "number" ? [{ outbound: out, price: p.price }] : [];
+    });
+  },
+  searchParams(q) {
+    const r = routeOf(q);
+    if (!r) return null;
+    // deep_search returns what the Google Flights page shows; the faster
+    // default can miss the cheapest fares (SerpApi's own example: $10,012 by
+    // default, $2,238 with it, the browser's price).
+    const base = { ...POINT_OF_SALE, engine: "google_flights", deep_search: "true", currency: q.currency ?? "USD", adults: "1", travel_class: "1", stops: "0" };
+    if (!r.leave) return { ...base, type: "1", departure_id: r.from, arrival_id: r.arrive, outbound_date: q.out, return_date: q.back };
+    return {
+      ...base, type: "3",
+      multi_city_json: JSON.stringify([
+        { departure_id: r.from, arrival_id: r.arrive, date: q.out },
+        { departure_id: r.leave, arrival_id: r.from, date: q.back },
+      ]),
+    };
+  },
+  // Deep search is slower; it runs off the critical path.
+  searchTimeoutMs: 20_000,
+};
+
+const PROVIDERS = { searchapi: SEARCHAPI, serpapi: SERPAPI } as const;
+
+/** The provider and key to use: FLIGHT_FARES_PROVIDER when set, else whichever
+ *  key is present, SearchApi first. null: live fares are off. */
+export function fareProviderFromEnv(get: (name: string) => string | undefined): { provider: FareProvider; apiKey: string } | null {
+  const keyFor = (id: keyof typeof PROVIDERS) => get(id === "searchapi" ? "SEARCHAPI_API_KEY" : "SERPAPI_API_KEY")?.trim();
+  const chosen = get("FLIGHT_FARES_PROVIDER")?.trim().toLowerCase();
+  const order: (keyof typeof PROVIDERS)[] = chosen === "serpapi" ? ["serpapi"] : chosen === "searchapi" ? ["searchapi"] : ["searchapi", "serpapi"];
+  for (const id of order) {
+    const apiKey = keyFor(id);
+    if (apiKey) return { provider: PROVIDERS[id], apiKey };
   }
-  // Into one city, home from another: a two-leg search. Its first page prices
-  // the whole itinerary and lists the first leg's flights.
-  return {
-    ...base, type: "3",
-    multi_city_json: JSON.stringify([
-      { departure_id: from, arrival_id: arrive.join(","), date: q.out },
-      { departure_id: leave.join(","), arrival_id: from, date: q.back },
-    ]),
-  };
+  return null;
 }
 
-/** One SerpApi request. Never throws: null when there is no usable answer. */
-export async function fetchSerp<T extends { error?: string }>(
+type Airport = { id?: string; name?: string; date?: string; time?: string };
+type Segment = { departure_airport?: Airport; arrival_airport?: Airport; duration?: number; airline?: string; flight_number?: string };
+type Layover = { id?: string; name?: string; duration?: number; overnight?: boolean };
+export type Itinerary = { flights?: Segment[]; layovers?: Layover[]; total_duration?: number; price?: number; booking_token?: string };
+export type FlightsResponse = {
+  best_flights?: Itinerary[];
+  other_flights?: Itinerary[];
+  price_insights?: { lowest_price?: number; price_level?: string; typical_price_range?: number[] };
+  search_metadata?: { google_flights_url?: string };
+  error?: string;
+};
+
+/** One request to a provider. Never throws: null when there is no usable
+ *  answer. */
+export async function fetchFareJson<T>(
+  provider: FareProvider,
   params: Record<string, string>,
   apiKey: string,
-  { timeoutMs = 8000, fetchImpl = fetch }: { timeoutMs?: number; fetchImpl?: typeof fetch } = {},
+  { timeoutMs = 10_000, fetchImpl = fetch }: { timeoutMs?: number; fetchImpl?: typeof fetch } = {},
 ): Promise<T | null> {
-  const url = `${ENDPOINT}?${new URLSearchParams({ ...params, api_key: apiKey })}`;
+  const query = provider.auth === "query" ? { ...params, api_key: apiKey } : params;
+  const url = `${provider.endpoint}?${new URLSearchParams(query)}`;
+  const headers: Record<string, string> = provider.auth === "bearer" ? { Authorization: `Bearer ${apiKey}` } : {};
   try {
-    const res = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) });
-    const body = await res.json() as T;
-    if (!res.ok || body.error) {
-      console.error(`[fares] SerpApi ${params.engine} ${res.status}: ${body.error ?? "no body"}`);
+    const res = await fetchImpl(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
+    const body = await res.json().catch(() => null) as (T & { error?: unknown }) | null;
+    if (!res.ok || !body || body.error) {
+      console.error(`[fares] ${provider.label} ${params.engine} ${res.status}: ${String(body?.error ?? "no body")}`);
       return null;
     }
     return body;
   } catch (err) {
-    console.error(`[fares] SerpApi ${params.engine} failed:`, err);
+    console.error(`[fares] ${provider.label} ${params.engine} failed:`, err);
     return null;
   }
 }
 
 /** The outbound date for a range window: the cheapest for the whole party
  *  (every origin's fare added up, on dates every origin has a price for), the
- *  planned start breaking a tie. With no prices, the allowed day nearest it. */
-export function pickDates(calendars: (CalendarResponse | null)[], w: Extract<FareWindow, { kind: "range" }>): { out: string; back: string; priced: boolean } {
+ *  planned start breaking a tie. With no prices, the allowed day nearest it.
+ *  calendars holds one list per origin, null where its lookup failed. */
+export function pickDates(calendars: (CalendarPrice[] | null)[], w: RangeWindow): { out: string; back: string; priced: boolean } {
   const allowed = (d: string) => d >= w.from && d <= w.to && (!w.weekdays || w.weekdays.includes(weekday(d)));
-  const priced = calendars.filter((c): c is CalendarResponse => !!c?.prices?.length);
+  const priced = calendars.filter((c): c is CalendarPrice[] => !!c?.length);
   const totals = new Map<string, { sum: number; n: number }>();
   for (const cal of priced) {
     const cheapest = new Map<string, number>();
-    for (const p of cal.prices!) {
-      const d = calendarDay(p.outbound_date);
-      if (!d || typeof p.price !== "number" || !allowed(d)) continue;
-      cheapest.set(d, Math.min(cheapest.get(d) ?? Infinity, p.price));
+    for (const p of cal) {
+      if (!allowed(p.outbound)) continue;
+      cheapest.set(p.outbound, Math.min(cheapest.get(p.outbound) ?? Infinity, p.price));
     }
     for (const [d, price] of cheapest) {
       const t = totals.get(d) ?? { sum: 0, n: 0 };
@@ -304,12 +418,13 @@ const stopCount = (it: Itinerary) => Math.max(0, (it.flights?.length ?? 1) - 1);
 
 /** The Google Flights page for this search, so the traveler lands on the same
  *  fares and dates and can change them there. */
-export function googleFlightsUrl(params: Record<string, string>, response?: FlightsResponse | null): string {
+export function googleFlightsUrl(q: FareQuery, response?: FlightsResponse | null): string {
   if (response?.search_metadata?.google_flights_url) return response.search_metadata.google_flights_url;
-  const legs = params.type === "3"
-    ? (JSON.parse(params.multi_city_json) as { departure_id: string; arrival_id: string; date: string }[])
-      .map(l => `${l.departure_id} to ${l.arrival_id} on ${l.date}`).join(" then ")
-    : `${params.departure_id} to ${params.arrival_id} on ${params.outbound_date} returning ${params.return_date}`;
+  const r = routeOf(q);
+  const from = r?.from ?? q.origin, arrive = r?.arrive ?? q.arriveAt.join(",");
+  const legs = r?.leave
+    ? `${from} to ${arrive} on ${q.out} then ${r.leave} to ${from} on ${q.back}`
+    : `${from} to ${arrive} on ${q.out} returning ${q.back}`;
   return `https://www.google.com/travel/flights?q=${encodeURIComponent(`Flights from ${legs}`)}`;
 }
 
@@ -381,12 +496,14 @@ export type LiveFares = {
   /** true when the dates were chosen here rather than given by the traveler */
   picked: boolean;
   results: OriginFares[];
-  /** SerpApi requests made, for the cost log */
+  /** Which service answered, and how many requests it took (cost log) */
+  provider: FareProvider["id"];
   searches: number;
   searchedAt: string;
 };
 
 export type LiveFaresInput = {
+  provider: FareProvider;
   apiKey: string;
   origins: string[];
   arriveAt: string[];
@@ -407,19 +524,25 @@ const MAX_ORIGINS = 4;
 export async function liveFares(input: LiveFaresInput): Promise<LiveFares | null> {
   const origins = input.origins.filter(o => airportIds(o)).slice(0, MAX_ORIGINS);
   if (!origins.length || !codes(input.arriveAt).length) return null;
-  const opts = { fetchImpl: input.fetchImpl, timeoutMs: input.timeoutMs };
+  const { provider } = input;
   let searches = 0;
+  const call = <T>(params: Record<string, string>, timeoutMs: number) => {
+    searches++;
+    return fetchFareJson<T>(provider, params, input.apiKey, { fetchImpl: input.fetchImpl, timeoutMs: input.timeoutMs ?? timeoutMs });
+  };
 
   let out: string, back: string;
   const w = input.window;
   if (w.kind === "fixed") {
     ({ out, back } = w);
   } else {
-    const calendars = await Promise.all(origins.map(o => {
-      const params = calendarParams(o, input.arriveAt, w, input.currency);
-      if (!params) return null;
-      searches++;
-      return fetchSerp<CalendarResponse>(params, input.apiKey, opts);
+    // Each origin's calendar, its requests merged. null only when every
+    // request for it failed, so one failed chunk costs only its days.
+    const calendars = await Promise.all(origins.map(async o => {
+      const requests = provider.calendarRequests(o, input.arriveAt, w, { currency: input.currency, today: input.now });
+      const bodies = await Promise.all(requests.map(params => call<unknown>(params, 10_000)));
+      const answered = bodies.filter(b => b !== null);
+      return answered.length ? answered.flatMap(b => provider.calendarPrices(b, w)) : null;
     }));
     ({ out, back } = pickDates(calendars, w));
   }
@@ -427,23 +550,23 @@ export async function liveFares(input: LiveFaresInput): Promise<LiveFares | null
   // Fewer options each when several origins share the list.
   const perOrigin = origins.length === 1 ? 3 : origins.length === 2 ? 2 : 1;
   const results = await Promise.all(origins.map(async (origin): Promise<OriginFares | null> => {
-    const params = fareSearchParams({ origin, arriveAt: input.arriveAt, leaveFrom: input.leaveFrom, out, back, currency: input.currency });
+    const query = { origin, arriveAt: input.arriveAt, leaveFrom: input.leaveFrom, out, back, currency: input.currency };
+    const params = provider.searchParams(query);
     if (!params) return null;
-    searches++;
-    const response = await fetchSerp<FlightsResponse>(params, input.apiKey, opts);
+    const response = await call<FlightsResponse>(params, provider.searchTimeoutMs);
     if (!response) return null;
-    const url = googleFlightsUrl(params, response);
+    const url = googleFlightsUrl(query, response);
     const options = pickFlightOptions(response, { url, flightDirectness: input.flightDirectness, currency: input.currency, max: perOrigin });
     return options.length ? { origin, options, url, insights: response.price_insights } : null;
   }));
 
   const found = results.filter((r): r is OriginFares => !!r);
   if (!found.length) {
-    console.error(`[fares] no fares for ${origins.join(", ")} → ${input.arriveAt.join(",")} ${out}–${back}`);
+    console.error(`[fares] ${provider.label}: no fares for ${origins.join(", ")} → ${input.arriveAt.join(",")} ${out}–${back}`);
     return null;
   }
   return {
-    outbound: out, return: back, picked: w.kind === "range", results: found, searches,
+    outbound: out, return: back, picked: w.kind === "range", results: found, provider: provider.id, searches,
     searchedAt: (input.now ?? new Date()).toISOString(),
   };
 }

@@ -1,12 +1,28 @@
-# Live flight fares (SerpApi → Google Flights)
+# Live flight fares (Google Flights via SearchApi or SerpApi)
 
-Status: wired into `generate-itinerary`. Live fares are used only when the `SERPAPI_API_KEY` edge function secret is set. Without it, plans are written exactly as before.
+Status: wired into `generate-itinerary`. Live fares are used only when the `SEARCHAPI_API_KEY` (or `SERPAPI_API_KEY`) edge function secret is set. Without one, plans are written exactly as before.
 
 Code: `supabase/functions/_shared/flightFares.ts` (tests next to it).
 
 ## Why
 
 Without live fares, the model writes flight options from a Perplexity search. The airline and route are usually right, but the price and the departure time are its reading of web pages, not fares anyone can buy. The options link to Google Flights, so reading Google Flights directly means the plan shows the fares the traveler finds when they click through.
+
+## Provider
+
+Two services read Google Flights for us. Both are supported, behind one interface (`FareProvider`):
+
+| | SearchApi (default) | SerpApi |
+|---|---|---|
+| Cost | ~$4 per 1,000 searches ($40/month for 10,000) | ~$25 per 1,000 ($25/month for 1,000) |
+| Free tier | 100 searches, once | 250 a month |
+| Calendar | Grid of departure × return dates, ≤200 pairs a request, so a month is 3 requests of 14 days | One request per window |
+| Key sent as | `Authorization: Bearer` header (kept out of URLs and logs) | `api_key` query parameter |
+| Accuracy setting | Defaults; `gl=us`, `currency=USD` stated | `deep_search=true` (its default can miss the browser's cheapest fare), `gl=us` |
+
+In a vendor-run October 2026 benchmark, both returned the same cheapest fare to the dollar on every search, so the choice is cost and terms. SearchApi is used when its key is set. `FLIGHT_FARES_PROVIDER=serpapi` picks SerpApi when both keys are set. Naming a provider whose key is missing turns live fares off rather than silently using the other.
+
+Both read Google Flights without Google's permission. Google sued SerpApi over this and dropped the case on Dec 17, 2026, without prejudice. The interface keeps a switch to another source (for example a bookable API like Duffel) to one new `FareProvider`.
 
 ## Flow
 
@@ -33,31 +49,35 @@ buildFullTail ── applyLiveFares: options, dates, recommendedDates, links ◄
    | Anytime, or a month that isn't readable ("Summer") | The same, in the month pass 1 chose |
    | Weekend / long weekend | As above, starting on a Friday / Thursday or Friday |
 
-   For a range, the price calendar (`google_flights_calendar`) gives one price per departure date for each origin. The cheapest date for the whole party wins: every origin's fare is added up, counting only dates every origin has a price for. On a tie, the date nearest the planned start wins. If no calendar comes back, the trip starts on the allowed date nearest the planned start.
+   For a range, the price calendar (`google_flights_calendar`) gives prices by departure date for each origin; only trips of the plan's length count. The cheapest date for the whole party wins: every origin's fare is added up, counting only dates every origin has a price for. On a tie, the date nearest the planned start wins. If no calendar comes back, the trip starts on the allowed date nearest the planned start.
 3. **Fares.** One `google_flights` search per origin (up to 4) on those dates, `adults=1` so prices are per person like the budget. Stops aren't filtered; a nonstop preference ranks the nonstop first. Options: cheapest, fastest and Google's top pick, 3 for one origin, 2 each for two, 1 each for more. A trip into one city and home from another uses a two-leg multi-city search.
 4. **Into the plan** (`applyLiveFares`). The flights are replaced with the live fares and carry `flights.dates`. When the dates were picked rather than given, `summary.recommendedDates` becomes those dates. The checklist's flight item links to the same Google Flights search. On the page, stay links use the flight dates, so flights and stays are for the same days. The traveler changes dates on Google Flights.
 5. **Fallback.** The research-written flights stay, as before, when any of these hold: no key, `noFlight`, a day trip, no gateway airport, no month to go on, past dates, every search failing, or fares not back by the finish deadline.
 
 ## Cost and time
 
-- Searches per plan: exact dates use 1 per origin; any other window uses 2 per origin. That's about $0.025 to $0.05 for one origin on the Starter plan, logged as vendor `serpapi` in `generation_costs`. SerpApi doesn't count a repeat search within an hour.
-- Fares start when pass 1 lands and run alongside the day writers, so they don't add to total time. The only wait is the budget pass, which waits at most 10s more after the hotels.
+- Searches per plan, per origin: exact dates take 1. A month takes 4 on SearchApi (3 calendar + 1 search, about $0.016) or 2 on SerpApi (about $0.05). These are logged under the provider's name in `generation_costs`.
+- Fares start when pass 1 lands and run alongside the day writers, so they don't add to total time. The only wait is the budget pass, which waits at most 15s more after the hotels.
 
 ## Airport picker fix (same change)
 
 The picker stored "All San Francisco Bay Airports" as `SFB`, which is Orlando Sanford. "All Shanghai / Bangkok / Istanbul / Dallas / Houston / Miami" each stored a code that is also one of that city's airports (HOU is Hobby alone). Those options now store the city with its airports, e.g. `Houston (IAH, HOU)`, which reads correctly in prompts, on the trip card and in geocoding. A saved `SFB` is read as the Bay Area everywhere (`departureOf` server-side, `currentAirportValue` in the app). The IATA metropolitan codes NYC, LON, PAR, TYO, CHI, WAS, MIL, SEL and BJS are unchanged. A duplicate San Diego entry was removed.
 
-## To confirm on a live call
+## Checking it on live calls
 
-SerpApi's docs don't state these:
+`scripts/compare-fares.ts` runs five real routes, plus a month window, through each provider that has a key. It writes a page listing every provider's cheapest fare next to a link to the same search on Google Flights. The docs don't state, and this checks:
 
-- A round-trip `price` is the round-trip total and, with `adults=1`, per person.
-- The calendar's `round_trip_days` counts nights. The return date is computed here, so a different meaning would only shift which date looks cheapest.
-- `search_metadata.google_flights_url` is present. If not, a `?q=` link is used.
-- Calendar requests are billed as one search.
+- the fares match the Google Flights page
+- a round-trip `price` is the round-trip total, per person with `adults=1`
+- whether `search_metadata.google_flights_url` comes back (if not, a `?q=` link is used)
+
+```
+SEARCHAPI_API_KEY=... deno run -A scripts/compare-fares.ts
+```
 
 ## To turn it on
 
-1. Add the secret: `supabase secrets set SERPAPI_API_KEY=...`
-2. Deploy as usual (the workflow deploys every function on merge).
-3. Generate a month trip and check the logs: the `[fares]` line shows the dates picked and the first fare per origin.
+1. Run the comparison above and check the links.
+2. Add the secret: `supabase secrets set SEARCHAPI_API_KEY=...` (or in the Supabase dashboard: Edge Functions → Secrets).
+3. Deploy as usual (the workflow deploys every function on merge).
+4. Generate a month trip and check the logs: the `[fares]` line shows the provider, the dates picked and the first fare per origin.
