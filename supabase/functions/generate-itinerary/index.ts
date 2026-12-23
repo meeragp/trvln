@@ -1989,6 +1989,7 @@ ${themeContext ? themeContext + "\n\n" : ""}${researchInstructions}
 
 **If something specific isn't in the research, use these SEARCH URL patterns as fallback:**
 - Places: https://www.google.com/maps/search/?api=1&query=PLACE+NAME+CITY
+- Restaurants: their own website or reservation page (OpenTable, Resy) when the research gives one; otherwise the Places pattern — never a Tripadvisor link for a restaurant, even when the research cites one
 - Hikes: the trail's AllTrails page (https://www.alltrails.com/trail/...) when the research gives one; otherwise omit bookingUrl and tag the activity "hiking" — never a Google Maps link for a hike
 - Tours: https://www.getyourguide.com/s/?q=TOUR+DESCRIPTION+CITY
 - Hotels: https://www.booking.com/searchresults.html?ss=HOTEL+NAME+CITY${startDate ? `&checkin=${formatDateForBooking(startDate)}` : ''}${endDate ? `&checkout=${formatDateForBooking(endDate)}` : ''}

@@ -27,6 +27,7 @@ import {
   type DayStop,
 } from "@/lib/dayRoute";
 import { checkoutTime, daySpend, dayWalking, formatSpend } from "@/lib/dayFacts";
+import { restaurantUrl, stopUrl } from "@/lib/stopLink";
 import { hikeUrl, isAllTrailsUrl, isHike, isMapUrl, webUrl } from "@/lib/trailLink";
 import {
   applicableMeta, daySections, descriptionFacts, organizeDayNotes, stopRole,
@@ -84,11 +85,6 @@ const stripMarkdown = (text: string): string =>
     .trim();
 
 type ActivityKey = string; // "d{dayIdx}-p{periodIdx}-a{actIdx}"
-
-// Every stop opens somewhere: its own or booking page, else a map search for it.
-// A link that is not a usable web address counts as none.
-const stopUrl = (url: string | undefined, name: string, where: string): string =>
-  webUrl(url) || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${name} ${where}`.trim())}`;
 
 // The whole card is the link. It is drawn first and laid over the card, so
 // anything placed after it with `relative` (votes, the comment box, the stop
@@ -923,7 +919,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
       duration: activity.duration,
       cost: activity.cost,
       bookingUrl,
-      linkUrl: hike ? hikeUrl(ownUrl, displayName, where) : stopUrl(ownUrl, displayName, where),
+      linkUrl: hike ? hikeUrl(ownUrl, displayName, where) : stopUrl(ownUrl, displayName, where, fb.updatedName ? undefined : activity),
       linkLabel: bookingUrl ? `Book ${displayName}` : displayName,
       notes: dayNotes?.stopNotes.get(key),
       hadNotes: notes.byStop.has(activityNoteKey(dayIdx, periodIdx, actIdx)),
@@ -961,7 +957,9 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             role: 'place',
             photo: stopPhotoFor(data, dining.coords),
             cost: dining.priceRange,
-            linkUrl: stopUrl(fb.updatedName ? fb.updatedUrl : dining.url, fb.updatedName ?? dining.name, data.days[dayIdx].location),
+            linkUrl: fb.updatedName
+              ? restaurantUrl(fb.updatedUrl, fb.updatedName, data.days[dayIdx].location)
+              : restaurantUrl(dining.url, dining.name, data.days[dayIdx].location, dining),
             linkLabel: fb.updatedName ?? dining.name,
             notes: dayNotes?.stopNotes.get(key),
             hadNotes: notes.byStop.has(diningNoteKey(dayIdx, periodIdx, i)),
