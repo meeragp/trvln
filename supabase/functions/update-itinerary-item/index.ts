@@ -4,7 +4,10 @@ import { adventureLabelFor } from "../_shared/activityLevel.ts";
 import { GROUP_SIZE_MAX, travelersLabelFor } from "../_shared/party.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { HAIKU_REQUEST, responseText } from "../_shared/anthropic.ts";
-import { feedbackInstruction, parseReplacement } from "../_shared/itemUpdate.ts";
+import {
+  feedbackInstruction, historyBlock, isRepeat, parseReplacement, SWAP_RESEARCH_INSTRUCTIONS, swapResearchQuery,
+} from "../_shared/itemUpdate.ts";
+import { searchWithPerplexity } from "../_shared/research.ts";
 import { TRAVELER_VOICE_RULE } from "../_shared/planningTalk.ts";
 
 const corsHeaders = {
@@ -58,6 +61,12 @@ const RequestSchema = z.object({
   // like "fancier" or "cheaper" has something to be measured against.
   itemPrice: z.string().max(200).optional(),
   itemType: z.enum(['structured-activity', 'structured-dining', 'markdown-line']).optional().default('markdown-line'),
+  // The stop's calendar date ("Thursday, December 31, 2026"), or the trip's
+  // dates when its days have none: a holiday changes what is open and on.
+  itemDate: z.string().max(200).optional(),
+  // Places already turned down at this stop, and what was asked for each time.
+  rejectedNames: z.array(z.string().max(300)).max(30).optional().default([]),
+  earlierRequests: z.array(z.string().max(1000)).max(10).optional().default([]),
   feedback: FeedbackSchema,
   fullItinerary: z.string().max(100000),
   tripPreferences: TripPreferencesSchema,
@@ -89,7 +98,7 @@ serve(async (req) => {
       );
     }
 
-    const { itemContent, itemContext, itemPrice, itemType, feedback, fullItinerary, tripPreferences } = validationResult.data;
+    const { itemContent, itemContext, itemPrice, itemDate, itemType, rejectedNames, earlierRequests, feedback, fullItinerary, tripPreferences } = validationResult.data;
     const isDining = itemType === 'structured-dining';
     const isStructured = itemType === 'structured-activity' || isDining;
     console.log('Point update request:', { itemContent, itemContext, feedback });
@@ -102,8 +111,10 @@ serve(async (req) => {
     // Build the prompt based on feedback type
     let instruction = '';
     
-    if (feedback.vote === 'up') {
-      // User likes it - just acknowledge, no change needed
+    const note = (feedback.comment ?? '').trim();
+
+    if (feedback.vote === 'up' && !note) {
+      // User likes it and asked for nothing - just acknowledge, no change needed
       return new Response(
         JSON.stringify({ 
           updatedContent: itemContent,
@@ -113,7 +124,7 @@ serve(async (req) => {
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     } else if (isStructured) {
-      instruction = feedbackInstruction(feedback.vote, feedback.comment, isDining);
+      instruction = feedbackInstruction(feedback.vote, note, isDining);
     } else if (feedback.vote === 'down') {
       instruction = `The user DISLIKES this activity and wants a DIFFERENT alternative. 
 ${feedback.comment ? `Their feedback: "${feedback.comment}"` : 'Find a completely different option that fits the trip better.'}
@@ -135,7 +146,7 @@ RULES:
 2. "name" is the restaurant's real, specific name (no markdown). "description" is 1 short plain-prose sentence on what to order or the vibe — no markdown, no URLs. "priceRange" is the NEW restaurant's typical spend, the amount alone, in the same style and currency as the current one (e.g. "$40–$70/person").
 3. Suggest a real, specific, different establishment — never a reworded version of the one being replaced.
 4. Do NOT suggest the OTHER restaurant already recommended for this same meal slot (see "OTHER OPTION THIS SLOT"). It is perfectly fine to suggest a place that appears on a different day — only this one meal slot must stay distinct.
-5. Match the meal period in "${itemContext}" (breakfast/café for Morning, lunch for Afternoon, dinner for Evening) and pick somewhere near that period's activities so it's convenient.
+5. Match the meal period in "${itemContext}" (breakfast/café for Morning, lunch for Afternoon, dinner for Evening) and prefer somewhere near that period's activities. Convenience never outranks the request: for a special meal, anywhere in the same city is fine.
 6. The user's request in FEEDBACK comes first: if they ask for somewhere fancier, cheaper, more casual, a cuisine, etc., the new place must clearly be that, even when it departs from the trip's general budget. Otherwise respect the traveler's budget and food preferences.
 7. The description is about the new place, never the swap: not what it replaces, not "instead of", not the feedback.
 ${TRAVELER_VOICE_RULE}`
@@ -146,9 +157,9 @@ RULES:
 1. Return ONLY valid JSON with exactly three fields: {"name": "...", "description": "...", "cost": "..."}
 2. "name" is a short activity title (3-6 words, no markdown)
 3. "description" is 1-2 plain prose sentences describing what to do — no markdown, no URLs, no bullet points. "cost" is the NEW activity's price per person, the amount alone, in the same style and currency as the current one (or "Free").
-4. The replacement must be GENUINELY different — never a rewording of the activity being replaced.
+4. The replacement must be GENUINELY different — never a rewording of the activity being replaced. It can be the same KIND of outing at a different place: when the request is about a dinner, a show or a party, the replacement is still a dinner, a show or a party, and "name" includes the venue.
 5. NEVER suggest something that already appears anywhere in the plan (see "ALREADY IN THE PLAN"). Duplicates are the most common failure — double-check the name and the underlying place/experience against that list before answering.
-6. PREFER pulling from the "ALMOST ADDED / ALTERNATIVES" list when one of those fits the slot — those were vetted for this trip but left out. Only invent something new if none of them fit.
+6. PREFER pulling from the "ALMOST ADDED / ALTERNATIVES" list when one of those fits the slot and fully satisfies the request in FEEDBACK. Otherwise use something else.
 7. FIT THE DAY: the replacement must suit this time slot (${itemContext}) and flow naturally with the other activities that day — similar or complementary type, in or near the same area, and easy to reach from the activities immediately before and after it (minimize backtracking and long transit).
 8. The user's request in FEEDBACK comes first and must be clearly satisfied, even when it departs from the trip's general budget or preferences. Otherwise respect the traveler's budget, interests, and adventure level.
 9. The description is about the new activity, never the swap: not what it replaces, not "instead of", not the feedback.
@@ -221,7 +232,9 @@ RULES:
           for (const d of itin.days ?? []) {
             for (const period of d.periods ?? []) {
               for (const act of period.activities ?? []) {
-                if (act?.name) allNames.push(act.name);
+                // Not the stop being replaced: listing a dinner here would
+                // rule out every other dinner as a "close equivalent".
+                if (act?.name && !itemContent.startsWith(`${act.name}:`)) allNames.push(act.name);
               }
             }
           }
@@ -250,11 +263,43 @@ RULES:
       }
     }
 
+    const costs = new CostTracker();
+    const travelers = travelersLabelFor(tripPreferences.travelers, tripPreferences.groupSize);
+    // The stop on the card is turned down too, or it would not be changing.
+    // The app names it in rejectedNames; an older copy of the app sends none.
+    const rejected = [...new Set((rejectedNames.length ? rejectedNames : [itemContent.split(': ')[0]]).map(n => n.trim()).filter(Boolean))];
+    const requests = [...earlierRequests, note].filter(Boolean);
+
+    // A stated request is looked up live. Without one there is nothing to
+    // search for, and without results the model answers from memory.
+    let research = '';
+    const perplexityKey = Deno.env.get('PERPLEXITY_API_KEY')?.trim();
+    if (isStructured && requests.length && perplexityKey) {
+      const found = await searchWithPerplexity(
+        swapResearchQuery({ itemContent, itemContext, itemDate, itemPrice, area, travelers, requests, rejected }),
+        perplexityKey,
+        'item_swap',
+        { instructions: SWAP_RESEARCH_INSTRUCTIONS, timeoutMs: 25_000, maxAttempts: 2 },
+      );
+      if (found.model) costs.addPerplexity('item_swap_research', found.model, found.usage);
+      research = found.content.trim();
+    }
+
+    const history = isStructured ? historyBlock(rejected, earlierRequests) : '';
+
     const userPrompt = `CURRENT ITEM (to replace):
 ${itemContent}
 ${itemPrice ? `Current price: ${itemPrice}\n` : ''}Slot: ${itemContext}
+${itemDate ? `Date: ${itemDate}
+` : ''}
+${history ? `${history}
 
-${sameSlotActivitiesBlock ? `THIS MEAL SLOT (pick somewhere convenient to these):
+` : ''}${research ? `LIVE RESEARCH FOR THIS REQUEST (searched just now; pick the option that best satisfies the whole request, skipping any already turned down, and take its name and price from here):
+${research}
+
+If the replacement has something special on that date, say so in the description, but only what the research confirms. If the research says it is not confirmed, say to check with the venue.
+
+` : ''}${sameSlotActivitiesBlock ? `THIS MEAL SLOT (pick somewhere convenient to these):
 ${sameSlotActivitiesBlock}
 
 ` : ''}${otherDiningBlock ? `OTHER OPTION THIS SLOT (do NOT suggest this one — it's the same meal slot):
@@ -271,7 +316,7 @@ ${alternativesBlock}
 
 ` : ''}FULL TRIP CONTEXT:
 - Destinations: ${tripPreferences.cities?.join(', ') || 'Not specified'}
-- Traveling as: ${travelersLabelFor(tripPreferences.travelers, tripPreferences.groupSize)}
+- Traveling as: ${travelers}
 - Budget: ${tripPreferences.stayBudgetSet === false ? 'Not set (aim mid-range, and never mention a budget)' : getBudgetLabel(tripPreferences.budgetAccommodation)}
 - Atmosphere: ${tripPreferences.atmosphere?.join(', ') || 'Balanced'}
 - Adventure level: ${adventureLabelFor(tripPreferences.adventureLevel, tripPreferences.activityLevel) || 'Active'}
@@ -283,11 +328,11 @@ ${tripPreferences.additionalNotes ? `- Additional notes: ${tripPreferences.addit
 FEEDBACK:
 ${instruction}
 
-Provide the updated item (just the line, nothing else):`;
+${isStructured ? 'Answer with the JSON object only.' : 'Provide the updated item (just the line, nothing else):'}`;
 
     console.log('Calling Anthropic for point update...');
 
-    const response = await fetch('https://api.anthropic.com/v1/messages', {
+    const ask = (content: string) => fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
         'x-api-key': ANTHROPIC_API_KEY,
@@ -298,12 +343,13 @@ Provide the updated item (just the line, nothing else):`;
         ...HAIKU_REQUEST,
         system: systemPrompt,
         messages: [
-          { role: 'user', content: userPrompt }
+          { role: 'user', content }
         ],
         // 650: the old 500 plus Haiku 5.5's ~30% larger token count.
         max_tokens: 650,
       }),
     });
+    const response = await ask(userPrompt);
 
     if (!response.ok) {
       const errorText = await response.text();
@@ -327,17 +373,29 @@ Provide the updated item (just the line, nothing else):`;
 
     const data = await response.json();
 
-    const costs = new CostTracker();
     costs.addAnthropic('item_update', HAIKU_REQUEST.model, data.usage);
-    console.log("[cost] summary " + JSON.stringify(costs.summary()));
-    void persistCost(costs, { function_name: 'update-itinerary-item' });
-
     const rawText = responseText(data).trim() || itemContent;
 
     console.log('Point update raw:', rawText);
 
+    let replacement = isStructured ? parseReplacement(rawText, isDining, area) : null;
+    if (isStructured && (!replacement || isRepeat(replacement.name, rejected, isDining))) {
+      // Unreadable, or a place already turned down: one more try, told why.
+      const problem = replacement
+        ? `"${replacement.name}" was already turned down for this stop. Pick a different place that satisfies the request.`
+        : 'That was not usable. Answer with the JSON object only.';
+      console.warn('[item_swap] retrying:', problem);
+      const second = await ask(`${userPrompt}\n\nYOUR LAST ANSWER WAS REJECTED: ${problem}`);
+      const secondData = second.ok ? await second.json() : null;
+      if (secondData) costs.addAnthropic('item_update_retry', HAIKU_REQUEST.model, secondData.usage);
+      replacement = secondData ? parseReplacement(responseText(secondData).trim(), isDining, area) : null;
+      if (replacement && isRepeat(replacement.name, rejected, isDining)) replacement = null;
+    }
+
+    console.log("[cost] summary " + JSON.stringify(costs.summary()));
+    void persistCost(costs, { function_name: 'update-itinerary-item' });
+
     if (isStructured) {
-      const replacement = parseReplacement(rawText, isDining, area);
       if (replacement) {
         // updatedContent keeps name/description for older clients; the
         // replacement carries the new place's price and link as well.
@@ -350,9 +408,13 @@ Provide the updated item (just the line, nothing else):`;
           { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
         );
       }
-      // Fallback: treat as plain description if JSON parse fails
+      // Say so rather than show a place they already turned down.
       return new Response(
-        JSON.stringify({ updatedContent: rawText, changed: rawText !== itemContent }),
+        JSON.stringify({
+          updatedContent: itemContent,
+          changed: false,
+          reason: "We couldn't find a new place that fits. Try adding a detail, like a neighborhood or a price.",
+        }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }

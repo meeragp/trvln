@@ -1,7 +1,7 @@
 // A swapped stop is a different place: its price and link come back with it,
 // and the traveler's note is what the replacement must satisfy.
 import { deepStrictEqual as assertEquals, ok as assert } from "node:assert/strict";
-import { feedbackInstruction, mapsSearchUrl, parseReplacement } from "./itemUpdate.ts";
+import { feedbackInstruction, historyBlock, isRepeat, mapsSearchUrl, parseReplacement, swapResearchQuery } from "./itemUpdate.ts";
 
 Deno.test("a restaurant reply carries its own price and a link to find it", () => {
   const raw = '```json\n{"name": "Sunset Grill", "description": "Steaks above town.", "priceRange": "$60–$90/person"}\n```';
@@ -40,4 +40,36 @@ Deno.test("a thumbs-down with no note still asks for something different", () =>
   const text = feedbackInstruction("down", null, false);
   assert(text.includes("DISLIKES this activity"));
   assert(!text.includes("Their request"));
+});
+
+Deno.test("a place already turned down is recognised however it is written", () => {
+  assert(isRepeat("Café Mistral", ["cafe mistral"], true));
+  assert(isRepeat("Mistral Roma Norte", ["Mistral"], true));
+  assert(isRepeat("Contramar", ["New Year's Eve dinner at Contramar"], false));
+  assert(!isRepeat("New Year's Eve dinner at Mistral", ["New Year's Eve dinner at Contramar"], false));
+  // A longer activity title can be a different outing.
+  assert(!isRepeat("Sunset kayaking on the bay", ["Kayaking"], false));
+  assert(!isRepeat("Mistral", [], true));
+});
+
+Deno.test("a second request carries the first one and what was turned down", () => {
+  const text = historyBlock(["Contramar", "Broka"], ["fun, lively but also romantic"]);
+  assert(text.includes("- Contramar\n- Broka"));
+  assert(text.includes('"fun, lively but also romantic"'));
+  assertEquals(historyBlock([], []), "");
+});
+
+Deno.test("the search knows the date, the whole request and what to skip", () => {
+  const q = swapResearchQuery({
+    itemContent: "Contramar: Seafood", itemContext: "Day 3: Roma > Evening", itemDate: "Thursday, December 31, 2026",
+    area: "Mexico City", requests: ["lively but romantic", "fancier"], rejected: ["Contramar"],
+  });
+  assert(q.includes("Mexico City"));
+  assert(q.includes("Thursday, December 31, 2026, Day 3: Roma > Evening"));
+  assert(q.includes('"lively but romantic"; then "fancier"'));
+  assert(q.includes("do not include: Contramar"));
+});
+
+Deno.test("source marks from the research stay off the card", () => {
+  assertEquals(parseReplacement('{"name": "Mistral [2]", "description": "Piano, then a DJ [1][3].", "priceRange": "MX$3,300/person"}', true)?.description, "Piano, then a DJ.");
 });

@@ -64,8 +64,11 @@ export async function searchWithPerplexity(
   query: string,
   apiKey: string,
   label = "search",
+  // A single-stop swap asks a narrower question while the traveler waits: its
+  // own instructions, a time limit, and fewer retries.
+  opts: { instructions?: string; timeoutMs?: number; maxAttempts?: number } = {},
 ): Promise<{ content: string; citations: string[]; usage?: Record<string, unknown>; model?: string }> {
-  const maxAttempts = 4;
+  const maxAttempts = opts.maxAttempts ?? 4;
   let retryAfterMs = 0;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -79,7 +82,7 @@ export async function searchWithPerplexity(
       await new Promise(r => setTimeout(r, backoffMs));
     }
 
-    const result = await runPerplexityQuery(query, apiKey, label);
+    const result = await runPerplexityQuery(query, apiKey, label, opts);
     if (result.ok) return result.value;
     if (!result.retryable) return { content: '', citations: [] };
     retryAfterMs = result.retryAfterMs ?? 0;
@@ -185,6 +188,7 @@ async function runPerplexityQuery(
   query: string,
   apiKey: string,
   label: string,
+  opts: { instructions?: string; timeoutMs?: number } = {},
 ): Promise<
   | { ok: true; value: { content: string; citations: string[]; usage?: Record<string, unknown>; model: string } }
   | { ok: false; retryable: boolean; retryAfterMs?: number }
@@ -200,7 +204,7 @@ async function runPerplexityQuery(
       },
       body: JSON.stringify({
         effort: PERPLEXITY_EFFORT,
-        instructions: RESEARCH_INSTRUCTIONS,
+        instructions: opts.instructions ?? RESEARCH_INSTRUCTIONS,
         input: query,
         // Merges into the effort level's own web_search settings (Fast Search
         // stays on): 20 results instead of its default 10, for the breadth above.
@@ -208,6 +212,7 @@ async function runPerplexityQuery(
         // Nothing reads a response back later; don't keep it on Perplexity's side.
         store: false,
       }),
+      ...(opts.timeoutMs ? { signal: AbortSignal.timeout(opts.timeoutMs) } : {}),
     });
 
     if (!response.ok) {

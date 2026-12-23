@@ -850,7 +850,6 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
         <StructuredItinerary
           key={structuredData.summary.destination + structuredData.summary.duration + (structuredData.summary.recommendedDates || '')}
           data={structuredData}
-          rawItinerary={itinerary}
           tripPreferences={tripPreferences}
           editButton={editButton}
           editPanel={isPreview ? undefined : editPanel}
