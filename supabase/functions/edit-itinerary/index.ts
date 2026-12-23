@@ -5,7 +5,7 @@ import { GROUP_SIZE_MAX, groupPlanningNotes, partyFor, travelersLabelFor } from 
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { type Coords, geocodeDays, restoreCoords, takeCoords } from "../_shared/geocode.ts";
 import { checkStaySafety, describeChanges } from "../_shared/staySafety.ts";
-import { departureLineFor, flightBudgetText, getBudgetLabel, getFlightBudget, isBudgetSet, NO_BUDGET_RULE, originsOf, originsPlanningNotes, stayBudgetText } from "../_shared/tripPreferences.ts";
+import { departureLineFor, departureOf, flightBudgetText, getBudgetLabel, getFlightBudget, isBudgetSet, NO_BUDGET_RULE, originsOf, originsPlanningNotes, stayBudgetText } from "../_shared/tripPreferences.ts";
 import { scaleTokens, sonnetModel, sonnetProfile } from "../_shared/anthropic.ts";
 import { TRAVELER_VOICE_RULE } from "../_shared/planningTalk.ts";
 
@@ -39,8 +39,8 @@ const TripPreferencesSchema = z.object({
   durationFlexibility: z.string().max(50).optional(),
   durationDays: z.number().min(1).max(90).optional(),
   noFlight: z.boolean().optional(),
-  departureCity: z.string().max(100).optional(),
-  extraDepartures: z.array(z.string().max(100)).max(8).optional(),
+  departureCity: z.string().max(100).optional().transform(departureOf),
+  extraDepartures: z.array(z.string().max(100).transform(departureOf)).max(8).optional(),
   // false when the traveler never gave that budget
   stayBudgetSet: z.boolean().optional(),
   flightBudgetSet: z.boolean().optional(),

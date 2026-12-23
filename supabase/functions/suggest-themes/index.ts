@@ -2,7 +2,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { adventureLabelFor } from "../_shared/activityLevel.ts";
 import { GROUP_SIZE_MAX, travelersLabelFor } from "../_shared/party.ts";
-import { isBudgetSet, originsOf } from "../_shared/tripPreferences.ts";
+import { departureOf, isBudgetSet, originsOf } from "../_shared/tripPreferences.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { callGeminiWithFallback, fetchGeminiChat, GEMINI_FAST, GEMINI_GENERAL } from "../_shared/gemini.ts";
@@ -51,9 +51,9 @@ const PreferencesSchema = z.object({
   durationFlexibility: z.enum(['weekend', 'long-weekend', '1-week', '2-weeks', 'strict', 'flexible-days', 'flexible']).default('1-week'),
   durationDays: z.number().min(1).max(90).default(7),
   noFlight: z.boolean().default(false),
-  departureCity: z.string().max(100).default(''),
+  departureCity: z.string().max(100).default('').transform(departureOf),
   // Where the rest of the party flies from, when not all from departureCity
-  extraDepartures: z.array(z.string().max(100)).max(8).default([]),
+  extraDepartures: z.array(z.string().max(100).transform(departureOf)).max(8).default([]),
   flightDirectness: z.enum(['nonstop', 'short-layover', 'long-layover']).default('short-layover'),
   atmosphere: z.array(z.string().max(50)).max(10).default([]),
   adventureLevel: z.enum(['none', 'family', 'active', 'adrenaline']).default('active'),

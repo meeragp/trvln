@@ -17,14 +17,25 @@ import {
 } from "@/components/ui/popover";
 
 interface Airport {
+  // Shown in bold. An airport's IATA code, or for a city's airports the
+  // IATA metropolitan code, or its airports when it has none of its own.
   code: string;
   name: string;
   city: string;
   country: string;
   isAllAirports?: boolean;
+  // What is stored and sent when it is not the code: a city whose airports
+  // share no code of their own is stored by name with its airports listed,
+  // so the planner, the fare search and the trip card all read it right.
+  value?: string;
 }
 
-// Major cities with multiple airports - "All Airports" options
+const valueOf = (airport: Airport) => airport.value ?? airport.code;
+
+// Major cities with multiple airports - "All Airports" options. NYC, LON,
+// PAR, TYO, CHI, WAS, MIL, SEL and BJS are IATA metropolitan codes. The rest
+// have no code distinct from one of their airports (HOU is Hobby alone, and
+// SFB is Orlando Sanford), so they are stored with their airports spelled out.
 const allAirportsOptions: Airport[] = [
   { code: "NYC", name: "All New York Airports", city: "New York", country: "USA", isAllAirports: true },
   { code: "LON", name: "All London Airports", city: "London", country: "UK", isAllAirports: true },
@@ -32,16 +43,16 @@ const allAirportsOptions: Airport[] = [
   { code: "TYO", name: "All Tokyo Airports", city: "Tokyo", country: "Japan", isAllAirports: true },
   { code: "CHI", name: "All Chicago Airports", city: "Chicago", country: "USA", isAllAirports: true },
   { code: "WAS", name: "All Washington DC Airports", city: "Washington DC", country: "USA", isAllAirports: true },
-  { code: "SFB", name: "All San Francisco Bay Airports", city: "San Francisco", country: "USA", isAllAirports: true },
+  { code: "SFO·OAK·SJC", name: "All San Francisco Bay Airports", city: "San Francisco", country: "USA", isAllAirports: true, value: "San Francisco Bay Area (SFO, OAK, SJC)" },
   { code: "MIL", name: "All Milan Airports", city: "Milan", country: "Italy", isAllAirports: true },
   { code: "SEL", name: "All Seoul Airports", city: "Seoul", country: "South Korea", isAllAirports: true },
-  { code: "SHA", name: "All Shanghai Airports", city: "Shanghai", country: "China", isAllAirports: true },
+  { code: "PVG·SHA", name: "All Shanghai Airports", city: "Shanghai", country: "China", isAllAirports: true, value: "Shanghai (PVG, SHA)" },
   { code: "BJS", name: "All Beijing Airports", city: "Beijing", country: "China", isAllAirports: true },
-  { code: "BKK", name: "All Bangkok Airports", city: "Bangkok", country: "Thailand", isAllAirports: true },
-  { code: "IST", name: "All Istanbul Airports", city: "Istanbul", country: "Turkey", isAllAirports: true },
-  { code: "DFW", name: "All Dallas Airports", city: "Dallas", country: "USA", isAllAirports: true },
-  { code: "HOU", name: "All Houston Airports", city: "Houston", country: "USA", isAllAirports: true },
-  { code: "MIA", name: "All Miami/Ft. Lauderdale Airports", city: "Miami", country: "USA", isAllAirports: true },
+  { code: "BKK·DMK", name: "All Bangkok Airports", city: "Bangkok", country: "Thailand", isAllAirports: true, value: "Bangkok (BKK, DMK)" },
+  { code: "IST·SAW", name: "All Istanbul Airports", city: "Istanbul", country: "Turkey", isAllAirports: true, value: "Istanbul (IST, SAW)" },
+  { code: "DFW·DAL", name: "All Dallas Airports", city: "Dallas", country: "USA", isAllAirports: true, value: "Dallas (DFW, DAL)" },
+  { code: "IAH·HOU", name: "All Houston Airports", city: "Houston", country: "USA", isAllAirports: true, value: "Houston (IAH, HOU)" },
+  { code: "MIA·FLL", name: "All Miami/Ft. Lauderdale Airports", city: "Miami", country: "USA", isAllAirports: true, value: "Miami / Fort Lauderdale (MIA, FLL)" },
 ];
 
 // Comprehensive list of major world airports
@@ -238,7 +249,6 @@ const airports: Airport[] = [
   { code: "POS", name: "Piarco International", city: "Port of Spain", country: "Trinidad" },
   { code: "GCM", name: "Owen Roberts", city: "George Town", country: "Cayman Islands" },
   { code: "STT", name: "Cyril E. King", city: "Charlotte Amalie", country: "US Virgin Islands" },
-  { code: "SAN", name: "San Diego International", city: "San Diego", country: "USA" },
 
   // Africa
   { code: "JNB", name: "O.R. Tambo", city: "Johannesburg", country: "South Africa" },
@@ -287,8 +297,19 @@ const airports: Airport[] = [
 
 /** Whether the picker can show this code. A code read from the traveler's
  *  notes is only used when it can, so the field never shows blank. */
-export function isKnownAirport(code: string): boolean {
-  return allAirportsOptions.some(a => a.code === code) || airports.some(a => a.code === code);
+// Values saved before the city options above were fixed. SFB was only ever
+// the Bay Area option; the others stored a city's code that is also one of
+// its airports, and are read as that airport.
+const LEGACY_VALUES: Record<string, string> = { SFB: "San Francisco Bay Area (SFO, OAK, SJC)" };
+
+/** The stored value for a saved or inferred one: an old code made current. */
+export function currentAirportValue(value: string): string {
+  return LEGACY_VALUES[value] ?? value;
+}
+
+export function isKnownAirport(value: string): boolean {
+  const v = currentAirportValue(value);
+  return allAirportsOptions.some(a => valueOf(a) === v) || airports.some(a => valueOf(a) === v);
 }
 
 interface AirportSelectorProps {
@@ -301,7 +322,7 @@ export function AirportSelector({ value, onChange }: AirportSelectorProps) {
   const [searchQuery, setSearchQuery] = useState("");
 
   const allOptions = [...allAirportsOptions, ...airports];
-  const selectedAirport = allOptions.find((airport) => airport.code === value);
+  const selectedAirport = allOptions.find((airport) => valueOf(airport) === currentAirportValue(value));
 
   const filteredAirports = useMemo(() => {
     const query = searchQuery.toLowerCase();
@@ -365,10 +386,10 @@ export function AirportSelector({ value, onChange }: AirportSelectorProps) {
             <CommandGroup>
               {filteredAirports.map((airport) => (
                 <CommandItem
-                  key={airport.code}
-                  value={airport.code}
-                  onSelect={(currentValue) => {
-                    onChange(currentValue.toUpperCase());
+                  key={valueOf(airport)}
+                  value={valueOf(airport)}
+                  onSelect={() => {
+                    onChange(valueOf(airport));
                     setOpen(false);
                     setSearchQuery("");
                   }}
@@ -380,7 +401,7 @@ export function AirportSelector({ value, onChange }: AirportSelectorProps) {
                   <Check
                     className={cn(
                       "h-4 w-4",
-                      value === airport.code ? "opacity-100" : "opacity-0"
+                      selectedAirport === airport ? "opacity-100" : "opacity-0"
                     )}
                   />
                   <Plane className={cn(

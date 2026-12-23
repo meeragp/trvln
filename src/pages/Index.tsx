@@ -2,7 +2,7 @@ import { DEFAULT_ACTIVITY_LEVEL } from "@/lib/activityLevel";
 import { useState, useCallback, useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { ChevronLeft, Plus, Bookmark, BookmarkCheck, Loader2 as BookmarkLoader, RefreshCw, Share2, Users } from "lucide-react";
 import { TripInputForm, TripPreferences } from "@/components/TripInputForm";
-import { isKnownAirport } from "@/components/AirportSelector";
+import { currentAirportValue, isKnownAirport } from "@/components/AirportSelector";
 import type { MediaSource } from "@/components/MediaDropZone";
 import { ItineraryOutput } from "@/components/ItineraryOutput";
 import { TripSummaryCard } from "@/components/TripSummaryCard";
@@ -2356,7 +2356,7 @@ const Index = () => {
 
             {/* Summary card — markdown fallback only */}
             {currentItinerary?.content && !loadingVariants[currentItinerary.id] && !currentItinerary.structuredData && (
-              <TripSummaryCard data={currentItinerary.structuredData} departureCity={[preferences.departureCity, ...(preferences.extraDepartures ?? [])].filter(Boolean).join(' · ')} startDate={preferences.startDate} endDate={preferences.endDate} durationDays={preferences.durationDays} />
+              <TripSummaryCard data={currentItinerary.structuredData} departureCity={[preferences.departureCity, ...(preferences.extraDepartures ?? [])].filter(Boolean).map(currentAirportValue).join(' · ')} startDate={preferences.startDate} endDate={preferences.endDate} durationDays={preferences.durationDays} />
             )}
 
             {/* Itinerary card */}
