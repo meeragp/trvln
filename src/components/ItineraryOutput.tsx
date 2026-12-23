@@ -59,6 +59,8 @@ interface ItineraryOutputProps {
   renderStopFooter?: (stop: { id: string; name: string }) => ReactNode;
   /** Each hotel's own pages are being looked up; its links are searches until then. */
   stayPagesLoading?: boolean;
+  /** Called with the day on screen, so its stop photos can be looked up. */
+  onDayShown?: (dayIdx: number) => void;
 }
 
 
@@ -67,7 +69,7 @@ const stripEmojis = (text: string): string => {
   return text.replace(/[\u{1F300}-\u{1F9FF}]|[\u{2600}-\u{26FF}]|[\u{2700}-\u{27BF}]|[\u{1F600}-\u{1F64F}]|[\u{1F680}-\u{1F6FF}]|[\u{1F1E0}-\u{1F1FF}]|[\u{1F000}-\u{1FFFF}]/gu, '').replace(/\s+/g, ' ').trim();
 };
 
-export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStreaming, isEditing, onRetry, onEdit, themeTitle, structuredData, tripPreferences, onUnlockRequest, readOnly, lockedLabel, lockedNote, renderStopFooter, stayPagesLoading }: ItineraryOutputProps) {
+export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStreaming, isEditing, onRetry, onEdit, themeTitle, structuredData, tripPreferences, onUnlockRequest, readOnly, lockedLabel, lockedNote, renderStopFooter, stayPagesLoading, onDayShown }: ItineraryOutputProps) {
   const [editMode, setEditMode] = useState(false);
   const [editRequest, setEditRequest] = useState("");
   const [addingNearMiss, setAddingNearMiss] = useState<string | null>(null);
@@ -858,6 +860,7 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
           renderStopFooter={renderStopFooter}
           readOnly={readOnly}
           stayPagesLoading={stayPagesLoading}
+          onDayShown={onDayShown}
         />
       </div>
     );

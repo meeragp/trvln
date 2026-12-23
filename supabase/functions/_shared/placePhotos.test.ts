@@ -1,6 +1,6 @@
 import { deepStrictEqual as assertEquals, ok as assert } from "node:assert/strict";
 import { CostTracker } from "./costs.ts";
-import { assignPhotos, findPlacePhotos, namesMatch, rankPhotos, pickPhoto, pickPlace, placeVerdict, toPlacePhoto, type PlaceSearchTrace } from "./placePhotos.ts";
+import { assignPhotos, findPlacePhotos, namesMatch, rankPhotos, samePhoto, pickPhoto, pickPlace, placeVerdict, toPlacePhoto, type PlaceSearchTrace } from "./placePhotos.ts";
 
 const photo = (id: string, w = 1600, h = 1000, by = "Ana") => ({
   name: `places/P/photos/${id}`,
@@ -201,4 +201,11 @@ Deno.test("assignPhotos: moments and days at one place get different photos of i
   const sets = new Map([["Valle de la Luna", [p("a"), p("b")]], ["El Tatio", [p("t")]]]);
   const out = assignPhotos(["Valle de la Luna", "El Tatio", null, "Valle de la Luna", "El Tatio", "Valle de la Luna"], sets);
   assertEquals(out.map(x => x?.name.split("/").pop() ?? null), ["a", "t", null, "b", "t", "a"]);
+});
+
+Deno.test("samePhoto: finds a picked photo again under a new name, by size and author", () => {
+  const now = [photo("new1", 1600, 1000, "Ben"), photo("new2", 1600, 1000, "Ana"), photo("new3", 1200, 800, "Ana")];
+  assertEquals(samePhoto(now, { width: 1600, height: 1000, by: "Ana" })?.name, "places/P/photos/new2");
+  assertEquals(samePhoto(now, { width: 900, height: 600, by: "Ana" }), null);
+  assertEquals(samePhoto(now, { width: 0, height: 0, by: "" }), null);
 });

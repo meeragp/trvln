@@ -65,6 +65,9 @@ verify_jwt = false
 [functions.add-trip-pictures]
 verify_jwt = false
 
+[functions.add-stop-photos]
+verify_jwt = false
+
 [functions.trip-covers]
 verify_jwt = false
 

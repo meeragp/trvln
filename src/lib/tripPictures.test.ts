@@ -131,9 +131,9 @@ describe("trip pictures", () => {
     expect(momentTarget(data, { title: "Day nine", dayNumber: 9 })).toBeNull();
   });
 
-  it("loads a photo through the place-photo function by its name", () => {
-    expect(photoSrc(photo("arch"), 400)).toBe(
-      "http://localhost:54321/functions/v1/place-photo?name=places%2FParch%2Fphotos%2Farch&w=400",
+  it("loads a photo through the place-photo function by its name, with what finds it again once that expires", () => {
+    expect(photoSrc({ ...photo("arch"), width: 1600, height: 1000 }, 400)).toBe(
+      "http://localhost:54321/functions/v1/place-photo?name=places%2FParch%2Fphotos%2Farch&w=400&pw=1600&ph=1000&by=Ana",
     );
   });
 });

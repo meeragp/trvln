@@ -159,6 +159,43 @@ describe("one-page day", () => {
     expect(window.scrollTo).toHaveBeenCalled();
   });
 
+  it("gives a highlight its photo across the card, and other stops a picture of their kind", () => {
+    const data = withCoords();
+    const photo = { name: "places/abc/photos/def", placeId: "abc", attributions: [] };
+    data.pictures = applyTripPictures(data, buildPicturesRequest(data), {
+      moments: [{ title: "Delicate Arch at sunset", dayNumber: 1, stop: "Sunset at Delicate Arch viewpoint", photo }],
+      days: [],
+    }).pictures;
+    render(<StructuredItinerary data={data} />);
+    openDays();
+
+    const highlight = document.getElementById("stop-d0-p2-a0")!;
+    expect(within(highlight).getByRole("img", { name: "Delicate Arch at sunset" })).toBeInTheDocument();
+    expect(within(highlight).getByText("Trip highlight")).toBeInTheDocument();
+    expect(screen.getAllByText("Trip highlight")).toHaveLength(1);
+
+    const family = (id: string) => document.getElementById(id)!.querySelector("[data-family]")?.getAttribute("data-family");
+    expect(family("stop-d0-p1-a0")).toBe("outdoors");
+    expect(family("stop-d0-p1-dine0")).toBe("food");
+    // Checking in is an errand: no tinted picture.
+    expect(family("stop-d0-p0-a0")).toBeUndefined();
+  });
+
+  it("shows a stop's own photo in place of its icon, credits it, and says which day is open", () => {
+    const data = withCoords();
+    data.days[0].periods[1].activities[0].coords!.placeId = "arches";
+    data.stopPhotos = { arches: { name: "places/arches/photos/a", placeId: "arches", attributions: [{ displayName: "Ana" }] } };
+    const onDayShown = vi.fn();
+    render(<StructuredItinerary data={data} onDayShown={onDayShown} />);
+    expect(onDayShown).not.toHaveBeenCalled();
+    openDays();
+    expect(onDayShown).toHaveBeenCalledWith(0);
+    const card = document.getElementById("stop-d0-p1-a0")!;
+    expect(card.querySelector("img")?.getAttribute("src")).toContain(encodeURIComponent("places/arches/photos/a"));
+    expect(card.querySelector("[data-family]")).toBeNull();
+    expect(screen.getByText(/Stops by Ana/)).toBeInTheDocument();
+  });
+
   it("keeps locked days free of maps and route numbers", () => {
     const data = withCoords();
     data.days[0] = { ...data.days[0], periods: [], locked: true };

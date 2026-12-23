@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useMemo, useRef, lazy, Suspense, Fragment, type ReactNode } from "react";
-import type { ItineraryData, TripMoment } from "@/types/itinerary";
+import type { ItineraryData, PlacePhoto, TripMoment } from "@/types/itinerary";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
@@ -10,6 +10,9 @@ import { reservationsToShow } from "@/lib/reservations";
 import { TripMoments } from "./TripMoments";
 import { TripPhoto } from "./TripPhoto";
 import { DayArt } from "./DayArt";
+import { MomentArt } from "./MomentArt";
+import { StopArt } from "./StopArt";
+import { stopPhotoFor } from "@/lib/stopPhotos";
 import { dayPictureFor, momentTarget, momentsFor } from "@/lib/tripPictures";
 import { adultsFor, buildStayLinks, isVacationRental, hotelPages, monthStart, perRoomFor, stayCardUrl, stayDates, dayDates } from "@/lib/stayLinks";
 import { partySize } from "@/lib/party";
@@ -237,6 +240,8 @@ interface Props {
   readOnly?: boolean;
   /** Each hotel's own pages are being looked up; its links are searches until then. */
   stayPagesLoading?: boolean;
+  /** Called with the day on screen, so its stop photos can be looked up. */
+  onDayShown?: (dayIdx: number) => void;
 }
 
 // "2027-02-01" → "Feb 1", read as a calendar date (not UTC midnight).
@@ -248,7 +253,7 @@ const shortDate = (iso: string) => {
 const dayCardDate = (d: Date) => d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 const dayHeadingDate = (d: Date) => d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 
-export function StructuredItinerary({ data, rawItinerary, tripPreferences, editButton, editPanel, onUnlockRequest, lockedLabel, lockedNote, renderStopFooter, readOnly, stayPagesLoading }: Props) {
+export function StructuredItinerary({ data, rawItinerary, tripPreferences, editButton, editPanel, onUnlockRequest, lockedLabel, lockedNote, renderStopFooter, readOnly, stayPagesLoading, onDayShown }: Props) {
   const [activeTab, setActiveTab] = useState<Tab>('overview');
   const [activeDayIdx, setActiveDayIdx] = useState(0);
   const [activeStopKey, setActiveStopKey] = useState<ActivityKey | null>(null);
@@ -265,7 +270,25 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
   const [expandedCards, setExpandedCards] = useState<Record<ActivityKey, boolean>>({});
 
   const activeDay = data.days[activeDayIdx];
+  const activeDayPhoto = activeDay ? dayPictureFor(data, activeDay)?.photo : null;
   const moments = momentsFor(data);
+  useEffect(() => {
+    if (activeTab === 'days') onDayShown?.(activeDayIdx);
+  }, [activeTab, activeDayIdx, onDayShown]);
+  // Who took the day's small stop photos, which have no room for a credit.
+  const stopPhotoCredits = [...new Set((activeDay?.periods ?? [])
+    .flatMap(p => [...p.activities, ...(p.dining ?? [])])
+    .flatMap(stop => stopPhotoFor(data, stop.coords)?.attributions.map(a => a.displayName) ?? []))];
+  // The trip's highlights by the stop they happen at, so the day shows them
+  // as the big moments they are.
+  const momentByStop = useMemo(() => {
+    const byStop = new Map<string, TripMoment>();
+    for (const m of momentsFor(data) ?? []) {
+      const key = momentTarget(data, m)?.stopKey;
+      if (key && !byStop.has(key)) byStop.set(key, m);
+    }
+    return byStop;
+  }, [data]);
 
   // A highlight was opened: show its day, and once that day is drawn, bring
   // its stop (or, for a highlight that is the whole day, the day) into view.
@@ -630,9 +653,11 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
 
   // ── Stop cards ─────────────────────────────────────────────────────────
   // Every stop, activity or meal, is the same card: its number (inside, top
-  // left), a meal's name as a small label, the title, one line of what to do,
-  // then one row of details — duration · cost · rating · hours — with only
-  // the details that apply to this kind of stop.
+  // left), a picture of what it is, a meal's name as a small label, the title,
+  // one line of what to do, then one row of details — duration · cost · rating
+  // · hours — with only the details that apply to this kind of stop. One of
+  // the trip's highlights opens with its photo across the card; a checkout or
+  // a flight is a slimmer card, so the places stand out from the errands.
   interface CardSpec {
     key: ActivityKey;
     stop?: DayStop;
@@ -642,6 +667,8 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     name: string;
     description: string;
     role: StopRole;
+    tags?: string[];
+    photo?: PlacePhoto | null;
     duration?: string;
     cost?: string;
     bookingUrl?: string;
@@ -665,6 +692,10 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     const isOpen = openComment === key;
     const swapped = !!fb.updatedName;
     const displayName = fb.updatedName ?? spec.name;
+    // A swapped stop is a different place, so no longer the highlight.
+    const highlight = swapped || spec.option || spec.role !== 'place' ? undefined : momentByStop.get(key);
+    const errand = !spec.option && spec.role !== 'place';
+    const eyebrow = [spec.eyebrow, highlight && 'Trip highlight'].filter(Boolean).join(' · ');
     const prose = fb.updatedDescription
       ? stripMarkdown(fb.updatedDescription)
       : spec.hadNotes ? withoutLogistics(spec.description) : spec.description;
@@ -699,17 +730,56 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
         id={spec.stop ? stopDomId(key) : undefined}
         className={cn(
           "group relative bg-card border transition-all scroll-mt-24 hover:bg-muted/30",
-          spec.option ? "rounded-xl p-3 border-transparent bg-muted/20" : "rounded-2xl p-4 border-border/60",
+          spec.option ? "rounded-xl p-3 border-transparent bg-muted/20"
+            : errand ? "rounded-2xl px-4 py-3 border-dashed border-border bg-transparent"
+            : "rounded-2xl p-4 border-border/60",
           activeStopKey === key && "ring-2 ring-primary/40",
         )}
       >
         <CardLink href={spec.linkUrl} label={spec.linkLabel} className={spec.option ? "rounded-xl" : "rounded-2xl"} />
-        <div className="flex items-start gap-3">
-          {spec.stop && <span className="relative mt-0.5">{renderStopBadge(spec.stop)}</span>}
+        {/* Clicks on the photo fall through to the card's link; its credit
+            keeps its own. */}
+        {highlight && (
+          <div className="pointer-events-none relative -mx-4 -mt-4 mb-4 [&_a]:pointer-events-auto">
+            <TripPhoto
+              photo={highlight.photo ?? spec.photo}
+              alt={highlight.title}
+              width={1200}
+              className="h-44 w-full rounded-t-2xl sm:h-56"
+              fallback={<MomentArt title={highlight.title} className="h-44 w-full rounded-t-2xl sm:h-56" />}
+            />
+          </div>
+        )}
+        <div className="flex items-start gap-3 sm:gap-4">
+          {highlight || spec.option ? (
+            spec.stop && <span className="relative mt-0.5">{renderStopBadge(spec.stop)}</span>
+          ) : (
+            <div className={cn("pointer-events-none relative shrink-0", errand && "flex items-center gap-3")}>
+              {spec.stop && (
+                <span className={cn(
+                  "pointer-events-auto flex rounded-full",
+                  !errand && "absolute -left-2 -top-2 z-10 bg-card ring-2 ring-card",
+                )}>
+                  {renderStopBadge(spec.stop)}
+                </span>
+              )}
+              <StopArt
+                name={displayName}
+                tags={swapped ? undefined : spec.tags}
+                role={spec.role}
+                meal={spec.eyebrow}
+                photo={swapped ? null : spec.photo}
+              />
+            </div>
+          )}
           <div className="flex-1 min-w-0">
-            {spec.eyebrow && <p className="text-xs font-medium text-muted-foreground mb-0.5">{spec.eyebrow}</p>}
+            {eyebrow && <p className="text-xs font-medium text-muted-foreground mb-0.5">{eyebrow}</p>}
             <div className="flex items-start justify-between gap-2">
-              <h4 className={cn("font-semibold text-foreground leading-snug", spec.option && "text-sm")}>
+              <h4 className={cn(
+                "text-foreground leading-snug",
+                highlight ? "font-display text-2xl" : "font-semibold",
+                spec.option && "text-sm",
+              )}>
                 {spec.option && <span className="font-normal text-muted-foreground">Or </span>}
                 {displayName}
                 {/* A word joiner keeps the link mark with the last word rather than wrapping alone. */}
@@ -843,6 +913,8 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
       name: activity.name,
       description: activity.description,
       role: stopRole(activity),
+      tags: activity.tags,
+      photo: stopPhotoFor(data, activity.coords),
       duration: activity.duration,
       cost: activity.cost,
       bookingUrl,
@@ -882,6 +954,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             name: dining.name,
             description: dining.description,
             role: 'place',
+            photo: stopPhotoFor(data, dining.coords),
             cost: dining.priceRange,
             linkUrl: stopUrl(fb.updatedName ? fb.updatedUrl : dining.url, fb.updatedName ?? dining.name, data.days[dayIdx].location),
             linkLabel: fb.updatedName ?? dining.name,
@@ -1157,7 +1230,14 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
           {/* The day: what it is, where, and how it hangs together */}
           {activeDay && (
             <div className="space-y-1.5">
-              <h3 className="text-2xl font-display text-foreground leading-tight">{activeDay.title}</h3>
+              <TripPhoto
+                photo={activeDayPhoto}
+                alt=""
+                width={1200}
+                className="!mb-4 h-48 w-full rounded-2xl sm:h-64"
+                fallback={null}
+              />
+              <h3 className="text-3xl font-display text-foreground leading-tight">{activeDay.title}</h3>
               <p className="text-sm text-muted-foreground">
                 {[activeDayDate && dayHeadingDate(activeDayDate), activeDay.location, activeDay.transitNote].filter(Boolean).join(' · ')}
               </p>
@@ -1309,6 +1389,11 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
               </section>
             );
           })}
+          {(data.days.some(day => dayPictureFor(data, day)?.photo) || Object.values(data.stopPhotos ?? {}).some(Boolean)) && (
+            <p className="text-[11px] text-muted-foreground">
+              Photos from Google Maps{stopPhotoCredits.length > 0 && `. Stops by ${stopPhotoCredits.join(', ')}`}
+            </p>
+          )}
         </div>
       )}
 

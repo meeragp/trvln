@@ -22,7 +22,9 @@ import type { CityDining } from "./research.ts";
 // Nothing here throws. A failed lookup is a missing pin, never a failed day.
 // ============================================================================
 
-export type Coords = { lat: number; lng: number; placeId?: string };
+// placeName is what Google calls the place: a photo lookup later checks the
+// stop against it without paying to ask again (stopPhotos.ts).
+export type Coords = { lat: number; lng: number; placeId?: string; placeName?: string };
 
 type Json = Record<string, unknown>;
 
@@ -41,7 +43,7 @@ export function knownPlaceCoords(dining: CityDining[] | undefined): Map<string, 
   for (const city of dining ?? []) {
     for (const places of Object.values(city.meals)) {
       for (const p of places) {
-        if (p.coords && !out.has(norm(p.name))) out.set(norm(p.name), p.coords);
+        if (p.coords && !out.has(norm(p.name))) out.set(norm(p.name), p.coords.placeId ? { ...p.coords, placeName: p.name } : p.coords);
       }
     }
   }
@@ -55,7 +57,8 @@ async function placesLocate(query: string, apiKey: string, timeoutMs: number): P
       headers: {
         "Content-Type": "application/json",
         "X-Goog-Api-Key": apiKey,
-        "X-Goog-FieldMask": "places.id,places.location",
+        // The name is in the same price tier as the location.
+        "X-Goog-FieldMask": "places.id,places.location,places.displayName",
       },
       body: JSON.stringify({ textQuery: query, pageSize: 1 }),
       signal: AbortSignal.timeout(timeoutMs),
@@ -70,7 +73,12 @@ async function placesLocate(query: string, apiKey: string, timeoutMs: number): P
     const lat = place?.location?.latitude;
     const lng = place?.location?.longitude;
     if (typeof lat !== "number" || typeof lng !== "number") return null;
-    return { lat, lng, ...(typeof place.id === "string" ? { placeId: place.id } : {}) };
+    const placeName = place.displayName?.text;
+    return {
+      lat, lng,
+      ...(typeof place.id === "string" ? { placeId: place.id } : {}),
+      ...(typeof placeName === "string" && placeName ? { placeName } : {}),
+    };
   } catch (error) {
     console.error(`[geocode] lookup failed for "${query}":`, error instanceof Error ? error.message : error);
     return null;

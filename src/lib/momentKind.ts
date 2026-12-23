@@ -37,6 +37,40 @@ export function momentKind(title: string): MomentKind {
   return "explore";
 }
 
+// What an activity's tags say it is, for a name that says nothing ("Arches
+// scenic drive"). The first tag listed here wins.
+const TAG_KINDS: [string, MomentKind][] = [
+  ["hiking", "walk"], ["wildlife", "wildlife"], ["beach", "beach"], ["food", "food"],
+  ["shopping", "market"], ["cultural", "culture"], ["history", "culture"], ["art", "culture"],
+  ["music", "music"], ["nightlife", "music"], ["nature", "mountain"], ["walking", "walk"],
+];
+
+/** What a stop is, from its name, else its tags. */
+export function stopKind(stop: { name: string; tags?: string[] }): MomentKind {
+  const named = momentKind(stop.name);
+  if (named !== "explore") return named;
+  const tags = (stop.tags ?? []).map(t => t.toLowerCase());
+  return TAG_KINDS.find(([tag]) => tags.includes(tag))?.[1] ?? "explore";
+}
+
+/** The few families a stop's picture is tinted by, so a day's meals, outdoor
+ *  stops and sights can be told apart at a glance. */
+export type KindFamily = "food" | "outdoors" | "water" | "culture";
+
+export function kindFamily(kind: MomentKind): KindFamily {
+  switch (kind) {
+    case "food": case "wine":
+      return "food";
+    case "boat": case "beach": case "hot-springs": case "glacier":
+      return "water";
+    case "mountain": case "forest": case "walk": case "wildlife": case "camp":
+    case "bike": case "sunrise": case "sunset": case "stars":
+      return "outdoors";
+    default:
+      return "culture";
+  }
+}
+
 /** The place in a moment's title after its last comma ("…dinner, Puerto
  *  Natales"), when there is one. */
 export function titlePlace(title: string): string | null {

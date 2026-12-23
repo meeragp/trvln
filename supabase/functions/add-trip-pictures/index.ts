@@ -3,6 +3,7 @@ import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { callGeminiWithFallback, fetchGeminiChat, GEMINI_FAST, GEMINI_GENERAL } from "../_shared/gemini.ts";
 import { assignPhotos, findPlacePhotoSets, type PlaceSearchTrace } from "../_shared/placePhotos.ts";
+import { pickBestPhotos } from "../_shared/photoJudge.ts";
 import { buildPrompt, MAX_MOMENTS, shapeAnswer } from "../_shared/tripPictures.ts";
 
 // The pictures and effort lines the trip chooser shows (see
@@ -97,6 +98,19 @@ serve(async (req) => {
         ...(debug ? { trace: (t: PlaceSearchTrace) => searches.push(t) } : {}),
       },
     );
+    // The best-looking of each place's photos, leaving out the poor ones. When
+    // they can't be judged, Google's order stands.
+    const found = [...sets];
+    const slots = [...plan.moments, ...plan.days].map(x => x.place?.trim());
+    const judged = await pickBestPhotos(found.map(([label, photos]) => ({
+      label, photos, need: slots.filter(p => p === label).length,
+    })), {
+      placesKey: Deno.env.get("GOOGLE_PLACES_API_KEY")?.trim(),
+      geminiKey: GOOGLE_API_KEY,
+      costs,
+      phase: "trip_photos_judge",
+    });
+    found.forEach(([query, photos], i) => sets.set(query, judged[i] ?? photos));
     // Moments first, then days, each a different photo where its place has
     // more than one: a day at a moment's place shows another view of it.
     const assigned = assignPhotos([...plan.moments.map(m => m.place), ...plan.days.map(d => d.place)], sets);
