@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { momentKind, titlePlace } from "./momentKind";
+import { kindFamily, momentKind, stopKind, titlePlace } from "./momentKind";
 
 describe("momentKind", () => {
   it.each([
@@ -23,5 +23,21 @@ describe("titlePlace", () => {
   it("takes a short place after the last comma", () => {
     expect(titlePlace("New Year's Eve seafood dinner, Puerto Natales")).toBe("Puerto Natales");
     expect(titlePlace("Grey Glacier lookout")).toBeNull();
+  });
+});
+
+describe("stopKind", () => {
+  it("reads the name first, then the tags", () => {
+    expect(stopKind({ name: "Sunset at Delicate Arch", tags: ["hiking"] })).toBe("sunset");
+    expect(stopKind({ name: "Arches scenic drive", tags: ["photo-worthy", "nature"] })).toBe("mountain");
+    expect(stopKind({ name: "Alfama", tags: ["walking", "cultural"] })).toBe("culture");
+    expect(stopKind({ name: "Free afternoon" })).toBe("explore");
+  });
+
+  it("groups kinds into families", () => {
+    expect(kindFamily("wine")).toBe("food");
+    expect(kindFamily("sunset")).toBe("outdoors");
+    expect(kindFamily("boat")).toBe("water");
+    expect(kindFamily("market")).toBe("culture");
   });
 });

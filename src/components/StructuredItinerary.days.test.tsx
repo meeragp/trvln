@@ -159,6 +159,28 @@ describe("one-page day", () => {
     expect(window.scrollTo).toHaveBeenCalled();
   });
 
+  it("gives a highlight its photo across the card, and other stops a picture of their kind", () => {
+    const data = withCoords();
+    const photo = { name: "places/abc/photos/def", placeId: "abc", attributions: [] };
+    data.pictures = applyTripPictures(data, buildPicturesRequest(data), {
+      moments: [{ title: "Delicate Arch at sunset", dayNumber: 1, stop: "Sunset at Delicate Arch viewpoint", photo }],
+      days: [],
+    }).pictures;
+    render(<StructuredItinerary data={data} />);
+    openDays();
+
+    const highlight = document.getElementById("stop-d0-p2-a0")!;
+    expect(within(highlight).getByRole("img", { name: "Delicate Arch at sunset" })).toBeInTheDocument();
+    expect(within(highlight).getByText("Trip highlight")).toBeInTheDocument();
+    expect(screen.getAllByText("Trip highlight")).toHaveLength(1);
+
+    const family = (id: string) => document.getElementById(id)!.querySelector("[data-family]")?.getAttribute("data-family");
+    expect(family("stop-d0-p1-a0")).toBe("outdoors");
+    expect(family("stop-d0-p1-dine0")).toBe("food");
+    // Checking in is an errand: no tinted picture.
+    expect(family("stop-d0-p0-a0")).toBeUndefined();
+  });
+
   it("keeps locked days free of maps and route numbers", () => {
     const data = withCoords();
     data.days[0] = { ...data.days[0], periods: [], locked: true };

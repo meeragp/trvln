@@ -1,33 +1,6 @@
-import {
-  Bike, Binoculars, Compass, Footprints, Landmark, Mountain, MountainSnow, Music, PartyPopper,
-  Sailboat, ShoppingBag, Sunrise, Sunset, Telescope, Tent, TreePine, UtensilsCrossed, Waves,
-  Palmtree, Wine, type LucideIcon,
-} from "lucide-react";
 import { cn } from "@/lib/utils";
-import { momentKind, titlePlace, type MomentKind } from "@/lib/momentKind";
-
-const KIND_ICON: Record<MomentKind, LucideIcon> = {
-  celebration: PartyPopper,
-  stars: Telescope,
-  sunrise: Sunrise,
-  sunset: Sunset,
-  glacier: MountainSnow,
-  "hot-springs": Waves,
-  wildlife: Binoculars,
-  wine: Wine,
-  food: UtensilsCrossed,
-  boat: Sailboat,
-  beach: Palmtree,
-  music: Music,
-  market: ShoppingBag,
-  culture: Landmark,
-  bike: Bike,
-  camp: Tent,
-  forest: TreePine,
-  mountain: Mountain,
-  walk: Footprints,
-  explore: Compass,
-};
+import { KIND_ICON } from "@/lib/kindIcons";
+import { momentKind, titlePlace } from "@/lib/momentKind";
 
 const SIZES = {
   // A moment tile: the drawing, and the place under it in the display face.

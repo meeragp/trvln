@@ -20,7 +20,7 @@ colours (`bg-blue-100`, `text-amber-600`…) or hex values in components.
 | Rule | `border-border` | warm grey | Hairlines between rows |
 | Input edge | `border-input` | darker warm grey | Unselected option and field borders |
 | Teal | `text-primary`, `bg-primary` | `#0E7490` | Primary button, links, the route line |
-| Marigold | `bg-marigold` | `#F5B93B` | Marks what the app filled in for you; never text |
+| Marigold | `bg-marigold` | `#F5B93B` | Marks what the app filled in for you, and tints meals in a day (`/25`); never text |
 | Success | `text-success`, `bg-success-soft` | deep green | Liked items, confirmations |
 | Warning | `text-warning`, `bg-warning-soft` | amber-brown | Assumptions, near misses, caveats |
 | Error | `text-destructive`, `bg-destructive-soft` | warm red | Errors, removing, disliked items |
@@ -65,6 +65,11 @@ There is no dark theme. The `.dark` block in `index.css` is unused.
 
 - Lucide line icons at 16px, in ink or teal. No emoji in UI chrome (theme
   names from the model still carry theirs).
+- In a day, each stop's picture is an icon on its family's tint
+  (`StopArt`): food `bg-marigold/25`, outdoors `bg-success-soft`, water
+  `bg-primary/10`, culture and the rest `bg-accent`. A checkout or a flight
+  is a slim dashed card with a grey icon. Only the trip's highlights get a
+  photo across the card, so they stay the loudest thing in the day.
 - The loading scene is an ink line drawing at 1.6px: ink walker and ground,
   faint ink scenery, teal route and carried item, marigold sun, and the
   route lands on the app's pin.
