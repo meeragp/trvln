@@ -65,11 +65,11 @@ There is no dark theme. The `.dark` block in `index.css` is unused.
 
 - Lucide line icons at 16px, in ink or teal. No emoji in UI chrome (theme
   names from the model still carry theirs).
-- In a day, each stop's picture is an icon on its family's tint
-  (`StopArt`): food `bg-marigold/25`, outdoors `bg-success-soft`, water
+- In a day, each stop's picture is its photo, or when the place has none
+  worth showing, an icon on its family's tint (`StopArt`): food `bg-marigold/25`, outdoors `bg-success-soft`, water
   `bg-primary/10`, culture and the rest `bg-accent`. A checkout or a flight
-  is a slim dashed card with a grey icon. Only the trip's highlights get a
-  photo across the card, so they stay the loudest thing in the day.
+  is a slim dashed card with a grey icon. Only the trip's highlights get
+  their photo across the card, so they stay the loudest thing in the day.
 - The loading scene is an ink line drawing at 1.6px: ink walker and ground,
   faint ink scenery, teal route and carried item, marigold sun, and the
   route lands on the app's pin.

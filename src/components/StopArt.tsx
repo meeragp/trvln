@@ -1,4 +1,6 @@
 import { Bus, Car, Coffee, Luggage, Plane, Sandwich, TrainFront, UtensilsCrossed, type LucideIcon } from "lucide-react";
+import { TripPhoto } from "@/components/TripPhoto";
+import type { PlacePhoto } from "@/types/itinerary";
 import { cn } from "@/lib/utils";
 import type { StopRole } from "@/lib/dayView";
 import { KIND_ICON } from "@/lib/kindIcons";
@@ -10,6 +12,8 @@ const FAMILY_STYLE: Record<KindFamily, string> = {
   water: "bg-primary/10 text-primary",
   culture: "bg-accent text-foreground",
 };
+
+const SIZE = "h-20 w-20 rounded-xl sm:h-24 sm:w-32";
 
 const MEAL_ICON: Record<string, LucideIcon> = {
   Breakfast: Coffee,
@@ -25,15 +29,16 @@ const departureIcon = (name: string): LucideIcon =>
     : Plane;
 
 /**
- * A stop's picture on its card: what kind of stop it is, as a line icon on
- * its family's tint. A meal is drawn by which meal it is. A checkout or a
+ * A stop's picture on its card: its photo, or without one, what kind of stop
+ * it is, as a line icon on its family's tint. A meal is drawn by which meal it is. A checkout or a
  * flight home gets a small untinted icon, so it recedes behind the places.
  */
-export function StopArt({ name, tags, role, meal }: {
+export function StopArt({ name, tags, role, meal, photo }: {
   name: string;
   tags?: string[];
   role: StopRole;
   meal?: string;
+  photo?: PlacePhoto | null;
 }) {
   if (role !== "place") {
     const Icon = role === "departure" ? departureIcon(name) : Luggage;
@@ -46,13 +51,16 @@ export function StopArt({ name, tags, role, meal }: {
   const kind = meal ? "food" : stopKind({ name, tags });
   const Icon = (meal && MEAL_ICON[meal]) || KIND_ICON[kind];
   const family = kindFamily(kind);
-  return (
+  const icon = (
     <span
       aria-hidden="true"
       data-family={family}
-      className={cn("flex h-16 w-16 items-center justify-center rounded-xl sm:h-20 sm:w-20", FAMILY_STYLE[family])}
+      className={cn("flex items-center justify-center", SIZE, FAMILY_STYLE[family])}
     >
       <Icon className="h-7 w-7 sm:h-8 sm:w-8" strokeWidth={1.4} />
     </span>
+  );
+  return (
+    <TripPhoto photo={photo} alt="" width={400} credit={false} className={SIZE} fallback={icon} />
   );
 }

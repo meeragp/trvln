@@ -18,8 +18,9 @@ const MAX_MOMENTS = 5;
 // different photos of it. 3: that search again finds a sight Google names in
 // another language ("Valley of the Moon"), once the first search showed the
 // name is a real place. 4: each moment says which day and stop it is, and a
-// highlight no day contains is dropped.
-export const PICTURES_VERSION = 4;
+// highlight no day contains is dropped. 5: a model picks each place's
+// best-looking photo, and poor ones are left out.
+export const PICTURES_VERSION = 5;
 
 // Pictures made the current way, or nothing.
 const currentPictures = (data: ItineraryData | undefined): TripPictures | undefined =>
@@ -168,7 +169,7 @@ export function applyTripPictures(data: ItineraryData, request: PicturesRequest,
 
 const MODES: TravelMode[] = ["flight", "drive", "train", "bus", "boat", "walk"];
 
-const isPhoto = (p: unknown): p is PlacePhoto =>
+export const isPhoto = (p: unknown): p is PlacePhoto =>
   !!p && typeof p === "object" &&
   typeof (p as PlacePhoto).name === "string" && /^places\/[^/]+\/photos\/[^/]+$/.test((p as PlacePhoto).name) &&
   typeof (p as PlacePhoto).placeId === "string" && Array.isArray((p as PlacePhoto).attributions);

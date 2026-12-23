@@ -28,6 +28,7 @@ import { sendReadyText } from "@/lib/readyText";
 import { interleave } from "@/lib/interleave";
 import { toast } from "@/hooks/use-toast";
 import type { ItineraryData, PlacePhoto } from "@/types/itinerary";
+import { applyStopPhotos, buildStopPhotosRequest, fetchStopPhotos } from "@/lib/stopPhotos";
 import { parseStructuredItinerary, stripPlanningSection, buildEditableItinerary, mergeEditedItinerary } from "@/lib/itineraryEdit";
 import { applyStayPages, fetchStayPages, staysToLookUp, type FoundStayPages } from "@/lib/stayPagesLookup";
 import { applyTripPictures, buildPicturesRequest, coverKey, coverOption, fetchTripCovers, fetchTripPictures, needsCover, needsPictures, tripMonth } from "@/lib/tripPictures";
@@ -1549,6 +1550,34 @@ const Index = () => {
     }
   }, [itineraries, loadingVariants, getHeaders]);
 
+  // Photos for the stops of the day on screen (lib/stopPhotos.ts), each place
+  // asked about once a visit until it has an answer, which is saved.
+  const [shownDay, setShownDay] = useState<{ variantId: string; dayIdx: number } | null>(null);
+  const shownVariantId = itineraries[activeVariant]?.id;
+  const handleDayShown = useCallback((dayIdx: number) => {
+    if (shownVariantId) setShownDay({ variantId: shownVariantId, dayIdx });
+  }, [shownVariantId]);
+  const stopPhotosAskedRef = useRef(new Set<string>());
+  useEffect(() => {
+    const variant = itineraries.find(v => v.id === shownDay?.variantId);
+    if (!shownDay || !variant?.structuredData || loadingVariants[variant.id]) return;
+    const request = buildStopPhotosRequest(variant.structuredData, shownDay.dayIdx);
+    const stops = request?.stops.filter(s => !stopPhotosAskedRef.current.has(s.placeId)) ?? [];
+    if (!request || stops.length === 0) return;
+    for (const s of stops) stopPhotosAskedRef.current.add(s.placeId);
+    void (async () => {
+      const found = await fetchStopPhotos({ ...request, stops }, await getHeaders());
+      if (!found) return;
+      setItineraries(prev => prev.map(it => {
+        if (it.id !== variant.id || !it.structuredData) return it;
+        // Only for places this trip has: ids repeat across trips.
+        const own = JSON.stringify(it.structuredData.days);
+        const next = applyStopPhotos(it.structuredData, Object.fromEntries(Object.entries(found).filter(([id]) => own.includes(id))));
+        return next === it.structuredData ? it : { ...it, content: JSON.stringify(next), structuredData: next };
+      }));
+    })();
+  }, [itineraries, shownDay, loadingVariants, getHeaders]);
+
   // A photo for each option's card as soon as the option exists, without
   // waiting for its itinerary: one lookup for every option still without one.
   // An option is asked about once per visit; a failed lookup, or one that
@@ -2379,6 +2408,7 @@ const Index = () => {
                     tripPreferences={preferences}
                     onUnlockRequest={handleUnlockRequest}
                     stayPagesLoading={!!(currentItinerary && stayPagesLoading[currentItinerary.id])}
+                    onDayShown={handleDayShown}
                   />
                 </div>
               </div>

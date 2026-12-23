@@ -181,6 +181,21 @@ describe("one-page day", () => {
     expect(family("stop-d0-p0-a0")).toBeUndefined();
   });
 
+  it("shows a stop's own photo in place of its icon, credits it, and says which day is open", () => {
+    const data = withCoords();
+    data.days[0].periods[1].activities[0].coords!.placeId = "arches";
+    data.stopPhotos = { arches: { name: "places/arches/photos/a", placeId: "arches", attributions: [{ displayName: "Ana" }] } };
+    const onDayShown = vi.fn();
+    render(<StructuredItinerary data={data} onDayShown={onDayShown} />);
+    expect(onDayShown).not.toHaveBeenCalled();
+    openDays();
+    expect(onDayShown).toHaveBeenCalledWith(0);
+    const card = document.getElementById("stop-d0-p1-a0")!;
+    expect(card.querySelector("img")?.getAttribute("src")).toContain(encodeURIComponent("places/arches/photos/a"));
+    expect(card.querySelector("[data-family]")).toBeNull();
+    expect(screen.getByText(/Stops by Ana/)).toBeInTheDocument();
+  });
+
   it("keeps locked days free of maps and route numbers", () => {
     const data = withCoords();
     data.days[0] = { ...data.days[0], periods: [], locked: true };

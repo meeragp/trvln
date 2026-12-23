@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useMemo, useRef, lazy, Suspense, Fragment, type ReactNode } from "react";
-import type { ItineraryData, TripMoment } from "@/types/itinerary";
+import type { ItineraryData, PlacePhoto, TripMoment } from "@/types/itinerary";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
@@ -12,6 +12,7 @@ import { TripPhoto } from "./TripPhoto";
 import { DayArt } from "./DayArt";
 import { MomentArt } from "./MomentArt";
 import { StopArt } from "./StopArt";
+import { stopPhotoFor } from "@/lib/stopPhotos";
 import { dayPictureFor, momentTarget, momentsFor } from "@/lib/tripPictures";
 import { adultsFor, buildStayLinks, isVacationRental, hotelPages, monthStart, perRoomFor, stayCardUrl, stayDates, dayDates } from "@/lib/stayLinks";
 import { partySize } from "@/lib/party";
@@ -239,6 +240,8 @@ interface Props {
   readOnly?: boolean;
   /** Each hotel's own pages are being looked up; its links are searches until then. */
   stayPagesLoading?: boolean;
+  /** Called with the day on screen, so its stop photos can be looked up. */
+  onDayShown?: (dayIdx: number) => void;
 }
 
 // "2027-02-01" → "Feb 1", read as a calendar date (not UTC midnight).
@@ -250,7 +253,7 @@ const shortDate = (iso: string) => {
 const dayCardDate = (d: Date) => d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 const dayHeadingDate = (d: Date) => d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 
-export function StructuredItinerary({ data, rawItinerary, tripPreferences, editButton, editPanel, onUnlockRequest, lockedLabel, lockedNote, renderStopFooter, readOnly, stayPagesLoading }: Props) {
+export function StructuredItinerary({ data, rawItinerary, tripPreferences, editButton, editPanel, onUnlockRequest, lockedLabel, lockedNote, renderStopFooter, readOnly, stayPagesLoading, onDayShown }: Props) {
   const [activeTab, setActiveTab] = useState<Tab>('overview');
   const [activeDayIdx, setActiveDayIdx] = useState(0);
   const [activeStopKey, setActiveStopKey] = useState<ActivityKey | null>(null);
@@ -269,6 +272,13 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
   const activeDay = data.days[activeDayIdx];
   const activeDayPhoto = activeDay ? dayPictureFor(data, activeDay)?.photo : null;
   const moments = momentsFor(data);
+  useEffect(() => {
+    if (activeTab === 'days') onDayShown?.(activeDayIdx);
+  }, [activeTab, activeDayIdx, onDayShown]);
+  // Who took the day's small stop photos, which have no room for a credit.
+  const stopPhotoCredits = [...new Set((activeDay?.periods ?? [])
+    .flatMap(p => [...p.activities, ...(p.dining ?? [])])
+    .flatMap(stop => stopPhotoFor(data, stop.coords)?.attributions.map(a => a.displayName) ?? []))];
   // The trip's highlights by the stop they happen at, so the day shows them
   // as the big moments they are.
   const momentByStop = useMemo(() => {
@@ -658,6 +668,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
     description: string;
     role: StopRole;
     tags?: string[];
+    photo?: PlacePhoto | null;
     duration?: string;
     cost?: string;
     bookingUrl?: string;
@@ -731,7 +742,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
         {highlight && (
           <div className="pointer-events-none relative -mx-4 -mt-4 mb-4 [&_a]:pointer-events-auto">
             <TripPhoto
-              photo={highlight.photo}
+              photo={highlight.photo ?? spec.photo}
               alt={highlight.title}
               width={1200}
               className="h-44 w-full rounded-t-2xl sm:h-56"
@@ -747,12 +758,18 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
               {spec.stop && (
                 <span className={cn(
                   "pointer-events-auto flex rounded-full",
-                  !errand && "absolute -left-2 -top-2 bg-card ring-2 ring-card",
+                  !errand && "absolute -left-2 -top-2 z-10 bg-card ring-2 ring-card",
                 )}>
                   {renderStopBadge(spec.stop)}
                 </span>
               )}
-              <StopArt name={displayName} tags={swapped ? undefined : spec.tags} role={spec.role} meal={spec.eyebrow} />
+              <StopArt
+                name={displayName}
+                tags={swapped ? undefined : spec.tags}
+                role={spec.role}
+                meal={spec.eyebrow}
+                photo={swapped ? null : spec.photo}
+              />
             </div>
           )}
           <div className="flex-1 min-w-0">
@@ -897,6 +914,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
       description: activity.description,
       role: stopRole(activity),
       tags: activity.tags,
+      photo: stopPhotoFor(data, activity.coords),
       duration: activity.duration,
       cost: activity.cost,
       bookingUrl,
@@ -936,6 +954,7 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
             name: dining.name,
             description: dining.description,
             role: 'place',
+            photo: stopPhotoFor(data, dining.coords),
             cost: dining.priceRange,
             linkUrl: stopUrl(fb.updatedName ? fb.updatedUrl : dining.url, fb.updatedName ?? dining.name, data.days[dayIdx].location),
             linkLabel: fb.updatedName ?? dining.name,
@@ -1370,8 +1389,10 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
               </section>
             );
           })}
-          {data.days.some(day => dayPictureFor(data, day)?.photo) && (
-            <p className="text-[11px] text-muted-foreground">Photos from Google Maps</p>
+          {(data.days.some(day => dayPictureFor(data, day)?.photo) || Object.values(data.stopPhotos ?? {}).some(Boolean)) && (
+            <p className="text-[11px] text-muted-foreground">
+              Photos from Google Maps{stopPhotoCredits.length > 0 && `. Stops by ${stopPhotoCredits.join(', ')}`}
+            </p>
           )}
         </div>
       )}
