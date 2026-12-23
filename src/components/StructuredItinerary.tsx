@@ -8,6 +8,7 @@ import { toast } from "@/hooks/use-toast";
 import { LockedPanel } from "./LockedPanel";
 import { reservationsToShow } from "@/lib/reservations";
 import { TripMoments } from "./TripMoments";
+import { MapBoundary } from "@/components/MapBoundary";
 import { TripPhoto } from "./TripPhoto";
 import { DayArt } from "./DayArt";
 import { MomentArt } from "./MomentArt";
@@ -1315,15 +1316,16 @@ export function StructuredItinerary({ data, rawItinerary, tripPreferences, editB
                 </button>
               </div>
               {mapOpen && (
-                <Suspense fallback={<div className="h-64 sm:h-80 w-full rounded-2xl bg-muted/30" />}>
-                  <DayMap
-                    key={activeDayIdx}
-                    stops={dayStops}
-                    activeKey={activeStopKey}
-                    onSelect={handleSelectStop}
-                    label={`Map of day ${activeDay.dayNumber}: ${pinnedCount} stops in visit order`}
-                  />
-                </Suspense>
+                <MapBoundary key={activeDayIdx}>
+                  <Suspense fallback={<div className="h-64 sm:h-80 w-full rounded-2xl bg-muted/30" />}>
+                    <DayMap
+                      stops={dayStops}
+                      activeKey={activeStopKey}
+                      onSelect={handleSelectStop}
+                      label={`Map of day ${activeDay.dayNumber}: ${pinnedCount} stops in visit order`}
+                    />
+                  </Suspense>
+                </MapBoundary>
               )}
             </div>
           )}
