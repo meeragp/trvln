@@ -28,7 +28,8 @@ import { completeTripDetails, settleBy } from "../_shared/tripDetails.ts";
 import { applyLiveFares, fareProviderFromEnv, faresForPrompt, fareWindow, type LiveFares, liveFares } from "../_shared/flightFares.ts";
 import { activityPlanRule, activityReviewCheck } from "../_shared/activityLevel.ts";
 import { dedupeAnchors, dropOutingParts, reconcileStayNights, type PlanStay } from "../_shared/planChecks.ts";
-import { calendarBlock, commitmentKeeper, pinCommitments, tripCalendar, tripDayCount } from "../_shared/commitments.ts";
+import { altitudeNote, applyRouteFix, checkRoute, renumberDays, type RouteDay } from "../_shared/routeChecks.ts";
+import { calendarBlock, commitmentKeeper, pinCommitments, placeCommitments, tripCalendar, tripDayCount } from "../_shared/commitments.ts";
 import { readAnthropicStream } from "../_shared/anthropicStream.ts";
 import { TRAVELER_VOICE_RULE } from "../_shared/planningTalk.ts";
 import { HAIKU_REQUEST, responseText, scaleTokens, sonnetModel, sonnetProfile } from "../_shared/anthropic.ts";
@@ -558,9 +559,11 @@ ${TRAVELER_VOICE_RULE}
 
 **Composition — what separates a planned trip from a list of good things. These decide the day roster, so they apply when assigning what happens on which day:**
 - Give the trip a shape. The arrival day and the last day are lighter than the middle. No two consecutive days should have the same rhythm — a full day out is followed by one that stays close to home. Something the traveler explicitly said they came for should land early enough that one bad-weather day later does not cost them the trip.
-- Sequence geographically, at both scales. Across the trip: consecutive days cover adjacent ground, and once the trip leaves an area it does not double back (except to the gateway to depart). Within a day: cluster in one area and route it without backtracking — a day should not cross the city twice, and its meals sit along the route, not across town. Where two stops are a short walk apart, say so; where a move is the point of the day, let it be the day.
+- Sequence geographically, at both scales. Across the trip: consecutive days cover adjacent ground, and once the trip leaves an area it does not double back, with two exceptions: the gateway to depart, and a hub city that the flights, trains or roads to the next region really run through (Lima between the coast and the Andes). Pass through a hub once between regions, and use the stop: a rest, a good dinner, the sights kept for that visit. Within a day: cluster in one area and route it without backtracking — a day should not cross the city twice, and its meals sit along the route, not across town. Where two stops are a short walk apart, say so; where a move is the point of the day, let it be the day.
 - Anticipate. Where the research says something depends on weather, conditions, or a booking that may not come through, name the fallback in that day's transitNote instead of leaving the traveler to improvise.
 - Let the trip build. What the traveler will remember belongs where they are acclimatised enough to appreciate it, not on the morning they land jet-lagged.
+- Know what the traveler does not. They have often seen one beautiful clip of a place and nothing about what it takes to be there: how high it is, how early the bus leaves, that the boats stop at noon, that the road closes in the rains. Work those out and build the order of the days around them, rather than leaving the traveler to find out. Never plan something the body, the clock or the season does not allow.
+- Altitude decides the order wherever a trip goes high. Sleep the first high night below about 2,800 m when a town that low is on the way (from Cusco airport, go straight down to the Sacred Valley and see Cusco later); raise the sleeping altitude by no more than about 500 m a night after that; keep the first day up high slow and flat; and put a day above 4,000 m after at least two nights at altitude, one near 5,000 m after at least three. The highest outing goes latest.
 
 - Stay within the traveler's budget, when they set one, or clearly explain tradeoffs
 - Always include destinations from the user's inspiration
@@ -630,7 +633,7 @@ const TRIP_PLAN_TOOL = {
       dayPlan: {
         type: "array",
         description:
-          "Write this FIRST. One entry per day of the trip: dayNumber, title, location, area (the one neighborhood/zone the day clusters in), anchors (1-4 short named activities from the research that the traveler will do that day, never a backup, and no more than its hours hold, each with a word on where it sits), optional transitNote, and a dining object mapping Morning/Afternoon/Evening to the assigned restaurant names. Every restaurant name and every anchor across the whole array must be different, except a stay's own dining room.",
+          "Write this FIRST. One entry per day of the trip: dayNumber, title, location, area (the one neighborhood/zone the day clusters in), anchors (1-4 short named activities from the research that the traveler will do that day, never a backup, and no more than its hours hold, each with a word on where it sits), optional transitNote, hoursOut (hours from setting out to being done, travel and outings together), sleepAltitudeM and highestPointM (metres; only on days that sleep or go above 2,000 m), and a dining object mapping Morning/Afternoon/Evening to the assigned restaurant names. Every restaurant name and every anchor across the whole array must be different, except a stay's own dining room.",
       },
       stays: {
         type: "array",
@@ -674,6 +677,46 @@ const TRIP_DETAILS_TOOL = {
   },
 };
 
+// The answer of the route pass: what to change in the order of the days, not
+// the plan written out again, which is what makes it fit in the time there is.
+// Applied and checked by _shared/routeChecks.ts.
+const ROUTE_TOOL = {
+  name: "emit_route_fix",
+  description: "Record how the order of an already-planned trip's days should change so that it can really be done, or that it is fine as it is.",
+  input_schema: {
+    type: "object",
+    properties: {
+      verdict: { type: "string", enum: ["ok", "change"], description: "ok when the route works as planned; leave the other fields out." },
+      order: {
+        type: "array",
+        items: { type: "integer" },
+        description: "Every current day number once, in the new order. The first and last stay where they are. Leave out when no day moves.",
+      },
+      days: {
+        type: "array",
+        description: "Only the days whose content changes, by their NEW dayNumber.",
+        items: {
+          type: "object",
+          properties: {
+            dayNumber: { type: "integer" },
+            title: { type: "string" },
+            location: { type: "string" },
+            area: { type: "string" },
+            anchors: { type: "array", items: { type: "string" } },
+            transitNote: { type: "string" },
+            sleepsAt: { type: "string", description: "The town where that night is spent, when it changes." },
+            sleepAltitudeM: { type: "number" },
+            highestPointM: { type: "number" },
+            hoursOut: { type: "number" },
+          },
+          required: ["dayNumber"],
+        },
+      },
+    },
+    required: ["verdict"],
+  },
+};
+
 const DAYS_TOOL = {
   name: "emit_days",
   description: "Record the finished day objects for the day(s) assigned to this call.",
@@ -701,7 +744,7 @@ const STAYS_TOOL = {
   },
 };
 
-const ITINERARY_TOOLS = [TRIP_PLAN_TOOL, TRIP_DETAILS_TOOL, DAYS_TOOL, STAYS_TOOL];
+const ITINERARY_TOOLS = [TRIP_PLAN_TOOL, TRIP_DETAILS_TOOL, DAYS_TOOL, STAYS_TOOL, ROUTE_TOOL];
 
 // Supabase kills the isolate at 150s of wall clock. Everything optional has to
 // know how much of that is already gone, because the failure mode is not a
@@ -713,6 +756,14 @@ const WALL_CLOCK_BUDGET_MS = 150_000;
 // off the critical path a normal request reaches the review well before this,
 // so it now only trips on a request whose research ran very long.
 const REVIEW_BUDGET_CUTOFF_MS = 108_000;
+// The route pass runs beside the review, but a changed route also restarts the
+// hotels, budget and checklist, which then need the rest of the time. So it
+// starts only while there is room for that, and its answer is taken only if it
+// is back soon enough; otherwise the plan goes ahead as written, with the
+// problems handed to the days' writers.
+const ROUTE_START_CUTOFF_MS = 85_000;
+const ROUTE_ANSWER_BY_MS = 97_000;
+const ROUTE_MAX_WAIT_MS = 20_000;
 // Map pin lookups run as each day slice lands, which on a normal request is
 // past 135s (production logs: every slice of every trip): the days are
 // written last and in parallel, so they all land late. A budget counted back from the start of the request (the first
@@ -2100,6 +2151,7 @@ Call the \`emit_trip_plan\` tool. Its input takes these fields — and **there i
       "area": "city center and marina",
       "anchors": ["Portas da Cidade square", "Mercado da Graça market", "Sunset at the marina"],
       "transitNote": "Pick up rental car at PDL Airport",
+      "hoursOut": 6,
       "dining": {
         "Morning": ["Café do Mar", "Pastelaria Garrett"],
         "Afternoon": ["Restaurante A Tasca"],
@@ -2121,7 +2173,8 @@ Call the \`emit_trip_plan\` tool. Its input takes these fields — and **there i
 - One entry per day of the trip. The number of entries IS the trip length — decide it from the duration constraints above.${calendar.length ? `
 - **Each day falls on the date in the TRIP CALENDAR above.**${commitments.length ? " Before choosing anything else, put every FIXED event on the day of its date — on each of its days if it spans several — as that day's first anchor, and name it in the day's title. Then plan the free days around them." : ""}` : ""}
 - dayNumber, title, location and transitNote are the same fields as in the days[] schema. Omit transitNote on days with no travel and no backup to name.
-- **area is the one neighborhood, zone or valley the day clusters in** — a few words. A day lives in its area. Sequence the days so the trip flows through the destination: consecutive days sit in adjacent areas or along the route, and once the trip leaves an area it does not double back (returning to the gateway for departure is the exception). This ordering cannot be fixed later — the day passes write days independently and cannot move them.
+- **area is the one neighborhood, zone or valley the day clusters in** — a few words. A day lives in its area. Sequence the days so the trip flows through the destination: consecutive days sit in adjacent areas or along the route, and once the trip leaves an area it does not double back. The exceptions are the gateway for departure, and a hub city the way to the next region really runs through: go back through it once, on purpose. This ordering cannot be fixed later — the day passes write days independently and cannot move them.
+- **CHECK THAT EACH DAY CAN BE DONE, in this order, by this traveler.** hoursOut is the honest count from setting out to being done: door to door travel, waiting, and every anchor. Above 12 is rare and never two days running. sleepAltitudeM and highestPointM are where the day sleeps and the highest point it reaches, in metres, from the research or the place's known altitude; write them on every day that sleeps or goes above 2,000 m (a pass on a drive counts) and leave them out below that. Then read the altitudes down the days against the altitude rule in the guidelines, and reorder if they break it. Check too that things run when the day needs them: boats that only go out in the morning, a market on one weekday, a last train.
 - **anchors are the 1-4 activities that define the day** — short names copied from the research, each with a word on where it sits (e.g. "Jerónimos cloisters, Belém"). THIS IS ALSO WHERE ACTIVITY UNIQUENESS IS DECIDED: the day passes cannot see each other's days, so an activity that anchors two days will be written twice. Before finishing, read back over the whole array exactly as with restaurants — no anchor may repeat across days, and every anchor must sit in or near its day's area. Every anchor gets scheduled, so together they must fit the day's hours: an outing of 5 hours or more is that day's only big anchor, and often its only one. A bad-weather backup is never an anchor; name it in the transitNote.
 - **dining holds the ASSIGNED RESTAURANT NAMES for that day's three periods — names only.** No descriptions, no prices, no URLs; pass 2 writes those from the research.
 - **EVERY ENTRY MUST BE A REAL ESTABLISHMENT'S PROPER NAME, copied from the research.** "Ristorante Il Cavatappi", "Osteria del Beccaccino", "Bar Il Molo" are names. "Trattoria in Varenna village", "Dinner at a lakeside ristorante", "a family-run osteria", "Lakefront café" are CATEGORY DESCRIPTIONS, not names. A category description is never acceptable — not as a top pick, not as a second option, not to complete a day. It is the same failure as inventing a restaurant, and it is worse than leaving the slot empty, because the traveler is handed a search box instead of a table.
@@ -2148,7 +2201,7 @@ Put all of this in the \`emit_trip_plan\` tool call. Do not write the itinerary 
     const DETAILS_PARTS: DetailsPart[] = ["overview", "costs", "bookings"];
     const detailsFields = (part: DetailsPart, plan: { dayCount: number; notes: string[] }) => {
       const nights = "for the nights the roster spends in each place";
-      if (part === "overview") return `- **summary** — duration is ${plan.dayCount} day${plan.dayCount === 1 ? "" : "s"}. highlights are the trip's top experiences, each one an anchor (or a fixed event) that the roster above puts on a day, named as the roster names it — never a place or activity that no day in the roster includes, however well it suits the destination. weather is what to expect on the trip's dates, from the seasonal research, following the summary.weather rule. assumptions holds the constraints the traveler must accept from the research (conditions, access, conflicts the research reported), following the summary.assumptions rules; reservations and permits go in the booking checklist, which another call writes.${plan.notes.length ? ` These planner's notes are already added to assumptions, so do not restate them in any wording: ${JSON.stringify(plan.notes)}.` : ""} Leave totalBudget out: it is filled in from the budget.
+      if (part === "overview") return `- **summary** — duration is ${plan.dayCount} day${plan.dayCount === 1 ? "" : "s"}. highlights are the trip's top experiences, each one an anchor (or a fixed event) that the roster above puts on a day, named as the roster names it — never a place or activity that no day in the roster includes, however well it suits the destination. weather is what to expect on the trip's dates, from the seasonal research, following the summary.weather rule. assumptions holds the constraints the traveler must accept from the research (conditions, access, conflicts the research reported), following the summary.assumptions rules; reservations and permits go in the booking checklist, which another call writes. Include what a first-time visitor would not think to ask about, when the research says it applies here: vaccines or malaria tablets to see a clinic about, a visa or entry form, a government warning about a place on the route.${plan.notes.length ? ` These planner's notes are already added to assumptions, so do not restate them in any wording: ${JSON.stringify(plan.notes)}.` : ""} Leave totalBudget out: it is filled in from the budget.
 - **alternatives** — additions that fit around this plan without replacing a day.
 - **flights** — ${noFlight ? "no flight is needed: set skip to true and options to []." : "routed to where day 1 begins and home from where the last day ends."}`;
       if (part === "costs") return `- **budget** — price the Accommodation line from the stays above ${nights}, Activities from what the roster actually does, and Flights from the flight research and the traveler's flight budget. Every line's range and the total are PER PERSON: what one traveler pays${travelersLabel === "Not specified" || travelersLabel === "Solo traveler" ? "" : ` (${travelersLabel})`}, with shared costs such as rooms, rental cars and private guides split evenly across everyone going. The page labels them per person and works out the total for the whole party itself, so never give group totals in the ranges. Every amount is in US dollars, written "$1,234": convert local prices (C$, €, £, ¥ and the like) to US dollars and never mix two currencies. The total is one range that adds up every line, flights included, never "X plus Y flights".${stayBudgetSet && (noFlight || flightBudgetSet) ? "" : ` ${NO_BUDGET_RULE}`}`;
@@ -2180,6 +2233,39 @@ Put this in the \`emit_trip_details\` tool call. Do not write it out as text.`;
     // The plan decides where the traveler sleeps; this writes the hotel and
     // rental options for those bases. Off the plan's critical path: it runs
     // alongside the review and the day writers.
+    const buildRouteInstruction = (plan: { dayPlan?: unknown[]; stays?: unknown }, problems: string[], fixedDays: number[]) => `${userPrompt}
+
+## THIS CALL: CHECK THE ROUTE
+
+This trip is planned, one entry per day, and nothing has been written from it yet. Decide whether it can really be done in this order, the way someone who has guided this route for years would, and change only what has to change. Do not write days, hotels or anything else.
+
+<day_roster>
+${JSON.stringify((plan.dayPlan ?? []).map((d, i) => {
+      const { dining: _dining, ...day } = d as Record<string, unknown>;
+      return { ...day, dayNumber: i + 1, date: calendar[i]?.label };
+    }))}
+</day_roster>
+
+<stays>
+${JSON.stringify(plan.stays ?? [])}
+</stays>
+${problems.length ? `
+**These problems were measured on the plan. Fix the cause if the route allows it** (the advice in them is for when it does not):
+${problems.map(p => `- ${p}`).join("\n")}
+` : ""}
+Look for:
+1. **Altitude** — the altitude rule in the guidelines. First check the altitudes themselves: a day that sleeps or goes above 2,000 m and does not say so is a mistake to correct. The usual repairs are swapping two bases so the lower comes first, spending the arrival night in a lower town nearby, or moving the highest outing later.
+2. **Backtracking** — an area visited twice when once would do, or legs in an order that adds hours. Going back through a hub city because the flights, trains or roads to the next region run through it is right: never remove that stop unless a direct way really exists.
+3. **Timing** — something that does not run at the hour, on the weekday or in the season the day needs it: a boat that only goes out in the morning after a four-hour drive, a site closed that day, a connection that cannot be made.
+4. **The way home** — the night before a long flight home spent where a delay would miss it, when the plan could easily avoid that.
+
+If none of these is a real problem, answer {"verdict": "ok"}: that is the normal outcome. Never change a route for taste.
+
+Otherwise answer {"verdict": "change", ...} with the smallest change that fixes it:
+- "order": every current day number once, in the new order, when days move. Days 1 and ${plan.dayPlan?.length ?? 0} stay where they are${fixedDays.length ? `, and so ${fixedDays.length > 1 ? "do days" : "does day"} ${fixedDays.join(", ")}, which hold${fixedDays.length > 1 ? "" : "s"} a fixed event and cannot be changed at all` : ""}. The number of days and the airports the trip starts and ends at cannot change.
+- "days": the days whose content changes, by their NEW dayNumber, with only the fields that change. Moving a day changes how the traveler reaches it and the day after it: rewrite the transitNote (and the title or anchors, if they mention the old journey) of every day whose previous day is now a different one. When a day's location changes, give its title, area, anchors, sleepAltitudeM and highestPointM too (0 when low), and sleepsAt when the night moves.
+- Keep everything the traveler asked for, and any order they asked for. Every new anchor comes from the research. The titles and notes are read by the traveler: write about the trip, never about the change.`;
+
     const buildStaysInstruction = (plan: { roster: unknown; stays: unknown; only?: { index: number; base: unknown } }) => `${userPrompt}
 
 ## THIS CALL: PLACES TO STAY — PASS 1C
@@ -2360,6 +2446,10 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
       // about the change goes to stayNotes, which ends up in
       // summary.assumptions (the summary is written by another pass).
       const stayNotes: string[] = [];
+      // The plan being written. The hotels and details start on the plan as it
+      // came; when the route pass then changes it, they start again on the new
+      // one and whatever the first run still returns is ignored.
+      let activePlan: Skeleton | null = null;
       const checkStays = async (current: Skeleton): Promise<Set<string>> => {
         const { accommodation, changes } = await checkStaySafety({
           accommodation: current.accommodation, // set by runStays
@@ -2374,7 +2464,8 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
           costs,
           timePhase,
         });
-        if (changes.length === 0) return new Set();
+        // The route changed while this ran: these are hotels for the old one.
+        if (changes.length === 0 || current !== activePlan) return new Set();
         current.accommodation = accommodation;
         stayNotes.push(...describeChanges(changes));
         return new Set(changes.map(c => c.removed.trim().toLowerCase()));
@@ -2493,6 +2584,8 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
             ? current.accommodation : plan.stays;
           const start = Date.now();
           const label = `trip_details_${part}`;
+          // Started on a route that has since changed: nothing reads this.
+          if (current !== activePlan) return null;
           return callAnthropicJson({
             apiKey: ANTHROPIC_API_KEY,
             system: systemBlocks,
@@ -2718,26 +2811,46 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
           }
         }
 
-        // Pass 1b starts now, on the plan as written, and runs alongside
-        // everything below. It is only awaited when the tail is emitted.
+        // Can the trip be done in this order? (See _shared/routeChecks.ts.)
+        const routeProblems = checkRoute((skeleton.dayPlan ?? []) as RouteDay[]);
+        if (routeProblems.length) console.log("[route] problems: " + JSON.stringify(routeProblems.map(p => p.finding)));
+
+        // Pass 1b runs alongside everything below, and is only awaited when the
+        // tail is emitted. It starts on the plan as written, unless the route
+        // is known to need work: then it waits for the route pass, rather than
+        // choosing hotels for nights that are about to move.
         const skeletonDays = Array.isArray(skeleton.days) ? skeleton.days : [];
-        const planForDetails = (skeleton.dayPlan?.length ?? 0) > 0 ? skeleton.dayPlan! : skeletonDays.map((d, i) => {
-          const day = (d ?? {}) as Record<string, unknown>;
-          return { dayNumber: i + 1, title: day.title, location: day.location, transitNote: day.transitNote };
-        });
-        const staysWritten = writeStays(skeleton, planForDetails);
-        const staysPromise = runStays(skeleton, staysWritten);
-        startFares(skeleton, planForDetails.length);
-        const detailsPromises = runDetails({
-          roster: planForDetails,
-          stays: skeleton.stays,
-          dayCount: planForDetails.length,
-          notes: planNotesOf(skeleton),
-        }, staysWritten, skeleton);
+        const startDetails = (current: Skeleton) => {
+          activePlan = current;
+          stayNotes.length = 0;
+          removedStayNames.clear();
+          const note = altitudeNote((current.dayPlan ?? []) as RouteDay[]);
+          // First, so it is never the note that is cut (see planNotesOf).
+          if (note) current.notes = [note, ...planNotesOf(current)];
+          const planForDetails = (current.dayPlan?.length ?? 0) > 0 ? current.dayPlan! : skeletonDays.map((d, i) => {
+            const day = (d ?? {}) as Record<string, unknown>;
+            return { dayNumber: i + 1, title: day.title, location: day.location, transitNote: day.transitNote };
+          });
+          const staysWritten = writeStays(current, planForDetails);
+          return {
+            staysPromise: runStays(current, staysWritten),
+            detailsPromises: runDetails({
+              roster: planForDetails,
+              stays: current.stays,
+              dayCount: planForDetails.length,
+              notes: planNotesOf(current),
+            }, staysWritten, current),
+          };
+        };
+        // The fares need only the airports and the trip's length, which the
+        // route pass cannot change.
+        startFares(skeleton, skeleton.dayPlan?.length || skeletonDays.length);
+        let details = routeProblems.length ? null : startDetails(skeleton);
 
         // The plan pass wrote the finished days rather than a roster. Emit them
         // and stop — there is nothing left for pass 2 to do.
         if ((skeleton.dayPlan?.length ?? 0) === 0 && skeletonDays.length > 0) {
+          const { staysPromise, detailsPromises } = details ??= startDetails(skeleton);
           const removedStays = (await settleBy(staysPromise, t0 + FINISH_BY_MS)).ok ? removedStayNames : new Set<string>();
           if (removedStays.size > 0) {
             for (const day of skeletonDays as { periods?: { dining?: { name?: unknown }[] }[] }[]) {
@@ -2826,7 +2939,9 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
         // the revision in flight. Findings go to the day writers instead —
         // they choose each day's activities, so "day 1 is too packed after a
         // train journey" is theirs to act on, and routing it there costs no
-        // wall clock at all rather than a second plan.
+        // wall clock at all rather than a second plan. What a day's writer
+        // cannot fix, the order of the days and where each night is, goes to
+        // the route pass beside this one, which answers with the changes only.
         //
         // Haiku, because noticing a problem is recognition rather than
         // authorship. Fails open at every step: any error, any unparseable
@@ -2886,7 +3001,7 @@ ${commitments.length ? 7 : 6}. ${reviewLevelCheck}` : ""}
 
 Report **at most the three most significant** problems, worst first. Each must name its day number and the concrete fix, in ONE sentence of AT MOST 250 characters — anything longer is cut off mid-word before the writer sees it, so edit yourself down rather than being truncated. A plan with nothing wrong is a normal outcome — say so rather than filling the quota.
 
-Every finding will be handed to the writer of that specific day, who chooses that day's activities, their emphasis, and how full the day is — and nothing else. The day's location, title, and restaurants are already fixed and cannot be moved by anyone downstream of you. So "arrive somewhere else", "go to a different town", or "swap this restaurant" are wasted findings that will be ignored; "within Varenna, skip the lakefront promenade and take the chestnut-forest trail above the town instead" is one the writer can act on. Phrase every fix as what to do differently WITHIN where the day already is.
+Every finding will be handed to the writer of that specific day, who chooses that day's activities, their emphasis, and how full the day is — and nothing else. The order of the days and where each night is spent are being checked by someone else, and the day's location, title, and restaurants cannot be moved by anyone downstream of you. So "arrive somewhere else", "go to a different town", or "swap this restaurant" are wasted findings that will be ignored; "within Varenna, skip the lakefront promenade and take the chestnut-forest trail above the town instead" is one the writer can act on. Phrase every fix as what to do differently WITHIN where the day already is.
 
 Respond with ONLY JSON:
 {"verdict": "ok", "findings": []}
@@ -2952,10 +3067,74 @@ or
           }
         };
 
+        // The route pass. Resolves to the repaired route, or null when the
+        // plan stands: nothing to change, no time, or a fix the checks turn
+        // down. Never rejects.
+        const fixRoute = async (current: Skeleton, problems: string[]) => {
+          const days = (current.dayPlan ?? []) as RouteDay[];
+          if (days.length < 3) return null;
+          if (since(t0) > ROUTE_START_CUTOFF_MS) {
+            console.warn(`[route] skipped, ${Math.round(since(t0) / 1000)}s elapsed; ${problems.length} problem(s) go to the day writers`);
+            return null;
+          }
+          const fixedDays = [...placeCommitments(commitments, calendar).byDay.keys()].filter(d => d <= days.length);
+          const call = callAnthropicJson({
+            apiKey: ANTHROPIC_API_KEY,
+            system: systemBlocks,
+            userContent: [...researchBlocks, { type: "text", text: buildRouteInstruction(current, problems, fixedDays) }],
+            toolName: ROUTE_TOOL.name,
+            maxTokens: 2500,
+            label: "route_fix",
+          }).then(result => {
+            costs.addAnthropic("route_fix", result.model, result.usage);
+            return result.data;
+          });
+          const answer = await settleBy(call, Math.min(Date.now() + ROUTE_MAX_WAIT_MS, t0 + ROUTE_ANSWER_BY_MS));
+          if (!answer.ok) {
+            console.error(`[route] ${answer.timedOut ? "not back in time" : "failed"}; keeping the plan's route`);
+            return null;
+          }
+          if (answer.value.verdict !== "change") {
+            console.log("[route] the plan's route stands");
+            return null;
+          }
+          const fixed = applyRouteFix(days, Array.isArray(current.stays) ? current.stays as PlanStay[] : [], answer.value, fixedDays);
+          if ("rejected" in fixed) {
+            console.warn(`[route] fix turned down: ${fixed.rejected}`);
+            return null;
+          }
+          console.log(`[route] changed: order ${fixed.order.join(",")}, rewrote ${[...fixed.patched].join(",") || "none"}; ` +
+            `problems ${problems.length} → ${checkRoute(fixed.days).length}; stays ${fixed.stays.map(st => `${st.location}:${st.nights}`).join(", ")}`);
+          return fixed;
+        };
+
         // The hotels and their safety check run alongside the review and the
-        // day writers (runStays); only the review gates the days.
-        const planFindings = [...anchorFindings, ...await reviewPlan(skeleton)];
+        // day writers (runStays); only the review and the route gate the days.
+        const routeStart = Date.now();
+        const [reviewFindings, fixedRoute] = await Promise.all([
+          reviewPlan(skeleton),
+          fixRoute(skeleton, routeProblems.map(p => p.finding)),
+        ]);
         void beacon("review_done");
+        let planFindings = [...anchorFindings, ...reviewFindings];
+        if (fixedRoute) {
+          planFindings = renumberDays(planFindings, fixedRoute);
+          // A new object, so the first run's hotels land on the old plan.
+          skeleton = {
+            ...skeleton,
+            dayPlan: fixedRoute.days as DayPlanEntry[],
+            stays: fixedRoute.stays,
+            notes: renumberDays(planNotesOf(skeleton).filter(n => n !== altitudeNote((skeleton!.dayPlan ?? []) as RouteDay[])), fixedRoute),
+            accommodation: undefined,
+          };
+          planFindings.push(...dedupeAnchors(skeleton.dayPlan!, commitmentKeeper(commitments, calendar)));
+          details = null;
+          timings.route_fix = Date.now() - routeStart;
+          void beacon("route_changed");
+        }
+        // What the route pass could not fix, each day's writer softens.
+        planFindings.push(...checkRoute((skeleton.dayPlan ?? []) as RouteDay[]).map(p => p.finding));
+        const { staysPromise, detailsPromises } = details ?? startDetails(skeleton);
 
         const dayPlan = skeleton.dayPlan ?? [];
         dayCount = dayPlan.length;
@@ -2972,6 +3151,8 @@ or
             ? entry.anchors.filter((a): a is string => typeof a === "string" && a.trim().length > 0).slice(0, 6)
             : undefined,
           transitNote: typeof entry.transitNote === "string" ? entry.transitNote : undefined,
+          sleepAltitudeM: (entry as RouteDay).sleepAltitudeM,
+          highestPointM: (entry as RouteDay).highestPointM,
           dining: entry.dining && typeof entry.dining === "object" ? entry.dining : {},
         }));
 
