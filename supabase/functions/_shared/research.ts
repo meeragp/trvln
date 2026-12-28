@@ -10,6 +10,7 @@
 // research-trip), generate-itinerary runs the whole pipeline itself through
 // these same functions, so both paths build the research from one definition.
 
+import { eventPlaceRule, withEventPlace } from "./eventPlace.ts";
 import type { CostTracker } from "./costs.ts";
 import type { TripContext, TripPreferences } from "./tripPreferences.ts";
 import { activityLevelClause } from "./activityLevel.ts";
@@ -469,8 +470,9 @@ export async function readTrip(args: {
   preferences: TripPreferences;
   trip: TripContext;
   themeName?: string;
-  // The destination this itinerary's theme was written for, when the traveler
-  // named none. Used as given: the theme's name and tagline describe it, so
+  // The destination this itinerary's theme was written for: the traveler named
+  // none, or asked for this option to go somewhere else, so it outranks the
+  // places the trip names. Used as given: the theme's name and tagline describe it, so
   // resolving afresh could land somewhere the title contradicts.
   themeDestination?: string[];
   anthropicKey: string;
@@ -611,18 +613,21 @@ No explanation. Just the JSON object.`;
     // When no explicit city is given, ask Claude Haiku to pick the best
     // match before Perplexity runs, so all research is destination-specific.
     // ============================================
-    let resolvedCities: string[] = [...(cities ?? [])];
+    const eventPlace = args.preferences.eventPlace;
+    let resolvedCities: string[] = withEventPlace([...(cities ?? [])], eventPlace);
     let destinationWasResolved = false;
 
     // A theme's destination was AI-picked too: one in an advisory country
     // (from an old client, or one that slipped past suggest-themes) is
-    // dropped, and the destination is resolved afresh below.
+    // dropped, and the destination is resolved afresh below. On a trip that
+    // names its places, the option goes elsewhere because the traveler asked,
+    // and suggest-themes has already refused what they didn't.
     let themeDestination = (args.themeDestination ?? []).filter(d => d.trim());
-    if (advisoryCountries(themeDestination).length > 0) {
+    if (resolvedCities.length === 0 && advisoryCountries(themeDestination).length > 0) {
       console.warn("[advisory] ignoring theme destination under a do-not-travel advisory:", themeDestination);
       themeDestination = [];
     }
-    if (resolvedCities.length === 0 && themeDestination.length > 0) {
+    if (themeDestination.length > 0) {
       resolvedCities = themeDestination;
       destinationWasResolved = true;
       console.log("Using the theme's destination:", resolvedCities);
@@ -650,7 +655,9 @@ ${themeVariant?.name ? `This itinerary's theme is "${themeVariant.name}". The de
 - Travel timing: ${dateContext}
 - Duration: ${durationContext}
 
-${ADVISORY_RULE}
+${eventPlace ? `${eventPlaceRule(eventPlace)} Answer with where the free days go; ${eventPlace} is added for you.
+
+` : ""}${ADVISORY_RULE}
 
 Respond with ONLY a JSON array of 1-2 destination strings. Examples:
 ["Lisbon, Portugal"]
@@ -704,7 +711,7 @@ You already suggested ${refused.join(" and ")}, which is under a government do-n
             refused = [...refused, ...blocked];
           }
           if (allowed.length > 0) {
-            resolvedCities = allowed;
+            resolvedCities = withEventPlace(allowed, eventPlace);
             destinationWasResolved = true;
             console.log("Resolved destinations:", resolvedCities);
           }

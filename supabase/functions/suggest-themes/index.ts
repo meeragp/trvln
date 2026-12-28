@@ -7,7 +7,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { callGeminiWithFallback, fetchGeminiChat, GEMINI_FAST, GEMINI_GENERAL } from "../_shared/gemini.ts";
 import { type DestinationRow, waitForResolvedDestination } from "../_shared/research.ts";
-import { destinationInstructions, finalizeThemes, moreInstructions, passedOnSection, responseFormat, shapeInstructions, type Theme } from "../_shared/themes.ts";
+import { destinationInstructions, elsewhereInstructions, finalizeThemes, moreInstructions, passedOnSection, responseFormat, shapeInstructions, type Theme } from "../_shared/themes.ts";
 import { advisoryCountries } from "../_shared/travelAdvisory.ts";
 import { locatePlace } from "../_shared/geocode.ts";
 import { distanceFrom, farthestAllowed, flightReach, type Placed, placeQueries, reachLine, tooFarNote } from "../_shared/flightReach.ts";
@@ -40,6 +40,8 @@ const PreferencesSchema = z.object({
     name: z.string().max(200).optional(),
   })).max(10).default([]),
   cities: z.array(z.string().max(100)).max(20).default([]),
+  // An event's place, when the rest of the trip is open (_shared/eventPlace.ts)
+  eventPlace: z.string().max(100).optional(),
   budgetAccommodation: z.number().min(0).max(100).default(50),
   budgetFlight: z.number().min(0).max(100).default(50),
   // false when the traveler never gave that budget (see _shared/tripPreferences.ts)
@@ -147,6 +149,7 @@ serve(async (req) => {
     const {
       media,
       cities,
+      eventPlace,
       budgetAccommodation,
       budgetFlight,
       dateFlexibility,
@@ -191,7 +194,9 @@ serve(async (req) => {
     // theirs to choose. Lookups start now, while the model writes.
     // A party flying in from several places is measured from none of them: the
     // place that suits them all can be far from any one airport.
-    const oneOrigin = origins.length <= 1;
+    // Nor is one going to an event: how far they travel is settled by where it
+    // is, and the rest of the trip should be near that, not near home.
+    const oneOrigin = origins.length <= 1 && !eventPlace;
     const reach = pickDestinations && oneOrigin ? flightReach(preferences) : null;
     const PLACES_KEY = Deno.env.get("GOOGLE_PLACES_API_KEY")?.trim();
     const measuring = pickDestinations && oneOrigin && !!PLACES_KEY && !noFlight && !!departureCity.trim();
@@ -261,7 +266,7 @@ serve(async (req) => {
     // Build context for theme suggestion with ALL user inputs
     const context = `
 ## INSPIRATION (Must-visit destinations)
-Destinations: ${cities?.length > 0 ? cities.join(", ") : "Not specified - suggest destinations"}
+Destinations: ${cities?.length > 0 ? cities.join(", ") : "Not specified - suggest destinations"}${eventPlace ? `\nEvent they must be at: in ${eventPlace} (see the notes)` : ""}
 Media/screenshots uploaded: ${media?.length > 0 ? `${media.length} inspiration images/videos` : "None"}
 
 ## LOGISTICS
@@ -287,6 +292,12 @@ ${passedOnSection(passedOptions)}
 `.trim();
 
     const count = more?.count ?? 3;
+    // What they said about the new option itself. On a trip that names its
+    // places, this can still send the option somewhere else.
+    const theirWords = more
+      ? [more.ask.trim(), more.swap ? passedOptions[passedOptions.length - 1]?.reason?.trim() ?? "" : ""].filter(Boolean)
+      : [];
+    const elsewhere = !pickDestinations && theirWords.length > 0 ? cities : undefined;
     const intro = more
       ? `You are a travel expert. The traveler is choosing between itinerary themes for this trip. Based on their inputs, suggest ${count === 1 ? "1 NEW itinerary theme" : `${count} NEW, DISTINCT itinerary themes`} that would appeal to them.`
       : `You are a travel expert. Based on the traveler's inputs, suggest 3 DISTINCT itinerary themes that would appeal to them.`;
@@ -309,9 +320,10 @@ Example tagline: "Water, walls, and waterfront villages — the classic Boka Bay
 The themes should feel tailored to THIS specific traveler, not generic.${passedOptions.length > 0 && !more ? `
 Never suggest an option they already passed on (see OPTIONS THEY ALREADY PASSED ON), nor one that the reason they gave would rule out just the same.` : ""}
 ${more ? moreInstructions(count, more.current, passedOptions, more.ask.trim()) : ""}
-${destinationInstructions(pickDestinations, chosenDestination, count)}
+${destinationInstructions(pickDestinations, chosenDestination, count, eventPlace)}
 ${shapeInstructions(pickDestinations, count)}
-${responseFormat(pickDestinations, count)}`;
+${elsewhere ? elsewhereInstructions(elsewhere) : ""}
+${responseFormat(pickDestinations, count, !!elsewhere)}`;
 
     const costs = new CostTracker();
     // One ask of the model, parsed. A Response is an error to return as is.
@@ -366,7 +378,11 @@ ${responseFormat(pickDestinations, count)}`;
       }
     };
 
-    const blockedIn = (themes: Theme[]) => advisoryCountries(themes.flatMap(t => t.destination ?? []));
+    // A country they asked for by name is theirs to choose, as one named for
+    // the trip is. Only on a trip with named places: elsewhere the app picks.
+    const askedFor = new Set(elsewhere ? advisoryCountries([...theirWords, ...elsewhere]) : []);
+    const blockedIn = (themes: Theme[]) =>
+      advisoryCountries(themes.flatMap(t => t.destination ?? [])).filter(c => !askedFor.has(c));
 
     // The farthest a new destination may be: the reach, and for more options
     // also no farther than what they've seen (see farthestAllowed).
@@ -395,7 +411,7 @@ ${responseFormat(pickDestinations, count)}`;
 
     // Exactly 3 themes with every field, falling back to generic ones; more
     // options get no fallback (see finalizeThemes).
-    const shape = { pickDestinations, chosen: chosenDestination, count, ...(more ? { taken: new Set(more.taken) } : {}) };
+    const shape = { pickDestinations, chosen: chosenDestination, count, ...(more ? { taken: new Set(more.taken) } : {}), elsewhere, eventPlace };
     const first = await askForThemes("");
     if (first instanceof Response) return first;
     let validThemes = finalizeThemes(first, shape);

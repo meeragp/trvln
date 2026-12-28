@@ -3,6 +3,8 @@ import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { callGeminiWithFallback, fetchGeminiChat, GEMINI_FAST, GEMINI_GENERAL } from "../_shared/gemini.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { sanitizeVibe, VIBE_OPTIONS } from "../_shared/vibe.ts";
+import { splitEventPlace } from "../_shared/eventPlace.ts";
+import { advisoryCountries } from "../_shared/travelAdvisory.ts";
 import { LOGISTICS_PROMPT_SHAPE, resolveToday, sanitizeLogistics } from "../_shared/logistics.ts";
 
 // Reads what the traveler typed on the Inspiration step (and the captions of
@@ -32,7 +34,7 @@ const RequestSchema = z.object({
   today: z.string().max(10).optional(),
 });
 
-const empty = { places: [], vibe: null, logistics: null };
+const empty = { places: [], eventPlace: null, vibe: null, logistics: null };
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
@@ -66,6 +68,7 @@ Only fill a field the text states or clearly implies. The vibe fields, "guidedPr
 Return a JSON object with exactly this structure:
 {
   "places": ["<each destination they want to visit, as specific as they named it, e.g. \\"Lisbon, Portugal\\" or \\"Japan\\">"],
+  "eventPlace": "<where an event they are attending is, only when where the rest of the trip goes is left open; else null>",
   "logistics": ${LOGISTICS_PROMPT_SHAPE},
   "vibe": {
     "summary": "<at most 10 words, lower case, the trip they describe, e.g. \\"warm beach week, seafood and slow mornings\\">",
@@ -79,6 +82,7 @@ Return a JSON object with exactly this structure:
 
 Rules:
 - "places" never includes where they leave from, places they want to avoid, or vague regions like "somewhere warm".
+- "eventPlace": an event (a wedding, a conference, a race) fixes where they must be on its dates, not where the rest of the trip goes. When they ask for a trip before, after or around an event and don't say where, its place goes here and NOT in "places": "suggest a trip before a wedding in La Paz, Bolivia" is places [] and eventPlace "La Paz, Bolivia". When the trip itself is to the event's place, it goes in "places" and eventPlace is null: "going to Whistler for a wedding", "a week in Lisbon around a conference there", "what to do in La Paz before a wedding".
 - "month" resolves relative timing against today: "next month" becomes the month name, "this winter" a month range. Use startDate and endDate only for specific days.
 - "duration": "a week" is "1-week", "a weekend" or "Friday to Sunday" is "weekend", "a long weekend" is "long-weekend", "10 days" is 10.
 - Tiers are per person. "stayTier" is the stay's cost per person per night: "budget" under $50, "moderate" $50–100, "comfortable" $100–200, "luxury" over $200. "flightTier" is a round-trip fare per person: "budget" under $300, "moderate" $300–600, "comfortable" $600–1,000, "luxury" over $1,000. Words count too: backpacking, hostels, a shoestring or "as cheap as possible" is "budget"; "affordable", "cheap", "on a budget", "not too expensive", "reasonable" or "good value" is "moderate", since most travelers who say that still want ordinary hotels and flights; splurging, five-star or first class is "luxury". A total like "$1,500 all in for a week" sets the tiers only when the split per person is obvious; a group's total is divided by its head count.
@@ -123,7 +127,7 @@ Rules:
     }
 
     return json({
-      places: readPlaces(parsed.places),
+      ...splitEventPlace(readPlaces(parsed.places), parsed.eventPlace, (p) => advisoryCountries([p]).length > 0),
       vibe: sanitizeVibe(parsed.vibe),
       logistics: sanitizeLogistics(parsed.logistics, today),
     });

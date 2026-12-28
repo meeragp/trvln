@@ -139,7 +139,7 @@ export function calendarBlock(calendar: CalendarDay[], commitments: Commitment[]
       lines.push(`- ${describe(c)}: ${c.dates.map(dayLabel).join(", ")}`);
     }
     lines.push(
-      "Every fixed event goes on the day whose date it falls on — every one of its days, if it spans several — named as that day's first anchor and reflected in the day's title. Nothing is moved, merged into another day, or dropped. Plan the rest of an event day around it: lighter, close to where it happens, nothing that leaves the traveler tired, sunburnt or late (no long hike or big outing before a wedding). A meal that is part of an event is already taken care of — leave that dining period empty. The free days before and after are where the trip's own highlights go.",
+      "Every fixed event goes on the day whose date it falls on — every one of its days, if it spans several — named as that day's first anchor and reflected in the day's title. Nothing is moved, merged into another day, or dropped. Plan the rest of an event day around it: lighter, close to where it happens, nothing that leaves the traveler tired, sunburnt or late (no long hike or big outing before a wedding). A meal that is part of an event is already taken care of — leave that dining period empty. The free days before and after are where the trip's own highlights go. When those days are spent somewhere else, even in another country, plan the journey to the event so the traveler arrives no later than the day before it, and flies home from wherever the trip ends.",
     );
   }
   if (outside.length && calendar.length) {

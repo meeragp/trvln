@@ -463,3 +463,27 @@ Deno.test("a party flying in from several places asks about flights from each", 
   const one = buildQuerySpecs({ preferences, trip, reading }).find(s => s.key === "flights");
   assert(one?.query.startsWith("Flights from Boston to"));
 });
+
+Deno.test("an option's own destination outranks the places the trip names", async () => {
+  const fake = fakeResolver([["Lisbon, Portugal"]]);
+  try {
+    const result = await readTrip({
+      preferences: { ...preferences, cities: ["La Paz, Bolivia"] }, trip, themeDestination: ["Cusco, Peru"],
+      anthropicKey: "test", costs: new CostTracker(), timePhase: passThrough,
+    });
+    assertEquals(result.resolvedCities, ["Cusco, Peru"]);
+    assertEquals(fake.prompts.length, 0);
+  } finally { fake.restore(); }
+});
+
+Deno.test("a trip around an event resolves its free days, then ends at the event", async () => {
+  const fake = fakeResolver([["Cusco, Peru"]]);
+  try {
+    const result = await readTrip({
+      preferences: { ...preferences, cities: [], eventPlace: "La Paz, Bolivia" }, trip,
+      anthropicKey: "test", costs: new CostTracker(), timePhase: passThrough,
+    });
+    assertEquals(result.resolvedCities, ["Cusco, Peru", "La Paz, Bolivia"]);
+    assert(fake.prompts[0].includes("not the destination"));
+  } finally { fake.restore(); }
+});

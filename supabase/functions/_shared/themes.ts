@@ -7,6 +7,7 @@
 // the itinerary generated up front keeps reusing that research; the other two
 // are researched for their own destinations when opened.
 
+import { eventPlaceRule, withEventPlace } from "./eventPlace.ts";
 import { sameDestination } from "./research.ts";
 import { ADVISORY_RULE } from "./travelAdvisory.ts";
 
@@ -20,7 +21,8 @@ export type Theme = {
   // the traveler named a destination, so the options share a place and have
   // to differ in something else.
   shape?: string;
-  // Only when the traveler named no destination.
+  // When the traveler named no destination, or asked for this option to go
+  // somewhere other than the places the trip names (see elsewhereInstructions).
   destination?: string[];
   // Set where research-trip resolved, so it can use the batch's research.
   sharesResearch?: boolean;
@@ -32,13 +34,13 @@ export const FALLBACK_THEMES: Omit<Theme, "destination" | "sharesResearch">[] = 
   { id: "local_flavors", name: "Local Food & Vibes", emoji: "🍜", tagline: "Markets, family kitchens, and the best local tables, one bite at a time." },
 ];
 
-const parseDestination = (value: unknown): string[] | undefined => {
+const parseDestination = (value: unknown, max = 2): string[] | undefined => {
   const list = typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
   const clean = list
     .filter((d): d is string => typeof d === "string")
     .map(d => d.trim().slice(0, 200))
     .filter(Boolean)
-    .slice(0, 2);
+    .slice(0, max);
   return clean.length > 0 ? clean : undefined;
 };
 
@@ -93,7 +95,7 @@ Always answer with exactly ${count === 1 ? "one theme" : `${count} themes`}, nev
 
 // The prompt section asking for a destination per theme. Empty when the
 // traveler named their own.
-export function destinationInstructions(pickDestinations: boolean, chosen: string[] | null, count = 3): string {
+export function destinationInstructions(pickDestinations: boolean, chosen: string[] | null, count = 3, eventPlace?: string): string {
   if (!pickDestinations) return "";
   const placement = chosen
     ? `Theme 1 MUST be set in ${chosen.join(", ")} — that destination is already chosen and being researched; use exactly that string for its "destination". Themes 2 and 3 must each be set in a different destination that suits this traveler just as well: different from theme 1 and from each other.`
@@ -102,7 +104,9 @@ export function destinationInstructions(pickDestinations: boolean, chosen: strin
       : `Each of the ${count} themes must be set in a different destination that suits this traveler.`;
   return `
 DESTINATIONS: The traveler named no destination, so each theme is a separate trip to a separate place. ${placement}
-- Every destination must fit the traveler's logistics: their departure city and flight budget, the trip length, and the season they travel in.
+${eventPlace ? `- ${eventPlaceRule(eventPlace)} "destination" is where the free days go; ${eventPlace} is added for you, so being there for the event does not count as a theme's destination.
+- ${count === 1 ? `If the options they have already cover the country of ${eventPlace}, set this one in another country.` : `At most one of the themes may spend its free days in the same country as ${eventPlace}. Set the others in other countries nearby or on the way.`}
+` : ""}- Every destination must fit the traveler's logistics: their departure city and flight budget, the trip length, and the season they travel in.
 - ${ADVISORY_RULE}
 - A theme's name and tagline describe its own destination only — never another theme's.
 - Name each destination concretely, the way the trip moves. A trip based in one place is a city: "Chiang Mai, Thailand". A trip that moves through an area (a trek, a road trip, island hopping) is the region plus the anchor towns that bound it: "Torres del Paine, Chile (Puerto Natales to Refugio Grey)". Never a continent or a vague area.
@@ -128,11 +132,25 @@ Give each theme a "shape": one plain sentence, at most 30 words, naming the actu
 `;
 }
 
-export function responseFormat(pickDestinations: boolean, count = 3): string {
+// The trip names its places, but one option can still go elsewhere when the
+// traveler asks it to ("Peru and Machu Picchu instead", on a Bolivia trip).
+// The theme has to say so in "destination": a title alone left the planner
+// writing a Bolivia itinerary under a Machu Picchu name. Comes after
+// shapeInstructions, whose "every theme is the same place" it overrides.
+export function elsewhereInstructions(named: string[]): string {
+  return `
+WHERE THE NEW OPTION GOES: The trip was set up for ${named.join(", ")}. Read what they asked for in the new option, or why they passed on the last one:
+- If it asks for a place outside ${named.join(", ")}, that wins over the places named for the trip, and over any rule above that every theme is a trip to the same place. Set the option there, and give it a "destination" field: an array of 1-3 strings listing every place this option goes, each a concrete city, or a region with its anchor towns ("Sacred Valley, Peru (Cusco to Machu Picchu)"). Asked to go there instead, list only the new place; asked to add it, list the trip's own places as well. When their notes say they are attending an event somewhere, list the event's place last.
+- Otherwise the option stays in ${named.join(", ")}: leave "destination" out.
+- The name, tagline and shape describe only where the option goes. Never name a place in them that is neither in "destination" nor within ${named.join(", ")}.
+`;
+}
+
+export function responseFormat(pickDestinations: boolean, count = 3, canGoElsewhere = false): string {
   const objects = count === 1 ? "1 object" : `${count} objects`;
   return pickDestinations
     ? `Respond with ONLY a JSON array of ${objects}, each with "id" (snake_case), "name", "emoji", "tagline", and "destination" (an array of 1-2 destination strings) fields. No other text.`
-    : `Respond with ONLY a JSON array of ${objects}, each with "id" (snake_case), "name", "emoji", "tagline", and "shape" fields. No other text.`;
+    : `Respond with ONLY a JSON array of ${objects}, each with "id" (snake_case), "name", "emoji", "tagline", and "shape" fields${canGoElsewhere ? `, plus "destination" (an array of strings) only when it goes outside the places named for the trip` : ""}. No other text.`;
 }
 
 // A theme id not already used by an option on screen: the client keys each
@@ -161,7 +179,11 @@ function themeName(name: unknown, emoji: unknown, i: number): string {
 // better, and the caller says it couldn't find one.
 export function finalizeThemes(
   raw: unknown[] | null,
-  opts: { pickDestinations: boolean; chosen: string[] | null; count?: number; taken?: Set<string> },
+  opts: { pickDestinations: boolean; chosen: string[] | null; count?: number; taken?: Set<string>;
+    // The places the trip names, when this option may go somewhere else.
+    elsewhere?: string[];
+    // An event the trip has to get to (see eventPlace.ts).
+    eventPlace?: string },
 ): Theme[] {
   const count = opts.count ?? 3;
   const taken = new Set(opts.taken ?? []);
@@ -180,14 +202,20 @@ export function finalizeThemes(
     };
     if (!opts.pickDestinations) {
       const shape = typeof t.shape === "string" ? t.shape.trim().slice(0, 400) : "";
-      return shape ? { ...theme, shape } : theme;
+      if (shape) theme.shape = shape;
+      const destination = opts.elsewhere ? parseDestination(t.destination, 3) : undefined;
+      // Its own destination only when it differs: without one it goes where
+      // the trip does.
+      if (destination && !sameDestination(destination, opts.elsewhere!)) theme.destination = destination;
+      return theme;
     }
 
     const { chosen } = opts;
     // The generic fallbacks fit anywhere, so they all stay where the research is.
-    const destination = chosen && (i === 0 || !parsed) ? chosen : parseDestination(t.destination);
-    if (destination) theme.destination = destination;
-    if (destination && chosen && sameDestination(destination, chosen)) {
+    const destination = chosen && (i === 0 || !parsed) ? chosen
+      : withEventPlace(parseDestination(t.destination) ?? [], opts.eventPlace);
+    if (destination.length > 0) theme.destination = destination;
+    if (chosen && sameDestination(destination, chosen)) {
       theme.destination = chosen;
       theme.sharesResearch = true;
     }

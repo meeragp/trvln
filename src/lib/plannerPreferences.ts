@@ -30,3 +30,11 @@ export function plannerPreferences<T extends Shapeable>(prefs: T): T {
   const { extraNotes: _omit, ...rest } = prefs;
   return { ...rest, additionalNotes, extraDepartures } as T;
 }
+
+/** The preferences as one option sees them. An option set in its own place is
+ *  about that place, so editing it or swapping a stop never pulls it back to
+ *  the places the trip as a whole names. */
+export function forOption<T extends { cities: string[] }>(prefs: T, option?: { destination?: string[] } | null): T {
+  // 100 characters is what the planner functions take for a city.
+  return option?.destination?.length ? { ...prefs, cities: option.destination.map(d => d.slice(0, 100)) } : prefs;
+}
