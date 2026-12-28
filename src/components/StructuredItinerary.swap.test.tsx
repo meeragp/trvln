@@ -1,12 +1,20 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { useState, type ComponentProps } from "react";
 import { StructuredItinerary } from "./StructuredItinerary";
+import { swapStop } from "@/lib/planSync";
 import { makeItinerary } from "@/test/fixtures/itinerary";
 
 vi.mock("./DayMap", () => ({ default: () => null }));
 vi.mock("@/lib/supabase", () => ({
   functionHeaders: async () => ({ "Content-Type": "application/json" }),
 }));
+
+// The page around it, which holds the trip.
+function Trip({ data, ...props }: ComponentProps<typeof StructuredItinerary>) {
+  const [trip, setTrip] = useState(data);
+  return <StructuredItinerary {...props} data={trip} onSwapStop={(spot, to) => setTrip(t => swapStop(t, spot, to, 2))} />;
+}
 
 const openDays = () => fireEvent.click(screen.getByRole("button", { name: /^Days \(/ }));
 const cardOf = (name: string) => screen.getByText(name).closest(".group") as HTMLElement;
@@ -28,7 +36,7 @@ describe("swapping a restaurant from feedback", () => {
     })));
     vi.stubGlobal("fetch", fetchMock);
 
-    render(<StructuredItinerary data={makeItinerary()} />);
+    render(<Trip data={makeItinerary()} />);
     openDays();
 
     // The comment box, without a vote: "Request a change".
@@ -78,7 +86,7 @@ describe("swapping a restaurant from feedback", () => {
     const data = makeItinerary();
     const end = new Date(2026, 11, 31 + data.days.length - 1);
     const iso = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, "0")}-${String(end.getDate()).padStart(2, "0")}`;
-    render(<StructuredItinerary data={data} tripPreferences={{ dateFlexibility: "strict", startDate: "2026-12-31", endDate: iso }} />);
+    render(<Trip data={data} tripPreferences={{ dateFlexibility: "strict", startDate: "2026-12-31", endDate: iso }} />);
     openDays();
 
     ask("Moab Diner", "fun, lively but also romantic");
@@ -94,5 +102,30 @@ describe("swapping a restaurant from feedback", () => {
     // The plan it is fitted into is the one on screen, not the original.
     expect(sent(1).fullItinerary).toContain("Sunset Grill");
     expect(sent(1).fullItinerary).not.toContain("Moab Diner");
+  });
+
+  it("shows the new stop in the trip summary and highlights too", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      changed: true, replacement: { name: "Fiery Furnace walk", description: "Ranger-led.", price: "$16/person" },
+    }))));
+    const data = makeItinerary();
+    data.summary.highlights[0] = "Sunset at Delicate Arch viewpoint";
+    render(<Trip data={data} />);
+    openDays();
+    const card = cardOf("Sunset at Delicate Arch viewpoint");
+    fireEvent.click(within(card).getByTitle("Request a change"));
+    fireEvent.click(within(card).getByRole("button", { name: /Submit/ }));
+    await screen.findByText("Fiery Furnace walk");
+
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+    // Once as a highlight, once on its day in the trip summary.
+    expect(screen.getAllByText("Fiery Furnace walk")).toHaveLength(2);
+    expect(screen.queryByText("Sunset at Delicate Arch viewpoint")).not.toBeInTheDocument();
+  });
+
+  it("offers no changes where the trip can't take them", () => {
+    render(<StructuredItinerary data={makeItinerary()} />);
+    openDays();
+    expect(screen.queryByTitle("Request a change")).not.toBeInTheDocument();
   });
 });

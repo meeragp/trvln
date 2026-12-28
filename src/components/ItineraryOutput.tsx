@@ -19,6 +19,7 @@ import { toast } from "@/hooks/use-toast";
 import { StructuredItinerary, type LockedNote } from "./StructuredItinerary";
 import { ItineraryLoadingScene } from "./ItineraryLoadingScene";
 import { ItineraryData } from "@/types/itinerary";
+import type { StopReplacement, StopSpot } from "@/lib/planSync";
 
 interface ItineraryOutputProps {
   itinerary: string;
@@ -64,6 +65,10 @@ interface ItineraryOutputProps {
   stayPagesLoading?: boolean;
   /** Called with the day on screen, so its stop photos can be looked up. */
   onDayShown?: (dayIdx: number) => void;
+  /** Puts a stop's replacement into the trip. */
+  onSwapStop?: (spot: StopSpot, replacement: StopReplacement) => void;
+  /** Which trip option this is, so nothing said about one shows on another. */
+  tripKey?: string;
 }
 
 
@@ -72,7 +77,7 @@ const stripEmojis = (text: string): string => {
   return text.replace(/[\u{1F300}-\u{1F9FF}]|[\u{2600}-\u{26FF}]|[\u{2700}-\u{27BF}]|[\u{1F600}-\u{1F64F}]|[\u{1F680}-\u{1F6FF}]|[\u{1F1E0}-\u{1F1FF}]|[\u{1F000}-\u{1FFFF}]/gu, '').replace(/\s+/g, ' ').trim();
 };
 
-export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStreaming, isEditing, onRetry, onEdit, onCancelEdit, themeTitle, structuredData, tripPreferences, onUnlockRequest, readOnly, lockedLabel, lockedNote, renderStopFooter, stayPagesLoading, onDayShown }: ItineraryOutputProps) {
+export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStreaming, isEditing, onRetry, onEdit, onCancelEdit, themeTitle, structuredData, tripPreferences, onUnlockRequest, readOnly, lockedLabel, lockedNote, renderStopFooter, stayPagesLoading, onDayShown, onSwapStop, tripKey }: ItineraryOutputProps) {
   const [editMode, setEditMode] = useState(false);
   const [editRequest, setEditRequest] = useState("");
   const [addingNearMiss, setAddingNearMiss] = useState<string | null>(null);
@@ -869,7 +874,7 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
         )}
 
         <StructuredItinerary
-          key={structuredData.summary.destination + structuredData.summary.duration + (structuredData.summary.recommendedDates || '')}
+          key={(tripKey ?? '') + structuredData.summary.destination + structuredData.summary.duration + (structuredData.summary.recommendedDates || '')}
           data={structuredData}
           tripPreferences={tripPreferences}
           editButton={editButton}
@@ -881,6 +886,7 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
           readOnly={readOnly}
           stayPagesLoading={stayPagesLoading}
           onDayShown={onDayShown}
+          onSwapStop={onSwapStop}
         />
       </div>
     );

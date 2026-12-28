@@ -26,16 +26,6 @@ describe("buildDayStops", () => {
     expect(buildDayStops(day, 0).filter(s => s.periodIdx === 0).map(s => s.name))
       .toEqual(["Moab Diner", "Arrive and check in"]);
   });
-
-  it("drops the pin of an item the traveler replaced, keeping its new name", () => {
-    const day = makeItinerary().days[0];
-    day.periods[0].activities[0].coords = { lat: 38.57, lng: -109.55 };
-    const stops = buildDayStops(day, 0, {
-      replaced: new Set(["d0-p0-a0"]),
-      names: { "d0-p0-a0": "Coffee at the lodge" },
-    });
-    expect(stops[1]).toMatchObject({ name: "Coffee at the lodge", coords: undefined });
-  });
 });
 
 describe("legs", () => {

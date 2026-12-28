@@ -5,6 +5,11 @@ import { TripInputForm, TripPreferences } from "@/components/TripInputForm";
 import { currentAirportValue, isKnownAirport } from "@/components/AirportSelector";
 import type { MediaSource } from "@/components/MediaDropZone";
 import { ItineraryOutput } from "@/components/ItineraryOutput";
+import {
+  applyPlanPatch, buildPlanSync, fetchPlanPatch, planChanges, swapStop,
+  type PlanChange, type StopReplacement, type StopSpot,
+} from "@/lib/planSync";
+import { partySize } from "@/lib/party";
 import { TripSummaryCard } from "@/components/TripSummaryCard";
 import { ItinerarySwitcher } from "@/components/ItinerarySwitcher";
 import { TripCompare } from "@/components/TripCompare";
@@ -446,6 +451,10 @@ const Index = () => {
   // Options being swapped for new ones (by id), and new ones being found.
   const [replacingOptions, setReplacingOptions] = useState<Record<string, boolean>>({});
   const [addingOptions, setAddingOptions] = useState(0);
+  const [planSyncs, setPlanSyncs] = useState<Record<string, PlanChange[]>>({});
+  const planSyncRunningRef = useRef(new Set<string>());
+  // Swaps made while a whole-itinerary edit runs, by option.
+  const swapsDuringEditRef = useRef(new Map<string, ((plan: ItineraryData) => ItineraryData)[]>());
   // A different trip on screen: nothing in flight belongs to it.
   const resetOptionShaping = useCallback(() => {
     discardedRef.current = new Set();
@@ -453,6 +462,8 @@ const Index = () => {
     setReplacingOptions({});
     setAddingOptions(0);
     setUnopened({});
+    setPlanSyncs({});
+    planSyncRunningRef.current = new Set();
   }, []);
   // Completion handlers outlive the render that started them — the reconnect
   // poll runs from a mount effect — so the notification reads its label here.
@@ -1537,6 +1548,35 @@ const Index = () => {
     })();
   }, [lookupItinerary, loadingVariants, getHeaders]);
 
+  // Stops changed on the trip whose surrounding text (day titles, highlights,
+  // notes, bookings) still has to follow, by option. One pass at a time per
+  // option, over the plan as it then is; a pass that fails is let go, since
+  // what can be worked out exactly was already corrected with the swap.
+  useEffect(() => {
+    for (const variant of itineraries) {
+      const changes = planSyncs[variant.id];
+      if (!changes?.length || !variant.structuredData || loadingVariants[variant.id] || planSyncRunningRef.current.has(variant.id)) continue;
+      const runId = runIdRef.current;
+      const running = planSyncRunningRef.current;
+      running.add(variant.id);
+      void (async () => {
+        const request = buildPlanSync(variant.structuredData, changes);
+        const patch = await fetchPlanPatch(request, await getHeaders());
+        // Another trip on screen: ids repeat across trips.
+        if (runIdRef.current !== runId) return;
+        running.delete(variant.id);
+        if (patch) {
+          setItineraries(prev => prev.map(it => {
+            if (it.id !== variant.id || !it.structuredData) return it;
+            const next = applyPlanPatch(it.structuredData, request, patch);
+            return { ...it, content: JSON.stringify(next), structuredData: next };
+          }));
+        }
+        setPlanSyncs(prev => ({ ...prev, [variant.id]: (prev[variant.id] ?? []).slice(changes.length) }));
+      })();
+    }
+  }, [itineraries, planSyncs, loadingVariants, getHeaders]);
+
   // Each trip option's photos and effort lines for the trip chooser, looked
   // up once it has finished (see lib/tripPictures.ts). Every finished option
   // is looked up, not only the one on screen: the switcher's cards and the
@@ -1546,7 +1586,8 @@ const Index = () => {
   useEffect(() => {
     for (const variant of itineraries) {
       const data = variant.structuredData;
-      if (!data || loadingVariants[variant.id] || !needsPictures(data)) continue;
+      // Not while its highlights and day titles are still being corrected.
+      if (!data || loadingVariants[variant.id] || planSyncs[variant.id]?.length || !needsPictures(data)) continue;
       const request = buildPicturesRequest(data);
       const asked = `${variant.id}\u0000${JSON.stringify([request.highlights, request.days.map(d => d.title)])}`;
       if (picturesAskedRef.current.has(asked)) continue;
@@ -1564,7 +1605,7 @@ const Index = () => {
         }));
       })();
     }
-  }, [itineraries, loadingVariants, getHeaders]);
+  }, [itineraries, loadingVariants, planSyncs, getHeaders]);
 
   // Photos for the stops of the day on screen (lib/stopPhotos.ts), each place
   // asked about once a visit until it has an answer, which is saved.
@@ -2168,11 +2209,32 @@ const Index = () => {
   // What the open option's page and its edits take the trip's places to be.
   const currentPreferences = useMemo(() => forOption(preferences, itineraries[activeVariant]), [preferences, itineraries, activeVariant]);
 
+  // A swapped stop goes into the trip itself, so the overview, map, bookings,
+  // saved trip and later edits all have it; the text around it follows (see
+  // the plan sync effect above).
+  const handleSwapStop = useCallback((variantId: string, spot: StopSpot, replacement: StopReplacement) => {
+    const variant = itinerariesRef.current.find(v => v.id === variantId);
+    if (!variant?.structuredData) return;
+    const swap = (plan: ItineraryData) =>
+      swapStop(plan, spot, replacement, partySize(preferences.travelers, preferences.groupSize));
+    const next = swap(variant.structuredData);
+    const changes = planChanges(variant.structuredData, next);
+    if (!changes.length) return;
+    swapsDuringEditRef.current.get(variant.id)?.push(swap);
+    setItineraries(prev => prev.map(it => {
+      if (it.id !== variant.id || !it.structuredData) return it;
+      const plan = swap(it.structuredData);
+      return { ...it, content: JSON.stringify(plan), structuredData: plan };
+    }));
+    setPlanSyncs(prev => ({ ...prev, [variant.id]: [...(prev[variant.id] ?? []), ...changes] }));
+  }, [preferences.travelers, preferences.groupSize]);
+
   const handleEdit = useCallback(async (editRequest: string) => {
     const current = itineraries[activeVariant];
     if (!current) return;
     const controller = new AbortController();
     setPendingEdits(prev => ({ ...prev, [current.id]: controller }));
+    swapsDuringEditRef.current.set(current.id, []);
     toast({ title: "Processing your changes...", description: "Updating the itinerary based on your request" });
     setLoadingVariants(prev => ({ ...prev, [current.id]: true }));
     try {
@@ -2192,12 +2254,14 @@ const Index = () => {
         if (!merged) {
           throw new Error("The updated itinerary came back in an unexpected format. Please try again.");
         }
-        setItineraries(prev => prev.map((it, idx) =>
-          idx === activeVariant ? { ...it, content: JSON.stringify(merged), structuredData: merged } : it
+        // A stop swapped while the edit ran is not in what came back: put it in again.
+        const next = (swapsDuringEditRef.current.get(current.id) ?? []).reduce((plan, swap) => swap(plan), merged);
+        setItineraries(prev => prev.map(it =>
+          it.id === current.id ? { ...it, content: JSON.stringify(next), structuredData: next } : it
         ));
       } else {
-        setItineraries(prev => prev.map((it, idx) =>
-          idx === activeVariant ? { ...it, content: displayContent, structuredData: undefined } : it
+        setItineraries(prev => prev.map(it =>
+          it.id === current.id ? { ...it, content: displayContent, structuredData: undefined } : it
         ));
       }
       toast({ title: "Changes applied!", description: "Your itinerary has been updated" });
@@ -2208,6 +2272,7 @@ const Index = () => {
       }
       toast({ title: "Edit failed", description: error instanceof Error ? error.message : "Something went wrong", variant: "destructive" });
     } finally {
+      swapsDuringEditRef.current.delete(current.id);
       setPendingEdits(({ [current.id]: _done, ...rest }) => rest);
       setLoadingVariants(prev => ({ ...prev, [current.id]: false }));
     }
@@ -2440,6 +2505,9 @@ const Index = () => {
                     onUnlockRequest={handleUnlockRequest}
                     stayPagesLoading={!!(currentItinerary && stayPagesLoading[currentItinerary.id])}
                     onDayShown={handleDayShown}
+                    // Named here, not looked up on arrival: another option may be open by then.
+                    onSwapStop={currentItinerary ? (spot, to) => handleSwapStop(currentItinerary.id, spot, to) : undefined}
+                    tripKey={currentItinerary?.id}
                   />
                 </div>
               </div>

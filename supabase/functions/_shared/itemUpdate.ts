@@ -10,6 +10,8 @@ export interface Replacement {
   description: string;
   // Dining: priceRange. Activities: cost. Absent when the model gave none.
   price?: string;
+  // Activities: how long it takes. The old stop's length says nothing of the new one.
+  duration?: string;
   // Where the card's link points: a search for the new place, never the old
   // place's site or booking page.
   url: string;
@@ -129,6 +131,7 @@ export const parseReplacement = (rawText: string, isDining: boolean, area?: stri
     name,
     description,
     ...(price ? { price } : {}),
+    ...(!isDining && str(parsed.duration) ? { duration: str(parsed.duration) } : {}),
     url: mapsSearchUrl(name, area),
   };
 };

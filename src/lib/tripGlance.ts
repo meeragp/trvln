@@ -1,7 +1,6 @@
 // The overview's telling of the trip: each day's few main
 // things in the order they happen. It reads the same plan the Days tab does,
-// so a stop the day leaves out (closed then) or that was swapped reads the
-// same in both.
+// so a stop the day leaves out (closed then) is left out of both.
 
 import { activityKey, diningKey } from "@/lib/dayRoute";
 import { daySections, stopRole } from "@/lib/dayView";
@@ -30,11 +29,9 @@ interface Options {
   moments?: TripMoment[] | null;
   /** Stops the day does not show, by route key. */
   skip?: ReadonlySet<string>;
-  /** Swapped stops' new names, by route key. */
-  names?: ReadonlyMap<string, string>;
 }
 
-export function glanceDays(data: ItineraryData, { moments, skip = new Set(), names = new Map() }: Options = {}): GlanceDay[] {
+export function glanceDays(data: ItineraryData, { moments, skip = new Set() }: Options = {}): GlanceDay[] {
   const byStop = new Map<string, TripMoment>();
   const wholeDays = new Set<number>();
   for (const m of moments ?? []) {
@@ -43,10 +40,9 @@ export function glanceDays(data: ItineraryData, { moments, skip = new Set(), nam
     if (target.stopKey && !byStop.has(target.stopKey)) byStop.set(target.stopKey, m);
     else if (!target.stopKey) wholeDays.add(target.dayIdx);
   }
-  // A swapped stop is a different place, so no longer the highlight.
   const item = (key: string, name: string): GlanceItem => {
-    const moment = names.has(key) ? undefined : byStop.get(key);
-    return { key, name: moment?.title ?? names.get(key) ?? name, ...(moment ? { moment } : {}) };
+    const moment = byStop.get(key);
+    return { key, name: moment?.title ?? name, ...(moment ? { moment } : {}) };
   };
 
   return data.days.map((day, d) => {

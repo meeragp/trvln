@@ -27,7 +27,7 @@ describe("glanceDays", () => {
     expect(names(glanceDays(data, { moments })[1])).toEqual(["Mesa Arch sunrise", "Rim walk", "Visitor center", "A sky full of stars"]);
   });
 
-  it("marks a highlight at its stop or its day, and not once swapped", () => {
+  it("marks a highlight at its stop or its day", () => {
     const data = makeItinerary();
     const moments = [
       { title: "Sunrise at Mesa Arch", dayNumber: 2, stop: "Mesa Arch sunrise" },
@@ -36,9 +36,6 @@ describe("glanceDays", () => {
     const days = glanceDays(data, { moments });
     expect(days[1].items[0]).toMatchObject({ name: "Sunrise at Mesa Arch", moment: moments[0] });
     expect(days.map(d => d.highlight)).toEqual([true, false]);
-
-    const swapped = glanceDays(data, { moments, names: new Map([["d1-p0-a0", "Green River Overlook"]]) });
-    expect(swapped[1].items[0]).toEqual({ key: "d1-p0-a0", name: "Green River Overlook" });
   });
 
   it("leaves out skipped stops and says nothing of a locked day", () => {

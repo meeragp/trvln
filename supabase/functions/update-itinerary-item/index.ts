@@ -7,6 +7,7 @@ import { HAIKU_REQUEST, responseText } from "../_shared/anthropic.ts";
 import {
   feedbackInstruction, historyBlock, isRepeat, parseReplacement, SWAP_RESEARCH_INSTRUCTIONS, swapResearchQuery,
 } from "../_shared/itemUpdate.ts";
+import { geocodeDays } from "../_shared/geocode.ts";
 import { searchWithPerplexity } from "../_shared/research.ts";
 import { TRAVELER_VOICE_RULE } from "../_shared/planningTalk.ts";
 
@@ -154,9 +155,9 @@ ${TRAVELER_VOICE_RULE}`
       ? `You are a travel itinerary editor. Replace ONE activity with a smarter alternative based on user feedback, keeping the day coherent.
 
 RULES:
-1. Return ONLY valid JSON with exactly three fields: {"name": "...", "description": "...", "cost": "..."}
+1. Return ONLY valid JSON with exactly four fields: {"name": "...", "description": "...", "cost": "...", "duration": "..."}
 2. "name" is a short activity title (3-6 words, no markdown)
-3. "description" is 1-2 plain prose sentences describing what to do — no markdown, no URLs, no bullet points. "cost" is the NEW activity's price per person, the amount alone, in the same style and currency as the current one (or "Free").
+3. "description" is 1-2 plain prose sentences describing what to do — no markdown, no URLs, no bullet points. "cost" is the NEW activity's price per person, the amount alone, in the same style and currency as the current one (or "Free"). "duration" is roughly how long the NEW activity takes (e.g. "2 hours").
 4. The replacement must be GENUINELY different — never a rewording of the activity being replaced. It can be the same KIND of outing at a different place: when the request is about a dinner, a show or a party, the replacement is still a dinner, a show or a party, and "name" includes the venue.
 5. NEVER suggest something that already appears anywhere in the plan (see "ALREADY IN THE PLAN"). Duplicates are the most common failure — double-check the name and the underlying place/experience against that list before answering.
 6. PREFER pulling from the "ALMOST ADDED / ALTERNATIVES" list when one of those fits the slot and fully satisfies the request in FEEDBACK. Otherwise use something else.
@@ -392,6 +393,18 @@ ${isStructured ? 'Answer with the JSON object only.' : 'Provide the updated item
       if (replacement && isRepeat(replacement.name, rejected, isDining)) replacement = null;
     }
 
+    // Where the new place is, so the day's map, route and photo follow it.
+    // Best-effort: without it the stop shows unpinned.
+    let coords: unknown;
+    if (replacement) {
+      const stop: Record<string, unknown> = { name: replacement.name };
+      await geocodeDays(
+        [{ location: area ?? '', periods: [isDining ? { dining: [stop] } : { activities: [stop] }] }],
+        { apiKey: Deno.env.get('GOOGLE_PLACES_API_KEY')?.trim(), costs, phase: 'places_geocode_swap', deadline: Date.now() + 4_000 },
+      );
+      coords = stop.coords;
+    }
+
     console.log("[cost] summary " + JSON.stringify(costs.summary()));
     void persistCost(costs, { function_name: 'update-itinerary-item' });
 
@@ -402,7 +415,7 @@ ${isStructured ? 'Answer with the JSON object only.' : 'Provide the updated item
         return new Response(
           JSON.stringify({
             updatedContent: JSON.stringify({ name: replacement.name, description: replacement.description }),
-            replacement,
+            replacement: { ...replacement, ...(coords ? { coords } : {}) },
             changed: true,
           }),
           { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
