@@ -79,6 +79,9 @@ export type ItineraryVariant = {
   name: string;
   emoji: string;
   tagline?: string;
+  // How this version of the trip is built (areas, pace, where they sleep), as
+  // suggest-themes set it apart from the others. For the planner; not shown.
+  shape?: string;
   // Where this theme's trip goes, when the traveler named no destination and
   // each theme was set somewhere different. Kept with the variant so opening,
   // rebuilding or regenerating it after a reload researches the same place.
@@ -172,7 +175,7 @@ const PENDING_BATCH_KEY = 'trvln:pendingBatch:v1';
 const PENDING_BATCH_TTL_MS = 60 * 60 * 1000;
 
 // What generating a theme needs to know about it.
-type ThemeRef = { id: string; name: string; emoji: string; destination?: string[]; sharesResearch?: boolean; note?: string };
+type ThemeRef = { id: string; name: string; emoji: string; tagline?: string; shape?: string; destination?: string[]; sharesResearch?: boolean; note?: string };
 
 type PendingJob = { jobId: string; themeId: string; name: string; emoji: string; destination?: string[] };
 type PendingBatch = { batchId: string; jobs: PendingJob[] };
@@ -803,7 +806,7 @@ const Index = () => {
     });
     if (!response.ok) { const e = await response.json().catch(() => ({})); throw new Error(e.error || "Failed to suggest themes"); }
     const data = await response.json();
-    return data.themes as (ThemeRef & { tagline?: string })[];
+    return data.themes as ThemeRef[];
   }, [getHeaders]);
 
   // Runs the research every variant shares — reading the request, resolving
@@ -845,9 +848,14 @@ const Index = () => {
           id: themeVariant.id,
           name: themeVariant.name,
           emoji: themeVariant.emoji,
+          ...(themeVariant.tagline ? { tagline: themeVariant.tagline.slice(0, 500) } : {}),
+          ...(themeVariant.shape ? { shape: themeVariant.shape } : {}),
           ...(themeVariant.destination?.length ? { destination: themeVariant.destination } : {}),
           ...(themeVariant.note?.trim() ? { note: themeVariant.note.trim() } : {}),
         },
+        // The options still beside it, so it doesn't repeat what defines them.
+        otherThemes: currentOptions(itinerariesRef.current.filter(o =>
+          o.id !== themeVariant.id && !discardedRef.current.has(o.id))),
         ...jobIds,
       }),
     });
@@ -1389,6 +1397,7 @@ const Index = () => {
       autoResumeAttemptedRef.current.add(variant.jobId);
       const theme: ThemeRef = {
         id: variant.id, name: variant.name, emoji: variant.emoji,
+        tagline: variant.tagline, shape: variant.shape,
         destination: variant.destination, sharesResearch: variant.sharesResearch, note: variant.note,
       };
       void enqueueVariant(theme, ctx, variant.batchId).then(result => {
@@ -1849,7 +1858,7 @@ const Index = () => {
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : "Couldn't find another option");
-    const theme = (data.themes as (ThemeRef & { tagline?: string })[] | undefined)?.[0];
+    const theme = (data.themes as ThemeRef[] | undefined)?.[0];
     if (!theme?.id || !theme.name) throw new Error("Couldn't find another option");
     return { ...theme, content: "" };
   }, [getHeaders, usedOptionIds]);
@@ -2080,7 +2089,10 @@ const Index = () => {
       const themes = await suggestThemes(effectivePreferences, researchId);
       if (themes.length === 0) throw new Error("No themes came back for this trip — try adding more detail");
       setIsSuggestingThemes(false);
-      setItineraries(themes.map(t => ({ ...t, content: "" })));
+      const options = themes.map(t => ({ ...t, content: "" }));
+      setItineraries(options);
+      // The first is written before the next render, and is told of the others.
+      itinerariesRef.current = options;
       setLoadingVariants({});
 
       // Generate the first variant now; the rest follow one at a time once it

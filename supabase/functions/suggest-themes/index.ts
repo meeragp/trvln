@@ -7,7 +7,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { callGeminiWithFallback, fetchGeminiChat, GEMINI_FAST, GEMINI_GENERAL } from "../_shared/gemini.ts";
 import { type DestinationRow, waitForResolvedDestination } from "../_shared/research.ts";
-import { destinationInstructions, finalizeThemes, moreInstructions, passedOnSection, responseFormat, type Theme } from "../_shared/themes.ts";
+import { destinationInstructions, finalizeThemes, moreInstructions, passedOnSection, responseFormat, shapeInstructions, type Theme } from "../_shared/themes.ts";
 import { advisoryCountries } from "../_shared/travelAdvisory.ts";
 import { locatePlace } from "../_shared/geocode.ts";
 import { distanceFrom, farthestAllowed, flightReach, type Placed, placeQueries, reachLine, tooFarNote } from "../_shared/flightReach.ts";
@@ -28,6 +28,7 @@ const OptionSchema = z.object({
   name: z.string().max(200),
   destination: z.array(z.string().max(200)).max(3).optional(),
   tagline: z.string().max(400).optional(),
+  shape: z.string().max(500).optional(),
 });
 
 // Input validation schema
@@ -309,6 +310,7 @@ The themes should feel tailored to THIS specific traveler, not generic.${passedO
 Never suggest an option they already passed on (see OPTIONS THEY ALREADY PASSED ON), nor one that the reason they gave would rule out just the same.` : ""}
 ${more ? moreInstructions(count, more.current, passedOptions, more.ask.trim()) : ""}
 ${destinationInstructions(pickDestinations, chosenDestination, count)}
+${shapeInstructions(pickDestinations, count)}
 ${responseFormat(pickDestinations, count)}`;
 
     const costs = new CostTracker();

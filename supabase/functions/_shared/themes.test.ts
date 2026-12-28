@@ -1,5 +1,5 @@
 import { deepStrictEqual as assertEquals, ok as assert } from "node:assert/strict";
-import { destinationInstructions, FALLBACK_THEMES, finalizeThemes, moreInstructions, passedOnSection, responseFormat, themeContextFor, uniqueId } from "./themes.ts";
+import { destinationInstructions, FALLBACK_THEMES, finalizeThemes, moreInstructions, passedOnSection, responseFormat, shapeInstructions, themeContextFor, uniqueId } from "./themes.ts";
 
 const raw = [
   { id: "volcano", name: "Jungle Volcano Trek", emoji: "🌋", tagline: "a", destination: ["Antigua, Guatemala"] },
@@ -126,3 +126,37 @@ Deno.test("asking for more says every input still holds and an empty answer is n
   assert(text.includes("never an empty array"));
 });
 
+
+Deno.test("with a destination named, options must differ in how they are built, and carry that to the planner", () => {
+  const text = shapeInstructions(false);
+  assert(text.includes("Every pair of themes must differ"));
+  assert(text.includes("every destination they named"));
+  assert(shapeInstructions(false, 1).includes("differ from each option they already have"));
+  assert(responseFormat(false).includes('"shape"'));
+  // Different places already set them apart.
+  assertEquals(shapeInstructions(true), "");
+  assert(!responseFormat(true).includes('"shape"'));
+
+  const shaped = { id: "a", name: "Old Hills", emoji: "🌿", tagline: "Slow days", shape: " Based in Alfama. " };
+  assertEquals(finalizeThemes([shaped], { pickDestinations: false, chosen: null })[0].shape, "Based in Alfama.");
+  assertEquals(finalizeThemes([{ ...shaped, shape: 3 }], { pickDestinations: false, chosen: null })[0].shape, undefined);
+  assert(moreInstructions(1, [shaped], [], "").includes("How it is built:  Based in Alfama."));
+});
+
+Deno.test("the planner is given the tagline, the shape and the other options in the same place", () => {
+  const lisbon = { name: "Old Hills", emoji: "🌿", tagline: "Slow days in Alfama", shape: "One base in Alfama." };
+  const others = [{ name: "Coast & Sintra", tagline: "Palaces and surf", shape: "Two nights in Cascais." }];
+  const text = themeContextFor(lisbon, others);
+  assert(text.includes('"Slow days in Alfama"'));
+  assert(text.includes("How this version is built: One base in Alfama."));
+  assert(text.includes("- Coast & Sintra — Palaces and surf\n  How it is built: Two nights in Cascais."));
+  assert(text.includes("This never overrides the traveler"));
+  // Nothing beside it: no mention of other versions to tell apart.
+  assert(!themeContextFor(lisbon).includes("these other versions"));
+  // Options set elsewhere can't overlap with it.
+  const peru = { name: "Inca Trail", destination: ["Cusco, Peru"] };
+  assert(!themeContextFor(peru, [{ name: "Wild Coast", destination: ["Big Sur, California"] }]).includes("these other versions"));
+  assert(themeContextFor(peru, [{ name: "Culinary Cusco", destination: ["cusco, peru"] }]).includes("- Culinary Cusco"));
+  // The traveler's note still comes last and outranks the theme.
+  assert(themeContextFor({ ...lisbon, note: "less walking" }, others).endsWith("their ask wins."));
+});

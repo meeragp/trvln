@@ -69,6 +69,10 @@ const ThemeVariantSchema = z.object({
   // Set by suggest-themes when the traveler named no destination: each theme
   // is its own trip somewhere, and this is where.
   destination: z.array(z.string().max(200)).max(3).optional(),
+  // What its card says, and how suggest-themes built it to differ from the
+  // other options (see _shared/themes.ts). Absent from older clients.
+  tagline: z.string().max(500).optional(),
+  shape: z.string().max(500).optional(),
   // What the traveler asked of this option before it was written, from the
   // results screen ("less driving", "skip the volcano hike").
   note: z.string().max(500).optional(),
@@ -79,6 +83,13 @@ const RequestSchema = z.object({
   // without preferences is rejected in the handler.
   preferences: PreferencesSchema.optional(),
   themeVariant: ThemeVariantSchema,
+  // The trip's other options, so this one doesn't repeat what defines them.
+  otherThemes: z.array(z.object({
+    name: z.string().max(200),
+    destination: z.array(z.string().max(200)).max(3).optional(),
+    tagline: z.string().max(500).optional(),
+    shape: z.string().max(500).optional(),
+  })).max(12).default([]),
   // Optional: when provided, the finished itinerary is persisted so a
   // backgrounded/reloaded tab can reconnect and fetch the completed result.
   jobId: z.string().uuid().optional(),
@@ -1506,7 +1517,7 @@ serve(async (req) => {
       );
     }
 
-    const { preferences, themeVariant, jobId, batchId, completeBatchId, researchId } = validationResult.data;
+    const { preferences, themeVariant, otherThemes, jobId, batchId, completeBatchId, researchId } = validationResult.data;
     registeredJobId = jobId;
 
     // Which signed-in user (if any) this request belongs to. Attribution for
@@ -1621,7 +1632,7 @@ serve(async (req) => {
     const { budgetInfo, flightBudget, durationContext, dateContext, guidedLabel, adventureLabel, travelersLabel, groupNotes, stayBudgetSet, flightBudgetSet, origins, originsNotes } = trip;
 
     // Theme variant context
-    const themeContext = themeContextFor(themeVariant);
+    const themeContext = themeContextFor(themeVariant, otherThemes);
 
     // ============================================
     // READING THE REQUEST, RESOLVING THE DESTINATION
