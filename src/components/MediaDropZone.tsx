@@ -218,7 +218,7 @@ export const MediaDropZone = forwardRef<MediaDropZoneHandle, MediaDropZoneProps 
         }
       );
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Failed to extract video");
+      if (!response.ok) throw new Error(data.error || "Failed to import post");
       // Server returns frames directly — no client-side extraction needed
       const frameUrls: string[] = data.frameUrls || [];
       const thumbnailUrl: string = data.thumbnailUrl || frameUrls[0] || "";
@@ -262,13 +262,13 @@ export const MediaDropZone = forwardRef<MediaDropZoneHandle, MediaDropZoneProps 
     if (succeeded > 0) {
       if (!textOverride) setSocialUrl("");
       toast({
-        title: succeeded === 1 ? "Video added!" : `${succeeded} videos added!`,
+        title: succeeded === 1 ? "Post added!" : `${succeeded} posts added!`,
         description: failed > 0
           ? `${failed} link${failed > 1 ? 's' : ''} couldn't be imported`
           : `Imported successfully — finding locations...`,
       });
     } else {
-      toast({ title: "Couldn't import video", description: firstError ?? "Please try again", variant: "destructive" });
+      toast({ title: "Couldn't import post", description: firstError ?? "Please try again", variant: "destructive" });
     }
     setIsExtractingUrl(false);
   }, [socialUrl, media, onMediaChange, onFramesReady]);

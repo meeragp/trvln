@@ -48,6 +48,12 @@ def is_instagram_url(url: str) -> bool:
     return "instagram.com" in url
 
 
+def _has_no_video(stderr: str) -> bool:
+    """yt-dlp found the post but (part of) it is photos, not video."""
+    text = (stderr or "").lower()
+    return "no video formats found" in text or "there is no video in this post" in text
+
+
 def _summarize_ytdlp_error(stderr: str, url: str) -> str:
     """Map common yt-dlp failure modes to clear, user-facing messages."""
     text = (stderr or "").lower()
@@ -59,6 +65,9 @@ def _summarize_ytdlp_error(stderr: str, url: str) -> str:
                 "age-restricted, or rate-limited. Set INSTAGRAM_COOKIES to import it."
             )
         return "This video requires login to view."
+
+    if _has_no_video(stderr):
+        return "This post has no video or photos we can read."
 
     if "private" in text:
         return "This video is private and cannot be imported."
@@ -94,6 +103,9 @@ def upload_frame(path: str) -> str | None:
 # across all imported videos, so keep this well under 20.
 MIN_FRAMES = 5
 MAX_FRAMES = 10
+# Photos per carousel post. Each slide is often its own place, so take them all:
+# Instagram allows 20, which is also analyze-inspiration's limit per request.
+MAX_SLIDES = 20
 # ffmpeg scene score (0-1) above which a frame counts as a cut
 SCENE_THRESHOLD = 0.2
 # Shots shorter than this are merged into the next one (flashes, transitions)
@@ -209,6 +221,66 @@ def extract_frames(video_path: str, frames_dir: str) -> list[str]:
     return [p for p in results if p]
 
 
+def slide_urls(info: dict) -> list[str]:
+    """The best image of each slide in a photo post, in order. A video slide
+    in a mixed carousel gives its cover."""
+    urls = []
+    for item in info.get("entries") or [info]:
+        if not item:
+            continue
+        # yt-dlp sorts thumbnails worst to best and puts the best in "thumbnail"
+        thumbnails = item.get("thumbnails") or [{}]
+        url = item.get("thumbnail") or thumbnails[-1].get("url")
+        if url and url not in urls:
+            urls.append(url)
+    return urls[:MAX_SLIDES]
+
+
+def download_slide(url: str, raw: str, out: str) -> str | None:
+    try:
+        resp = requests.get(url, headers={"User-Agent": BROWSER_USER_AGENT}, timeout=30)
+    except requests.RequestException:
+        return None
+    if not resp.ok:
+        return None
+    with open(raw, "wb") as f:
+        f.write(resp.content)
+    # Same size and format as a video frame, whatever the CDN served
+    return extract_frame(raw, 0, out)
+
+
+def fetch_slides(url: str, common_args: list[str], tmpdir: str, frames_dir: str) -> list[str]:
+    """Download a photo post's slides, and leave its info file in tmpdir for
+    read_caption and read_author. Returns [] if there is nothing to read."""
+    try:
+        out = subprocess.run(
+            ["yt-dlp", "--ignore-no-formats-error", "--skip-download", "-J", *common_args, url],
+            capture_output=True, text=True, timeout=60,
+        )
+        info = json.loads(out.stdout)
+    except (subprocess.TimeoutExpired, ValueError):
+        return []
+    if not isinstance(info, dict):
+        return []
+
+    urls = slide_urls(info)
+    if not urls:
+        return []
+
+    # The failed video attempt may have left info files for single slides,
+    # which don't all carry the caption
+    for path in glob.glob(os.path.join(tmpdir, "*.info.json")):
+        os.remove(path)
+    with open(os.path.join(tmpdir, "post.info.json"), "w", encoding="utf-8") as f:
+        json.dump(info, f)
+
+    raws = [os.path.join(tmpdir, f"slide_{i + 1}") for i in range(len(urls))]
+    outs = [os.path.join(frames_dir, f"frame_{i + 1}.jpg") for i in range(len(urls))]
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        results = list(pool.map(download_slide, urls, raws, outs))
+    return [p for p in results if p]
+
+
 def read_caption(tmpdir: str) -> str:
     """The post's caption (or title) from the info file yt-dlp wrote next to
     the video, trimmed. Empty when there is none: it is a bonus, never a
@@ -265,27 +337,26 @@ def extract_video(req: ExtractRequest):
     with tempfile.TemporaryDirectory() as tmpdir:
         video_path = os.path.join(tmpdir, "video.mp4")
 
-        # Download video (low resolution is fine — we only need frames)
-        cmd = [
-            "yt-dlp",
-            "--no-playlist",
-            "-f", "b[height<=480]/b[height<=720]/b",
-            "--merge-output-format", "mp4",
-            "--no-warnings",
-            # The caption rides along: creators put the length and season there
-            "--write-info-json",
-            "--user-agent", BROWSER_USER_AGENT,
-            "-o", video_path,
-        ]
+        common_args = ["--no-playlist", "--no-warnings", "--user-agent", BROWSER_USER_AGENT]
 
         # Instagram often requires authentication — pass cookies if provided
         if INSTAGRAM_COOKIES and is_instagram_url(req.url):
             cookie_path = os.path.join(tmpdir, "cookies.txt")
             with open(cookie_path, "w") as cf:
                 cf.write(INSTAGRAM_COOKIES)
-            cmd += ["--cookies", cookie_path]
+            common_args += ["--cookies", cookie_path]
 
-        cmd.append(req.url)
+        # Download video (low resolution is fine — we only need frames)
+        cmd = [
+            "yt-dlp",
+            *common_args,
+            "-f", "b[height<=480]/b[height<=720]/b",
+            "--merge-output-format", "mp4",
+            # The caption rides along: creators put the length and season there
+            "--write-info-json",
+            "-o", video_path,
+            req.url,
+        ]
 
         try:
             dl = subprocess.run(
@@ -297,13 +368,19 @@ def extract_video(req: ExtractRequest):
         except subprocess.TimeoutExpired:
             raise HTTPException(status_code=504, detail="Video download timed out")
 
-        if dl.returncode != 0 or not os.path.exists(video_path):
-            error_msg = _summarize_ytdlp_error(dl.stderr, req.url)
-            raise HTTPException(status_code=400, detail=f"Could not download video: {error_msg}")
-
         frames_dir = os.path.join(tmpdir, "frames")
         os.makedirs(frames_dir)
-        frame_paths = extract_frames(video_path, frames_dir)
+        frame_paths = []
+
+        if dl.returncode != 0 or not os.path.exists(video_path):
+            # An Instagram photo or carousel post: its slides stand in for frames
+            if is_instagram_url(req.url) and _has_no_video(dl.stderr):
+                frame_paths = fetch_slides(req.url, common_args, tmpdir, frames_dir)
+            if not frame_paths:
+                error_msg = _summarize_ytdlp_error(dl.stderr, req.url)
+                raise HTTPException(status_code=400, detail=f"Could not import this post: {error_msg}")
+        else:
+            frame_paths = extract_frames(video_path, frames_dir)
 
         if not frame_paths:
             raise HTTPException(status_code=500, detail="Failed to extract frames from video")
