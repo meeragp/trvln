@@ -119,8 +119,8 @@ describe("swapping a restaurant from feedback", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     // Once as a highlight, once on its day in the trip summary.
-    expect(screen.getAllByText("Fiery Furnace walk")).toHaveLength(2);
-    expect(screen.queryByText("Sunset at Delicate Arch viewpoint")).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Fiery Furnace walk/)).toHaveLength(2);
+    expect(screen.queryByText(/Sunset at Delicate Arch viewpoint/)).not.toBeInTheDocument();
   });
 
   it("offers no changes where the trip can't take them", () => {

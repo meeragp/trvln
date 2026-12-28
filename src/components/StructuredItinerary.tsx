@@ -10,6 +10,8 @@ import { reservationsToShow } from "@/lib/reservations";
 import { TripMoments } from "./TripMoments";
 import { TripGlance } from "./TripGlance";
 import { TripIdeas } from "./TripIdeas";
+import { BeforeYouGo } from "./BeforeYouGo";
+import { dateRange } from "@/lib/tripDates";
 import { glanceBases, glanceDays } from "@/lib/tripGlance";
 import { MapBoundary } from "@/components/MapBoundary";
 import { TripPhoto } from "./TripPhoto";
@@ -42,7 +44,7 @@ import {
 import {
   ExternalLink, Sunrise, Sun, Moon, ChevronRight, Info,
   ArrowRight, Heart, Frown, MessageSquare, Loader2, Send, X, AlertCircle, Lock,
-  Footprints, Navigation, Square, CloudSun
+  Footprints, Navigation, CloudSun
 } from "lucide-react";
 
 // Leaflet is ~150 kB and only needed once a day has something to pin.
@@ -60,11 +62,14 @@ const readMapOpen = (): boolean => {
 
 const stopDomId = (key: string) => `stop-${key}`;
 const periodDomId = (dayIdx: number, periodIdx: number) => `day-${dayIdx}-period-${periodIdx}`;
-// How far down the page's own sticky bars reach (set by the results page).
+// The tab bar, which sticks under the page's own bars.
+const TAB_BAR_HEIGHT = 52;
+// How far down the sticky bars reach: the page's own (set by the results
+// page), then the tabs.
 const stickyTop = (): number => {
-  if (typeof document === 'undefined') return 0;
+  if (typeof document === 'undefined') return TAB_BAR_HEIGHT;
   const el = document.querySelector<HTMLElement>('[style*="--itinerary-sticky-top"]');
-  return el ? parseFloat(getComputedStyle(el).getPropertyValue('--itinerary-sticky-top')) || 0 : 0;
+  return TAB_BAR_HEIGHT + (el ? parseFloat(getComputedStyle(el).getPropertyValue('--itinerary-sticky-top')) || 0 : 0);
 };
 // Read when scrolling rather than subscribed to: it only matters at that moment.
 const scrollBehavior = (): ScrollBehavior =>
@@ -320,6 +325,25 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
     return byStop;
   }, [data]);
 
+  // The tabs and the edit button follow the reader down the page. A tab picked
+  // from there starts at its top, and so does the page when the edit panel
+  // opens, since the panel sits up there.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const backToTop = useCallback(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const above = root.getBoundingClientRect().top - (stickyTop() - TAB_BAR_HEIGHT);
+    if (above < 0) window.scrollTo({ top: Math.max(0, window.scrollY + above), behavior: scrollBehavior() });
+  }, []);
+  const selectTab = (tab: Tab) => {
+    setActiveTab(tab);
+    backToTop();
+  };
+  const editing = !!editPanel;
+  useEffect(() => {
+    if (editing) backToTop();
+  }, [editing, backToTop]);
+
   // A highlight was opened: show its day, and once that day is drawn, bring
   // its stop (or, for a highlight that is the whole day, the day) into view.
   const daysTopRef = useRef<HTMLDivElement>(null);
@@ -412,6 +436,14 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
     [data.days, hasFormDates, tripPreferences?.flexibleDays, tripPreferences?.startDate, endDate],
   );
   const activeDayDate = datesByDay[activeDayIdx];
+  // The traveler's own dates when they gave them, else when the plan says to go.
+  const flexibleDays = tripPreferences?.flexibleDays;
+  const ownDates = hasFormDates
+    ? dateRange(dayDates(data.days, tripPreferences?.startDate, endDate), { year: true })
+    : '';
+  const whenLabel = ownDates
+    ? `${ownDates}${flexibleDays ? ` (± ${flexibleDays} day${flexibleDays === 1 ? '' : 's'})` : ''}`
+    : recommendedDates;
   // When a stop happens, for finding it a replacement: its day's date, or on
   // a trip without settled dates, the dates the plan was written for.
   const stopDate = useCallback((dayIdx: number): string | undefined => {
@@ -1017,44 +1049,45 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
   };
 
   return (
-    <div className="space-y-5">
-      {/* Tab navigation — underline style with edit action */}
-      <div>
-        <div className="flex items-end justify-between border-b border-border">
-          <div className="flex gap-5 sm:gap-6 -mb-px">
-            {(['overview', 'days', 'bookings'] as Tab[]).map(tab => (
-              <button
-                key={tab}
-                onClick={() => setActiveTab(tab)}
-                className={cn(
-                  "relative pb-3 text-sm font-semibold whitespace-nowrap transition-colors",
-                  activeTab === tab
-                    ? "text-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                {tab === 'overview' ? 'Overview' : tab === 'days' ? `Days (${data.days.length})` : 'Bookings'}
-                {activeTab === tab && (
-                  <span className="absolute left-0 right-0 -bottom-px h-0.5 bg-primary rounded-full" />
-                )}
-              </button>
-            ))}
-          </div>
-          {/* The button keeps its 44px tap target, but negative margins stop it
-              making this row taller than the tabs (which pushed them down). */}
-          {editButton && <div className="pb-3 [&>*]:-my-3">{editButton}</div>}
+    <div ref={rootRef} className="space-y-5">
+      {/* Tab navigation — underline style with edit action. It stays under the
+          page's own sticky bars; TAB_BAR_HEIGHT is its height. Above the
+          photo credits (z-20), below the app bar (z-30). */}
+      <div className="sticky top-[var(--itinerary-sticky-top,0px)] z-[25] flex h-[52px] items-stretch justify-between border-b border-border bg-card">
+        <div className="-mb-px flex gap-4 sm:gap-6">
+          {(['overview', 'days', 'bookings'] as Tab[]).map(tab => (
+            <button
+              key={tab}
+              onClick={() => selectTab(tab)}
+              aria-label={tab === 'days' ? `Days (${data.days.length})` : undefined}
+              className={cn(
+                "relative text-sm font-semibold whitespace-nowrap transition-colors",
+                activeTab === tab
+                  ? "text-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {tab === 'overview' ? 'Overview' : tab === 'days' ? 'Days' : 'Bookings'}
+              {/* No room for the count beside the edit button on a phone. */}
+              {tab === 'days' && <span className="hidden sm:inline"> ({data.days.length})</span>}
+              {activeTab === tab && (
+                <span className="absolute left-0 right-0 bottom-0 h-0.5 bg-primary rounded-full" />
+              )}
+            </button>
+          ))}
         </div>
-        {editPanel && <div className="mt-4">{editPanel}</div>}
+        {editButton && <div className="flex items-center">{editButton}</div>}
       </div>
+      {editPanel && <div>{editPanel}</div>}
 
       {/* ── Overview ── */}
       {activeTab === 'overview' && (
         <div className="space-y-8">
           {/* Where, how long, when and how much, in one line */}
           <div className="space-y-1">
-            <h2 className="text-3xl text-foreground leading-tight">{data.summary.destination}</h2>
+            <p className="text-base font-semibold text-foreground">{data.summary.destination}</p>
             <p className="text-sm text-muted-foreground">
-              {[data.summary.duration, data.summary.recommendedDates, totalLabel(data.summary.totalBudget, perPerson, headCount)].filter(Boolean).join(' · ')}
+              {[data.summary.duration, whenLabel, totalLabel(data.summary.totalBudget, perPerson, headCount)].filter(Boolean).join(' · ')}
             </p>
             {data.summary.weather && (
               <p className="flex items-start gap-2 pt-2 text-sm text-foreground/80 leading-relaxed">
@@ -1083,10 +1116,7 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
           </div>
 
           {/* How the trip runs: one line from the first day to the last */}
-          <div>
-            <h4 className="text-base font-bold text-foreground mb-4">Trip summary</h4>
-            <TripGlance data={data} days={glance.days} bases={glance.bases} onOpenDay={openDay} />
-          </div>
+          <TripGlance data={data} days={glance.days} bases={glance.bases} dates={datesByDay} onOpenDay={openDay} />
 
           {/* What the plan left out, for a reader who'd choose differently */}
           {data.alternatives && data.alternatives.length > 0 && (
@@ -1127,52 +1157,15 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
           </div>
 
           {/* Assumptions: trip-wide ones grouped here; ones about a single
-              stop or day sit on that day, linked from the foot of the card. */}
-          {/* Only with notes of its own: links to the days alone made an
+              stop or day sit on that day, linked from the foot of the card.
+              Only with notes of its own: links to the days alone made an
               empty box, and each day shows its notes anyway. */}
-          {assumptionGroups.length > 0 && (
-            <div className="bg-warning-soft border border-warning/30 rounded-xl p-4 space-y-4">
-              <div className="flex items-center gap-2">
-                <Info className="w-3.5 h-3.5 text-warning" />
-                <span className="text-xs font-semibold text-warning">Before you go</span>
-              </div>
-              {assumptionGroups.map(group => (
-                <div key={group.id}>
-                  <p className="text-xs font-semibold text-warning mb-1.5">{group.label}</p>
-                  <ul className="space-y-1.5">
-                    {group.items.map((a, i) => (
-                      <li key={i} className="flex gap-2 text-sm text-warning">
-                        {group.id === 'check'
-                          ? <Square className="w-3.5 h-3.5 shrink-0 mt-[3px]" aria-hidden="true" />
-                          : <span aria-hidden="true">•</span>}
-                        <span>{a}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-              {notes.placedDays.length > 0 && (
-                <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-warning">
-                  <span>More notes are on the days they apply to:</span>
-                  {notes.placedDays.map(d => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('days');
-                        setActiveDayIdx(d);
-                        setActiveStopKey(null);
-                        setCurrentPeriodIdx(0);
-                      }}
-                      className="font-semibold underline underline-offset-2 hover:no-underline"
-                    >
-                      Day {data.days[d].dayNumber}
-                    </button>
-                  ))}
-                </p>
-              )}
-            </div>
-          )}
+          <BeforeYouGo
+            groups={assumptionGroups}
+            tripName={data.summary.destination}
+            noteDays={notes.placedDays.map(d => ({ dayIdx: d, dayNumber: data.days[d].dayNumber }))}
+            onOpenDay={openDay}
+          />
 
           {/* What the research was grounded in. Collapsed by default — it is
               reference material, not part of the plan, but a traveler checking
@@ -1362,7 +1355,7 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
               to scroll to, not filters. Only parts with something in them. The
               next day rides along at the end, in reach from anywhere. */}
           {(sections.length > 1 || (sections.length > 0 && nextDay)) && (
-            <div className="sticky top-[var(--itinerary-sticky-top,0px)] z-10 bg-card border-b border-border flex items-center justify-between gap-3">
+            <div className="sticky top-[calc(var(--itinerary-sticky-top,0px)+52px)] z-10 bg-card border-b border-border flex items-center justify-between gap-3">
               {sections.length > 1 && (
                 <nav aria-label="Jump to part of the day" className="flex gap-3.5 sm:gap-6">
                   {sections.map(section => {
@@ -1412,7 +1405,7 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
                 id={periodDomId(activeDayIdx, section.periodIdx)}
                 data-period-idx={section.periodIdx}
                 aria-labelledby={headingId}
-                className="isolate scroll-mt-[calc(var(--itinerary-sticky-top,0px)+64px)] pt-3"
+                className="isolate scroll-mt-[calc(var(--itinerary-sticky-top,0px)+116px)] pt-3"
               >
                 <div className="flex items-center gap-2 mb-3 pb-2 border-b border-foreground">
                   <Icon className="w-4 h-4 text-muted-foreground" />

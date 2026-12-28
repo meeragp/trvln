@@ -17,6 +17,27 @@ Deno.test("namesMatch: shares a real word with the place part of the query", () 
   assert(!namesMatch("Isla Incahuasi, Bolivia", "Hostal Los Andes"));
 });
 
+Deno.test("namesMatch: the kind of place alone does not name it", () => {
+  assert(!namesMatch("Laguna Churup, Huaraz, Peru", "Laguna Miscanti"));
+  assert(namesMatch("Laguna Churup, Huaraz, Peru", "Laguna Churup"));
+  // Unless the kind is all the name there is.
+  assert(namesMatch("Four Lagunas, Huaraz, Peru", "Cuatro Lagunas"));
+});
+
+Deno.test("pickPlace: passes over a place far from everywhere the trip goes", () => {
+  const at = (id: string, latitude: number, longitude: number) => ({
+    id, displayName: { text: "Four Lakes" }, types: ["tourist_attraction"], photos: [photo(id)], location: { latitude, longitude },
+  });
+  const trip = [{ lat: -9.53, lng: -77.53 }, { lat: -16.5, lng: -68.15 }];
+  const alaska = at("alaska", 63.5, -150.9);
+  const huaraz = at("huaraz", -9.4, -77.4);
+  assertEquals(pickPlace([alaska, huaraz], "Four Lakes, Huaraz, Peru", true, trip)?.id, "huaraz");
+  assertEquals(pickPlace([alaska], "Four Lakes, Huaraz, Peru", true, trip), null);
+  assertEquals(placeVerdict(alaska, 0, "Four Lakes, Huaraz, Peru", true, trip), "far from the trip");
+  // Nothing to measure from, nothing ruled out.
+  assertEquals(pickPlace([alaska], "Four Lakes")?.id, "alaska");
+});
+
 Deno.test("pickPlace: skips businesses named after the sight", () => {
   const places = [
     { id: "agency", displayName: { text: "Valle de la Luna Tours" }, types: ["travel_agency", "point_of_interest"], photos: [photo("a")] },

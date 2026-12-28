@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { glanceBases, glanceDays } from "./tripGlance";
+import { beyondTitle, glanceBases, glanceDays } from "./tripGlance";
 import { makeItinerary } from "@/test/fixtures/itinerary";
 import { makeMontreal } from "@/test/fixtures/montreal";
 
@@ -44,6 +44,13 @@ describe("glanceDays", () => {
     const days = glanceDays(data, { skip: new Set(["d1-p1-a0"]) });
     expect(days[0].items).toEqual([]);
     expect(names(days[1])).not.toContain("Grand View Point trail");
+  });
+});
+
+describe("beyondTitle", () => {
+  it("leaves out what the day's title already says", () => {
+    const items = ["Laguna Churup", "Recovery time in Huaraz"].map((name, i) => ({ key: `${i}`, name }));
+    expect(beyondTitle("Laguna Churup Acclimatization Hike", items).map(i => i.name)).toEqual(["Recovery time in Huaraz"]);
   });
 });
 

@@ -13,6 +13,8 @@ import type { CostTracker } from "./costs.ts";
 //   - a business is never the answer: a search for a sight in a tourist town
 //     often lands first on a tour agency, hostel or restaurant named after it,
 //     whose photos are of a shopfront or a bed;
+//   - a place far from everywhere the trip goes is never the answer, whatever
+//     its name: lakes and valleys share names across continents;
 //   - the place's name must share a real word with the query, so a search
 //     that found nothing better than something nearby shows no photo. The one
 //     exception is Google's top answer when it is itself a sight (a landmark,
@@ -80,6 +82,17 @@ const FILLER = new Set([
   "city", "town", "old", "viewpoint", "mirador",
 ]);
 
+// Words for what kind of place it is, or how many. Sharing only one of these
+// ("Laguna Azul" and "Laguna Miscanti") does not make two names one place.
+const KIND = new Set([
+  "laguna", "lagunas", "lagoon", "lagoons", "lago", "lagos", "lake", "lakes",
+  "mount", "mountain", "mountains", "monte", "montana", "cerro", "nevado", "volcan", "volcano",
+  "valle", "valley", "canyon", "canon", "rio", "river", "glacier", "glaciar",
+  "playa", "beach", "isla", "island", "islands", "cascada", "waterfall", "waterfalls", "falls",
+  "trail", "trek", "hike", "circuit", "loop", "route", "ruta",
+  "two", "three", "four", "five", "six", "seven", "dos", "tres", "cuatro", "cinco", "seis", "siete",
+]);
+
 const fold = (s: string) =>
   s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "");
 
@@ -90,9 +103,13 @@ const words = (s: string): string[] =>
  *  "Laguna Miscanti, Antofagasta, Chile". */
 const placePart = (query: string) => query.split(",")[0];
 
-/** True when the result's name shares a real word with the place asked for. */
+/** True when the result's name shares a real word with the place asked for:
+ *  one that names it, unless all it has are words for its kind ("Four
+ *  Lagunas"). */
 export function namesMatch(query: string, displayName: string): boolean {
-  const asked = new Set(words(placePart(query)));
+  const all = words(placePart(query));
+  const naming = all.filter(w => !KIND.has(w));
+  const asked = new Set(naming.length ? naming : all);
   if (asked.size === 0) return false;
   return words(displayName).some(w => asked.has(w));
 }
@@ -117,14 +134,34 @@ const displayNameOf = (place: Json): string => {
   return "";
 };
 
+// Farther than this from every place the trip goes, a result is another place
+// of the same name. Wide enough for a day trip and for stops pinned loosely.
+const MAX_KM_AWAY = 250;
+
+function kmBetween(a: Coords, b: Coords): number {
+  const rad = Math.PI / 180;
+  const h = Math.sin((b.lat - a.lat) * rad / 2) ** 2 +
+    Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin((b.lng - a.lng) * rad / 2) ** 2;
+  return 12_742 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/** True when the place is known to be far from all of the trip's points. */
+function isFarAway(place: Json, tripPoints: Coords[] | undefined): boolean {
+  const at = place.location as Json | undefined;
+  if (!tripPoints?.length || typeof at?.latitude !== "number" || typeof at?.longitude !== "number") return false;
+  const here = { lat: at.latitude, lng: at.longitude };
+  return tripPoints.every(p => kmBetween(p, here) > MAX_KM_AWAY);
+}
+
 /** Why a search result would or would not be used: "ok", or the reason it is
  *  passed over. */
-export function placeVerdict(p: unknown, i: number, query: string, trustTopSight = true): string {
+export function placeVerdict(p: unknown, i: number, query: string, trustTopSight = true, tripPoints?: Coords[]): string {
   if (!p || typeof p !== "object") return "not a place";
   const place = p as Json;
   if (typeof place.id !== "string") return "no id";
   if (!Array.isArray(place.photos) || place.photos.length === 0) return "no photos";
   if (isBusiness(place)) return "a business";
+  if (isFarAway(place, tripPoints)) return "far from the trip";
   if (!namesMatch(query, displayNameOf(place)) && !(trustTopSight && i === 0 && isSight(place))) {
     return i === 0 && trustTopSight ? "name does not match, and not a sight" : "name does not match";
   }
@@ -135,10 +172,10 @@ export function placeVerdict(p: unknown, i: number, query: string, trustTopSight
  *  Google's top answer is trusted under another name only when it is a sight
  *  and `trustTopSight` holds: not in a search limited to attractions, whose
  *  top answer is always one, so it says nothing. */
-export function pickPlace(places: unknown, query: string, trustTopSight = true): Json | null {
+export function pickPlace(places: unknown, query: string, trustTopSight = true, tripPoints?: Coords[]): Json | null {
   if (!Array.isArray(places)) return null;
   for (const [i, p] of places.entries()) {
-    if (placeVerdict(p, i, query, trustTopSight) === "ok") return p as Json;
+    if (placeVerdict(p, i, query, trustTopSight, tripPoints) === "ok") return p as Json;
   }
   return null;
 }
@@ -151,7 +188,7 @@ export interface PlaceSearchTrace {
   picked: string | null;
 }
 
-const traceOf = (query: string, status: number, places: unknown, picked: Json | null, trustTopSight: boolean): PlaceSearchTrace => ({
+const traceOf = (query: string, status: number, places: unknown, picked: Json | null, trustTopSight: boolean, tripPoints?: Coords[]): PlaceSearchTrace => ({
   query,
   status,
   candidates: (Array.isArray(places) ? places : []).map((p, i) => {
@@ -161,7 +198,7 @@ const traceOf = (query: string, status: number, places: unknown, picked: Json | 
       primaryType: typeof place.primaryType === "string" ? place.primaryType : null,
       types: Array.isArray(place.types) ? place.types.filter((t): t is string => typeof t === "string") : [],
       photos: Array.isArray(place.photos) ? place.photos.length : 0,
-      verdict: placeVerdict(p, i, query, trustTopSight),
+      verdict: placeVerdict(p, i, query, trustTopSight, tripPoints),
     };
   }),
   picked: picked ? displayNameOf(picked) : null,
@@ -251,7 +288,7 @@ async function searchPlace(
   query: string,
   apiKey: string,
   opts: {
-    timeoutMs: number; near?: Coords; includedType?: string; trustTopSight: boolean;
+    timeoutMs: number; near?: Coords; tripPoints?: Coords[]; includedType?: string; trustTopSight: boolean;
     trace?: (t: PlaceSearchTrace) => void;
   },
 ): Promise<{ place: Json | null; named: boolean } | undefined> {
@@ -262,7 +299,7 @@ async function searchPlace(
       headers: {
         "Content-Type": "application/json",
         "X-Goog-Api-Key": apiKey,
-        "X-Goog-FieldMask": "places.id,places.displayName,places.types,places.primaryType,places.photos",
+        "X-Goog-FieldMask": "places.id,places.displayName,places.types,places.primaryType,places.location,places.photos",
       },
       body: JSON.stringify({
         textQuery: query,
@@ -281,8 +318,8 @@ async function searchPlace(
       return undefined;
     }
     const data = await response.json();
-    const place = pickPlace(data?.places, query, opts.trustTopSight);
-    opts.trace?.(traceOf(label, response.status, data?.places, place, opts.trustTopSight));
+    const place = pickPlace(data?.places, query, opts.trustTopSight, opts.tripPoints);
+    opts.trace?.(traceOf(label, response.status, data?.places, place, opts.trustTopSight, opts.tripPoints));
     if (!place) console.log(`[photos] no plain match for "${label}"`);
     const named = Array.isArray(data?.places) &&
       data.places.some((p: unknown) => !!p && typeof p === "object" && namesMatch(query, displayNameOf(p as Json)));
@@ -301,7 +338,7 @@ export async function findPlacePhoto(
   query: string,
   apiKey: string,
   opts: {
-    timeoutMs: number; near?: Coords; trace?: (t: PlaceSearchTrace) => void;
+    timeoutMs: number; near?: Coords; tripPoints?: Coords[]; trace?: (t: PlaceSearchTrace) => void;
     // Called once for each Text Search made, for its cost.
     onSearch?: () => void;
   },
@@ -332,6 +369,12 @@ export async function findPlacePhotoSets(
   queries: string[],
   opts: {
     apiKey: string | undefined; near?: Coords; deadline: number; concurrency?: number; costs?: CostTracker; phase?: string;
+    // Where to look for a query, when better known than `near`.
+    nearFor?: ReadonlyMap<string, Coords>;
+    // Where the trip goes: a place far from all of it is not the one meant.
+    // Only asked of queries in `nearFor`. The others may be for a day whose
+    // whereabouts are unknown (a locked one), far from the days that are.
+    tripPoints?: Coords[];
     // Called with what each search found, when debugging.
     trace?: (t: PlaceSearchTrace) => void;
   },
@@ -350,7 +393,8 @@ export async function findPlacePhotoSets(
       if (remaining < 500) return;
       out.set(q, await findPlacePhoto(q, opts.apiKey!, {
         timeoutMs: Math.min(5_000, remaining),
-        near: opts.near,
+        near: opts.nearFor?.get(q) ?? opts.near,
+        tripPoints: opts.nearFor?.has(q) ? opts.tripPoints : undefined,
         trace: opts.trace,
         onSearch: () => requests++,
       }));

@@ -18,8 +18,10 @@ const MAX_MOMENTS = 5;
 // different photos of it. 3: that search again finds a sight Google names in
 // another language ("Valley of the Moon"), once the first search showed the
 // name is a real place. 4: each moment says which day and stop it is, and a
-// highlight no day contains is dropped.
-export const PICTURES_VERSION = 4;
+// highlight no day contains is dropped. 5: a place far from the trip, or that
+// only shares a word like "Laguna", is no longer taken, nor a photo of
+// somewhere else.
+export const PICTURES_VERSION = 5;
 
 // Pictures made the current way, or nothing.
 const currentPictures = (data: ItineraryData | undefined): TripPictures | undefined =>
@@ -29,7 +31,7 @@ const MAX_STOPS = 10;
 export type PicturesRequest = {
   destination: string;
   highlights: string[];
-  days: { dayNumber: number; title: string; location: string; transitNote?: string; overview?: string; stops: string[]; meals?: string[] }[];
+  days: { dayNumber: number; title: string; location: string; transitNote?: string; overview?: string; stops: string[]; meals?: string[]; near?: { lat: number; lng: number } }[];
   near?: { lat: number; lng: number };
 };
 
@@ -111,14 +113,18 @@ const median = (xs: number[]) => {
   return s[Math.floor(s.length / 2)];
 };
 
+const middle = (points: { lat: number; lng: number }[]) =>
+  ({ lat: median(points.map(p => p.lat)), lng: median(points.map(p => p.lng)) });
+
 export function buildPicturesRequest(data: ItineraryData): PicturesRequest {
   const points: { lat: number; lng: number }[] = [];
   const days = picturable(data).slice(0, 30).map(d => {
     const stops: string[] = [];
     const meals: string[] = [];
+    const dayPoints: { lat: number; lng: number }[] = [];
     for (const period of d.periods ?? []) {
       for (const a of period.activities ?? []) {
-        if (a.coords) points.push(a.coords);
+        if (a.coords) dayPoints.push(a.coords);
         const stop = stopLabel(a);
         if (stop && !stops.includes(stop)) stops.push(stop);
       }
@@ -127,6 +133,7 @@ export function buildPicturesRequest(data: ItineraryData): PicturesRequest {
         if (meal && !meals.includes(meal)) meals.push(meal);
       }
     }
+    points.push(...dayPoints);
     return {
       dayNumber: d.dayNumber,
       title: d.title.slice(0, 200),
@@ -135,13 +142,14 @@ export function buildPicturesRequest(data: ItineraryData): PicturesRequest {
       ...(d.overview ? { overview: d.overview.slice(0, 800) } : {}),
       stops: stops.slice(0, MAX_STOPS),
       ...(meals.length ? { meals: meals.slice(0, MAX_STOPS) } : {}),
+      ...(dayPoints.length ? { near: middle(dayPoints) } : {}),
     };
   });
   return {
     destination: data.summary.destination.slice(0, 200),
     highlights: highlightsOf(data).map(h => h.slice(0, 300)),
     days,
-    ...(points.length ? { near: { lat: median(points.map(p => p.lat)), lng: median(points.map(p => p.lng)) } } : {}),
+    ...(points.length ? { near: middle(points) } : {}),
   };
 }
 
