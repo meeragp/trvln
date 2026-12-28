@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { StructuredItinerary } from "./StructuredItinerary";
 import { mergeEditedItinerary } from "@/lib/itineraryEdit";
@@ -31,6 +31,17 @@ describe("StructuredItinerary design", () => {
     expect(screen.getByRole("heading", { name: "Where to stay" })).toBeInTheDocument();
     expect(screen.getByText("Desert Lodge")).toBeInTheDocument();
     expect(screen.getByText("Arches timed entry")).toBeInTheDocument();
+  });
+
+  it("sums up every day on the overview, and opens the one picked", () => {
+    window.scrollTo = vi.fn() as typeof window.scrollTo;
+    render(<StructuredItinerary data={makeItinerary()} />);
+    expect(screen.getByRole("heading", { name: "At a glance" })).toBeInTheDocument();
+    expect(screen.getByText("Arches scenic drive")).toBeInTheDocument();
+    expect(screen.getByText("Mesa Arch sunrise")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Open day 2: Canyonlands Island in the Sky" }));
+    expect(screen.getByRole("button", { name: /^Day 2/ })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("says what weather to expect at the top of the overview", () => {

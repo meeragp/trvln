@@ -18,9 +18,9 @@ const pictured = () => {
   const data = makeItinerary();
   return applyTripPictures(data, buildPicturesRequest(data), {
     moments: [
-      { title: "Sunrise at Delicate Arch", effort: "5:30am start · 3 miles", photo: photo("arch") },
-      { title: "Canyonlands trails", effort: "Full day on foot", photo: photo("canyon") },
-      { title: "Dark-sky stargazing", effort: "Late night", photo: null },
+      { title: "Sunrise at Delicate Arch", effort: "5:30am start · 3 miles", dayNumber: 1, stop: "Sunset at Delicate Arch viewpoint", photo: photo("arch") },
+      { title: "Canyonlands trails", effort: "Full day on foot", dayNumber: 2, photo: photo("canyon") },
+      { title: "Dark-sky stargazing", effort: "Late night", dayNumber: 2, stop: "Stargazing at Dead Horse Point", photo: null },
     ],
     days: [
       { dayNumber: 1, effort: "Flights + 2h drive", photo: null, travel: { from: "Home", to: "Moab, Utah", mode: "flight" } },
@@ -41,9 +41,9 @@ describe("trip chooser", () => {
     expect(screen.getByRole("img", { name: "Sunrise at Delicate Arch" })).toHaveAttribute(
       "src", expect.stringContaining("place-photo?name=places%2FParch%2Fphotos%2Farch"),
     );
-    expect(screen.getByText("5:30am start · 3 miles")).toBeInTheDocument();
+    expect(screen.getByText("(5:30am start · 3 miles)")).toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: "Ana Ruiz" }).length).toBeGreaterThan(0);
-    expect(screen.getByText("Photos from Google Maps")).toBeInTheDocument();
+    expect(screen.getByText(/^Photos from Google Maps/)).toBeInTheDocument();
     // The plain list is gone once the moments are in.
     expect(screen.queryByText("Backcountry trails in Canyonlands")).not.toBeInTheDocument();
   });
