@@ -351,6 +351,8 @@ const Index = () => {
   }, [openId, unopened]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [loadingVariants, setLoadingVariants] = useState<Record<string, boolean>>({});
+  // Requested changes still being applied, by option id, so they can be cancelled.
+  const [pendingEdits, setPendingEdits] = useState<Record<string, AbortController>>({});
   const [isSuggestingThemes, setIsSuggestingThemes] = useState(false);
   const [isAnalyzingMedia, setIsAnalyzingMedia] = useState(false);
   const [isIdentifyingLocations, setIsIdentifyingLocations] = useState(false);
@@ -2169,15 +2171,18 @@ const Index = () => {
   const handleEdit = useCallback(async (editRequest: string, appliedIdea?: string) => {
     const current = itineraries[activeVariant];
     if (!current) return;
+    const controller = new AbortController();
+    setPendingEdits(prev => ({ ...prev, [current.id]: controller }));
     toast({ title: "Processing your changes...", description: "Updating the itinerary based on your request" });
     setLoadingVariants(prev => ({ ...prev, [current.id]: true }));
     try {
       const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/edit-itinerary`, {
-        method: "POST", headers: await getHeaders(),
+        method: "POST", headers: await getHeaders(), signal: controller.signal,
         body: JSON.stringify({ editRequest, currentItinerary: buildEditableItinerary(current), themeTitle: `${current.emoji} ${current.name}`, tripPreferences: plannerPreferences(forOption(preferences, current)) }),
       });
       if (!response.ok) { const e = await response.json().catch(() => ({})); throw new Error(e.error || "Failed to edit itinerary"); }
       const data = await response.json();
+      controller.signal.throwIfAborted();
       const displayContent = stripPlanningSection(data.updatedItinerary);
       if (current.structuredData) {
         // A structured trip must stay structured — dropping structuredData here
@@ -2198,13 +2203,19 @@ const Index = () => {
       }
       toast({ title: "Changes applied!", description: "Your itinerary has been updated" });
     } catch (error) {
+      if (controller.signal.aborted) {
+        toast({ title: "Changes cancelled", description: "Your itinerary is as it was" });
+        return;
+      }
       toast({ title: "Edit failed", description: error instanceof Error ? error.message : "Something went wrong", variant: "destructive" });
     } finally {
+      setPendingEdits(({ [current.id]: _done, ...rest }) => rest);
       setLoadingVariants(prev => ({ ...prev, [current.id]: false }));
     }
   }, [itineraries, activeVariant, getHeaders, preferences]);
 
   const currentItinerary = itineraries[activeVariant];
+  const pendingEdit = currentItinerary && pendingEdits[currentItinerary.id];
 
   // Asking for another option, from the sentence above the options.
   const canAddOption = itineraries.length + addingOptions < MAX_OPTIONS;
@@ -2424,6 +2435,7 @@ const Index = () => {
                     isEditing={currentItinerary ? loadingVariants[currentItinerary.id] && !isGenerating : false}
                     onRetry={handleRetryVariant}
                     onEdit={handleEdit}
+                    onCancelEdit={pendingEdit ? () => pendingEdit.abort() : undefined}
                     themeTitle={currentItinerary ? `${currentItinerary.emoji} ${currentItinerary.name}` : undefined}
                     tripPreferences={currentPreferences}
                     onUnlockRequest={handleUnlockRequest}
