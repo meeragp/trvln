@@ -65,6 +65,27 @@ describe("one-page day", () => {
     expect(text.indexOf("Moab Diner")).toBeLessThan(text.indexOf("Arrive and check in"));
   });
 
+  it("goes to the next day from the jump bar and from the end of the day", () => {
+    window.scrollTo = vi.fn() as typeof window.scrollTo;
+    const data = makeItinerary();
+    render(<StructuredItinerary data={data} />);
+    openDays();
+
+    fireEvent.click(screen.getByRole("button", { name: `Next: Day 2, ${data.days[1].title}` }));
+    expect(screen.getByRole("button", { name: /^Day\s?2(?!\d)/ })).toHaveAttribute("aria-pressed", "true");
+    expect(window.scrollTo).toHaveBeenCalled();
+    expect(screen.getByRole("heading", { name: data.days[1].title })).toHaveFocus();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Day\s?1(?!\d)/ }));
+    fireEvent.click(screen.getByRole("button", { name: `Next day: Day 2, ${data.days[1].title}` }));
+    expect(screen.getByRole("button", { name: /^Day\s?2(?!\d)/ })).toHaveAttribute("aria-pressed", "true");
+
+    // The last day leads nowhere.
+    const last = data.days[data.days.length - 1];
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(`^Day\\s?${last.dayNumber}(?!\\d)`) }));
+    expect(screen.queryByRole("button", { name: /^Next/ })).not.toBeInTheDocument();
+  });
+
   it("shows no map for an itinerary made before coordinates existed", () => {
     render(<StructuredItinerary data={makeItinerary()} />);
     openDays();
