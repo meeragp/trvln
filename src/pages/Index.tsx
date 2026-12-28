@@ -33,6 +33,7 @@ import { parseStructuredItinerary, stripPlanningSection, buildEditableItinerary,
 import { applyStayPages, fetchStayPages, staysToLookUp, type FoundStayPages } from "@/lib/stayPagesLookup";
 import { applyTripPictures, buildPicturesRequest, coverKey, coverOption, fetchTripCovers, fetchTripPictures, needsCover, needsPictures, tripMonth } from "@/lib/tripPictures";
 import type { Json } from "@/integrations/supabase/types";
+import { addPlaces, samePlace, tripPlaceName } from "@/lib/places";
 import { tripWish, inspirationItems, withItemPlaces } from "@/lib/tripPrompt";
 import { TripWish } from "@/components/TripWish";
 import type { PassAction } from "@/components/TripOptionControls";
@@ -387,7 +388,7 @@ const Index = () => {
   // Places the traveler removed from the list. Media is analyzed again at
   // generate time, which would otherwise put a removed place straight back.
   const dismissedPlacesRef = useRef<Set<string>>(new Set());
-  const isDismissed = (place: string) => dismissedPlacesRef.current.has(place.toLowerCase());
+  const isDismissed = (place: string) => [...dismissedPlacesRef.current].some(d => samePlace(d, place));
   const handleFormPreferencesChange = useCallback((next: TripPreferences, options?: { auto?: boolean }) => {
     setPreferences(prev => {
       const kept = new Set(next.cities.map(c => c.toLowerCase()));
@@ -495,7 +496,7 @@ const Index = () => {
   const entitlements = useEntitlements();
 
   useEffect(() => {
-    destinationRef.current = preferences.cities[0] ?? '';
+    destinationRef.current = tripPlaceName(preferences.cities);
   }, [preferences.cities]);
 
   useEffect(() => {
@@ -598,6 +599,7 @@ const Index = () => {
   const analyzeInspiration = useCallback(async (
     mediaUrls: string[],
     source: MediaSource,
+    captions: string[] = [],
   ): Promise<{ destinations: IdentifiedDestination[]; reading?: TripReading | null; error?: string }> => {
     if (mediaUrls.length === 0) return { destinations: [] };
     const fallbackError = "Location detection is unavailable right now. Add your destinations manually.";
@@ -606,7 +608,7 @@ const Index = () => {
     try {
       const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/analyze-inspiration`, {
         method: "POST", headers: await getHeaders(),
-        body: JSON.stringify({ mediaUrls: sent, source, today: format(new Date(), 'yyyy-MM-dd') }),
+        body: JSON.stringify({ mediaUrls: sent, source, captions: captions.slice(0, 10), today: format(new Date(), 'yyyy-MM-dd') }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) return { destinations: [], error: typeof data.error === "string" ? data.error : fallbackError };
@@ -798,7 +800,7 @@ const Index = () => {
         : preferences.media.some(m => m.type === 'video') ? 'your videos' : 'your photos'
       : notesReading?.reading
         ? notesText ? 'what you wrote' : 'your video captions'
-        : preferences.cities[0] ? `what we know about ${preferences.cities[0]}` : 'your inspiration';
+        : preferences.cities[0] ? `what we know about ${tripPlaceName(preferences.cities)}` : 'your inspiration';
 
   // With no destination in the preferences, each theme comes back set in its
   // own destination; the first is where the batch's research pass resolved,
@@ -2042,7 +2044,8 @@ const Index = () => {
         const hasVideoFrames = mediaWithUrls.some(item => item.type === 'video' && item.frameUrls?.length);
         if (allImageUrls.length > 0) {
           const source = hasPhotos && hasVideoFrames ? 'mixed' : hasVideoFrames ? 'video' : 'image';
-          const { destinations: identified, reading, error: detectError } = await analyzeInspiration(allImageUrls, source);
+          const { destinations: identified, reading, error: detectError } = await analyzeInspiration(
+            allImageUrls, source, mediaWithUrls.map(m => m.caption?.trim() ?? '').filter(Boolean));
           if (isStale()) return;
           if (detectError) toast({ title: "Couldn't identify locations from your media", description: detectError });
           if (reading) {
@@ -2056,12 +2059,10 @@ const Index = () => {
           // Kept on the item too, when it was read on its own, so the trip
           // can say where each piece of inspiration is
           effectivePreferences = { ...effectivePreferences, media: withItemPlaces(effectivePreferences.media, allImageUrls, spotted) };
-          const newLocations = spotted
-            .filter(loc => !effectivePreferences.cities.some(c =>
-              c.toLowerCase().includes(loc.toLowerCase()) || loc.toLowerCase().includes(c.toLowerCase())
-            ));
+          const cities = addPlaces(effectivePreferences.cities, spotted);
+          const newLocations = cities.slice(effectivePreferences.cities.length);
           if (newLocations.length > 0) {
-            effectivePreferences = { ...effectivePreferences, cities: [...effectivePreferences.cities, ...newLocations] };
+            effectivePreferences = { ...effectivePreferences, cities };
             setPreferences(effectivePreferences);
             toast({ title: `📍 Found ${newLocations.length} destination${newLocations.length > 1 ? 's' : ''} in your photos!`, description: newLocations.join(', ') });
           }
@@ -2394,7 +2395,7 @@ const Index = () => {
                     <h2 className="font-display text-xl text-foreground leading-tight">
                       {currentItinerary
                         ? `${currentItinerary.emoji} ${currentItinerary.name}`
-                        : preferences.cities[0] ? `Your ${preferences.cities[0].split(',')[0]} trip` : "Your trip"}
+                        : preferences.cities[0] ? `Your ${tripPlaceName(preferences.cities).split(/[,(]/)[0].trim()} trip` : "Your trip"}
                     </h2>
                     {/* Before themes exist there is nothing true to say here yet */}
                     {(currentItinerary?.structuredData?.summary?.vibeSummary || currentItinerary?.tagline) && (
@@ -2540,18 +2541,16 @@ const Index = () => {
             inferredFrom={inferredFrom}
             destinationHints={destinationHints}
             onStepChange={setInputStep}
-            onFramesReady={async (frameUrls, source) => {
+            onFramesReady={async (frameUrls, source, captions) => {
               setIsIdentifyingLocations(true);
               try {
-                const { destinations: identified, reading, error: detectError } = await analyzeInspiration(frameUrls, source);
+                const { destinations: identified, reading, error: detectError } = await analyzeInspiration(frameUrls, source, captions);
                 if (detectError) {
                   toast({ title: "Couldn't identify locations", description: detectError });
                   return;
                 }
                 // The form fills from this as it lands (see the effect above)
                 if (reading) setMediaReading(prev => mergeReadings(prev, reading));
-                const overlaps = (cities: string[], loc: string) => cities.some(c =>
-                  c.toLowerCase().includes(loc.toLowerCase()) || loc.toLowerCase().includes(c.toLowerCase()));
                 const spotted = identified
                   .filter(d => d.confidence === 'high' || d.confidence === 'medium')
                   .map(d => d.location)
@@ -2562,11 +2561,9 @@ const Index = () => {
                     return media === prev.media ? prev : { ...prev, media };
                   });
                 }
-                const newLocations = spotted
-                  .filter(loc => !overlaps(preferencesRef.current.cities, loc));
-                if (newLocations.length > 0) {
+                if (spotted.length > 0) {
                   // No toast: the places appear in the list right under the input
-                  setPreferences(prev => ({ ...prev, cities: [...prev.cities, ...newLocations.filter(loc => !overlaps(prev.cities, loc))] }));
+                  setPreferences(prev => ({ ...prev, cities: addPlaces(prev.cities, spotted) }));
                 } else if (preferencesRef.current.cities.length === 0) {
                   toast({ title: "No places spotted", description: "Try a clearer shot of a landmark, or add places yourself" });
                 }

@@ -10,6 +10,7 @@
 // research-trip), generate-itinerary runs the whole pipeline itself through
 // these same functions, so both paths build the research from one definition.
 
+import { diningTowns } from "./savedPosts.ts";
 import { eventPlaceRule, withEventPlace } from "./eventPlace.ts";
 import type { CostTracker } from "./costs.ts";
 import type { TripContext, TripPreferences } from "./tripPreferences.ts";
@@ -528,6 +529,7 @@ Four things:
 
 The traveler's request:
 - What they described: ${additionalNotes || "Not specified"}
+- Places they want to see (never list these as ones to avoid): ${cities?.join("; ") || "none named"}
 - Traveling as: ${travelersLabel}
 - Atmosphere: ${atmosphere?.join(", ") || "no preference"}
 - Interests (ranked): ${interests?.join(" > ") || "no preference"}
@@ -900,7 +902,7 @@ export async function runResearch(args: {
   // corpus (the live Maps database) and shares no rate limit with
   // Perplexity, so the two phases overlap instead of stacking.
   const placesPromise = args.includePlaces
-    ? timePhase("places_dining", () => fetchDiningPlaces(args.resolvedCities, args.placesKey, args.foodPrefs))
+    ? timePhase("places_dining", () => fetchDiningPlaces(diningTowns(args.resolvedCities), args.placesKey, args.foodPrefs))
     : Promise.resolve({ dining: [] as CityDining[], requests: 0 });
   const results = await timePhase("perplexity_research", () =>
     Promise.all(specs.map(async (spec, i) => {

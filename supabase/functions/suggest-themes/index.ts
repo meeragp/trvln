@@ -1,3 +1,4 @@
+import { postThemeRule, savedPostsSection } from "../_shared/savedPosts.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { adventureLabelFor } from "../_shared/activityLevel.ts";
@@ -38,6 +39,7 @@ const PreferencesSchema = z.object({
     preview: z.string().max(10000).optional(),
     url: z.string().max(1000).optional(),
     name: z.string().max(200).optional(),
+    caption: z.string().max(5000).optional(), // An imported post's (see savedPosts.ts)
   })).max(10).default([]),
   cities: z.array(z.string().max(100)).max(20).default([]),
   // An event's place, when the rest of the trip is open (_shared/eventPlace.ts)
@@ -288,6 +290,8 @@ Interests (ranked): ${interests?.length > 0 ? interests.join(" > ") : "Not speci
 ## ADDITIONAL NOTES
 ${additionalNotes || "None provided"}
 
+${savedPostsSection(media)}
+
 ${passedOnSection(passedOptions)}
 `.trim();
 
@@ -321,7 +325,8 @@ The themes should feel tailored to THIS specific traveler, not generic.${passedO
 Never suggest an option they already passed on (see OPTIONS THEY ALREADY PASSED ON), nor one that the reason they gave would rule out just the same.` : ""}
 ${more ? moreInstructions(count, more.current, passedOptions, more.ask.trim()) : ""}
 ${destinationInstructions(pickDestinations, chosenDestination, count, eventPlace)}
-${shapeInstructions(pickDestinations, count)}
+${shapeInstructions(pickDestinations, count, media.length > 0)}
+${!more && !pickDestinations ? postThemeRule(media) : ""}
 ${elsewhere ? elsewhereInstructions(elsewhere) : ""}
 ${responseFormat(pickDestinations, count, !!elsewhere)}`;
 

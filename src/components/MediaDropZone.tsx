@@ -24,8 +24,9 @@ interface MediaDropZoneProps {
   media: MediaItem[];
   onMediaChange: (media: MediaItem[]) => void;
   /** Called with every image worth reading once new media has uploaded:
-   *  photos as they are, videos as frames. */
-  onFramesReady?: (frameUrls: string[], source: MediaSource) => void;
+   *  photos as they are, videos as frames. Imported posts come with their
+   *  captions, which often name the places shown. */
+  onFramesReady?: (frameUrls: string[], source: MediaSource, captions?: string[]) => void;
 }
 
 export interface MediaDropZoneHandle {
@@ -255,7 +256,9 @@ export const MediaDropZone = forwardRef<MediaDropZoneHandle, MediaDropZoneProps 
     // analyzer's 20-image cap keeps frames from every video instead of
     // spending it all on the first one or two.
     const allFrameUrls = interleave(framesPerVideo);
-    if (allFrameUrls.length > 0) onFramesReady?.(allFrameUrls, 'video');
+    if (allFrameUrls.length > 0) {
+      onFramesReady?.(allFrameUrls, 'video', completed.slice(baseIndex).map(m => m?.caption ?? '').filter(Boolean));
+    }
 
     const succeeded = results.filter(r => r.status === 'fulfilled').length;
     const failed = urls.length - succeeded;

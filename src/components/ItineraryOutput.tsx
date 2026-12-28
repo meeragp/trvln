@@ -1,3 +1,4 @@
+import { tripPlaceName } from "@/lib/places";
 import { useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from "react";
 import {
   ExternalLink, Edit3, Send,
@@ -728,7 +729,7 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
     });
   }, [items, themeTitle]);
 
-  const loadingDestination = tripPreferences?.cities?.[0];
+  const loadingDestination = tripPlaceName(tripPreferences?.cities ?? []) || undefined;
 
   if (isLoading) {
     return (

@@ -1,3 +1,4 @@
+import { tripPlaceName } from "@/lib/places";
 import { useEffect, useRef, useState } from "react";
 import type { PassedOption } from "@/lib/tripOptions";
 import { ArrowRight, Link as LinkIcon, Loader2, X } from "lucide-react";
@@ -86,7 +87,7 @@ interface TripInputFormProps {
   onPreferencesChange: (preferences: TripPreferences, options?: { auto?: boolean }) => void;
   onGenerate: (pendingCity?: string) => void;
   isGenerating: boolean;
-  onFramesReady?: (frameUrls: string[], source: MediaSource) => void;
+  onFramesReady?: (frameUrls: string[], source: MediaSource, captions?: string[]) => void;
   isIdentifyingLocations?: boolean;
   /** True while what the traveler typed is being read */
   isReadingNotes?: boolean;
@@ -885,7 +886,7 @@ export function TripInputForm({
           </span>
           {destinationHints?.stay && (
             <span className="min-w-[14rem] flex-1 text-sm text-muted-foreground">
-              In {preferences.cities[0] ?? 'this area'}: {destinationHints.stay[stayBand.key]}.
+              In {tripPlaceName(preferences.cities) || 'this area'}: {destinationHints.stay[stayBand.key]}.
             </span>
           )}
         </div>

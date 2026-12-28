@@ -13,6 +13,7 @@ export const PreferencesSchema = z.object({
     preview: z.string().max(10000).optional(),
     url: z.string().max(1000).optional(), // Public URL from storage
     name: z.string().max(200).optional(),
+    caption: z.string().max(5000).optional(), // An imported post's (see savedPosts.ts)
   })).max(10).default([]),
   cities: z.array(z.string().max(100)).max(20).default([]),
   // Where an event they are attending is, when the rest of the trip is open
