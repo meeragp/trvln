@@ -8,10 +8,14 @@
 // planner records how high each day sleeps and climbs, this file holds that
 // against what a body can do, and the route pass fixes what fails.
 //
+// The answer to altitude is to acclimatise, not to stay low: a problem here
+// means a day needs more in front of it, never that it should go. So a repair
+// that takes the high day out is turned down, however well it then scores.
+//
 // Self-contained apart from planChecks (no remote imports), so its tests run
 // anywhere.
 
-import { type PlanDay, type PlanStay, samePlace, placeKey, staysFromNights } from "./planChecks.ts";
+import { anchorTokens, type PlanDay, type PlanStay, sameActivity, samePlace, placeKey, staysFromNights } from "./planChecks.ts";
 
 export interface RouteDay extends PlanDay {
   /** Metres above sea level where the traveler sleeps that night. Written only
@@ -71,7 +75,7 @@ export function checkRoute(days: RouteDay[]): RouteProblem[] {
       problems.push({
         dayNumber,
         finding: `Day ${dayNumber}: it climbs to ${metres(high)} after ${nightsUp === 0 ? "no nights" : nightsUp === 1 ? "one night" : `${nightsUp} nights`} at altitude. ` +
-          `Keep the time up high short and the rest of the day easy, and say in the description how high it is and to turn back if a headache or nausea starts.`,
+          `It stays in the trip: help it go well. Keep the walk unhurried, the time at the top short and the rest of the day easy, and say in the description how high it is and to turn back if a headache or nausea starts.`,
       });
     }
 
@@ -127,6 +131,8 @@ export function altitudeNote(days: RouteDay[]): string | null {
 export interface RouteFix {
   /** Today's day numbers in their new order. */
   order?: unknown;
+  /** What decides the order, for the days' writers. */
+  tripLogic?: unknown;
   /** Days whose content changes, keyed by their NEW dayNumber. */
   days?: unknown;
 }
@@ -138,6 +144,7 @@ export interface FixedRoute {
   order: number[];
   /** New day numbers whose content was rewritten. */
   patched: Set<number>;
+  tripLogic?: string;
 }
 
 const PATCH_TEXT = ["title", "location", "area", "transitNote"] as const;
@@ -217,11 +224,28 @@ export function applyRouteFix(
     if (i > 0 && order[i - 1] !== order[i] - 1 && !patched.has(i + 1)) delete day.transitNote;
   });
 
+  // Lost high days: the outing gone from the trip, or the trip never going as
+  // high again. Compared by words, since a kept one may be reworded.
+  const nowDone = out.flatMap(d => d.anchors ?? []).map(anchorTokens);
+  for (const day of days) {
+    if (num(day.highestPointM) < HIGH_DAYS[HIGH_DAYS.length - 1].above) continue;
+    const kept = (day.anchors ?? []).some(a => {
+      const was = anchorTokens(a);
+      return nowDone.some(t => sameActivity(was, t) || (was.size > 0 && [...was].every(w => t.has(w))));
+    });
+    if (day.anchors?.length && !kept) return { rejected: `it drops "${day.anchors[0]}" instead of preparing for it` };
+  }
+  const peak = (list: RouteDay[]) => Math.max(0, ...list.map(d => num(d.highestPointM)));
+  if (peak(days) >= HIGH_DAYS[HIGH_DAYS.length - 1].above && peak(out) < peak(days) - 500) {
+    return { rejected: "it lowers the trip's high point instead of preparing for it" };
+  }
+
   const before = checkRoute(days).length;
   const after = checkRoute(out).length;
   if (after > before) return { rejected: `it leaves ${after} problem(s) where there were ${before}` };
 
-  return { days: out, stays: staysFromNights(outNights), order, patched };
+  return { days: out, stays: staysFromNights(outNights), order, patched,
+    ...(typeof fix.tripLogic === "string" && fix.tripLogic.trim() ? { tripLogic: fix.tripLogic.trim() } : {}) };
 }
 
 /** Notes and findings written about the old order, renumbered for the new

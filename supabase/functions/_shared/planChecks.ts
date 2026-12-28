@@ -26,14 +26,14 @@ const STOPWORDS = new Set([
 
 // An anchor reads "Name, where it sits" — compare the name, not the location
 // word, or two different things in the same town would look alike.
-const anchorTokens = (anchor: string) =>
+export const anchorTokens = (anchor: string) =>
   new Set(
     anchor.split(",")[0].toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")
       .replace(/[^a-z0-9\s]/g, " ").split(/\s+/)
       .filter(w => w.length > 2 && !STOPWORDS.has(w)),
   );
 
-const sameActivity = (a: Set<string>, b: Set<string>) => {
+export const sameActivity = (a: Set<string>, b: Set<string>) => {
   if (a.size === 0 || b.size === 0) return false;
   let shared = 0;
   for (const t of a) if (b.has(t)) shared++;

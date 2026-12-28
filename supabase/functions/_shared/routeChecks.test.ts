@@ -138,3 +138,30 @@ Deno.test("the altitude note says how high, only when the trip goes high, and na
   strictEqual(/\bday \d/i.test(note), false);
   strictEqual(altitudeNote([{ location: "Lisbon" }, { sleepAltitudeM: 2040, highestPointM: 2900 }]), null);
 });
+
+Deno.test("a fix that drops the high day instead of preparing for it is turned down", () => {
+  const drop = applyRouteFix(eager(), eagerStays(), {
+    days: [{ dayNumber: 3, title: "Cusco on foot", anchors: ["San Pedro market"], highestPointM: 3400, hoursOut: 5 }],
+  });
+  ok("rejected" in drop && /drops "Rainbow Mountain"/.test(drop.rejected), JSON.stringify(drop));
+  // Kept in name only, at a height that is not the mountain's.
+  const lower = applyRouteFix(eager(), eagerStays(), { days: [{ dayNumber: 3, highestPointM: 3500 }] });
+  ok("rejected" in lower && /high point/.test(lower.rejected), JSON.stringify(lower));
+});
+
+Deno.test("a lesser day turned into an acclimatising one is taken, and the high day kept", () => {
+  const fixed = applied(applyRouteFix(eager(), eagerStays(), {
+    tripLogic: "Builds up to Rainbow Mountain.",
+    order: [1, 4, 5, 2, 3, 6],
+    days: [
+      { dayNumber: 4, title: "Slow day above Cusco", anchors: ["Sacsayhuamán walk"] },
+      { dayNumber: 5, anchors: ["Rainbow Mountain summit walk, Vinicunca"] },
+    ],
+  }));
+  assertEquals(checkRoute(fixed.days), []);
+  strictEqual(fixed.tripLogic, "Builds up to Rainbow Mountain.");
+});
+
+Deno.test("what a high day's writer is told keeps it in the trip", () => {
+  ok(checkRoute(eager())[1].finding.includes("stays in the trip"));
+});
