@@ -144,7 +144,7 @@ Replace it with something that clearly satisfies that request.`;
 
 RULES:
 1. Return ONLY valid JSON with exactly three fields: {"name": "...", "description": "...", "priceRange": "..."}
-2. "name" is the restaurant's real, specific name (no markdown). "description" is 1 short plain-prose sentence on what to order or the vibe — no markdown, no URLs. "priceRange" is the NEW restaurant's typical spend, the amount alone, in the same style and currency as the current one (e.g. "$40–$70/person").
+2. "name" is the restaurant's real, specific name (no markdown). "description" is 1 short plain-prose sentence on what to order or the vibe — no markdown, no URLs. "priceRange" is the NEW restaurant's typical spend, just the price and always with its currency symbol, in the same style and currency as the current one (e.g. "$40–$70/person").
 3. Suggest a real, specific, different establishment — never a reworded version of the one being replaced.
 4. Do NOT suggest the OTHER restaurant already recommended for this same meal slot (see "OTHER OPTION THIS SLOT"). It is perfectly fine to suggest a place that appears on a different day — only this one meal slot must stay distinct.
 5. Match the meal period in "${itemContext}" (breakfast/café for Morning, lunch for Afternoon, dinner for Evening) and prefer somewhere near that period's activities. Convenience never outranks the request: for a special meal, anywhere in the same city is fine.
@@ -157,7 +157,7 @@ ${TRAVELER_VOICE_RULE}`
 RULES:
 1. Return ONLY valid JSON with exactly four fields: {"name": "...", "description": "...", "cost": "...", "duration": "..."}
 2. "name" is a short activity title (3-6 words, no markdown)
-3. "description" is 1-2 plain prose sentences describing what to do — no markdown, no URLs, no bullet points. "cost" is the NEW activity's price per person, the amount alone, in the same style and currency as the current one (or "Free"). "duration" is roughly how long the NEW activity takes (e.g. "2 hours").
+3. "description" is 1-2 plain prose sentences describing what to do — no markdown, no URLs, no bullet points. "cost" is the NEW activity's price per person, just the price and always with its currency symbol, in the same currency as the current one (e.g. "$45/person", or "Free"). "duration" is roughly how long the NEW activity takes (e.g. "2 hours").
 4. The replacement must be GENUINELY different — never a rewording of the activity being replaced. It can be the same KIND of outing at a different place: when the request is about a dinner, a show or a party, the replacement is still a dinner, a show or a party, and "name" includes the venue.
 5. NEVER suggest something that already appears anywhere in the plan (see "ALREADY IN THE PLAN"). Duplicates are the most common failure — double-check the name and the underlying place/experience against that list before answering.
 6. PREFER pulling from the "ALMOST ADDED / ALTERNATIVES" list when one of those fits the slot and fully satisfies the request in FEEDBACK. Otherwise use something else.

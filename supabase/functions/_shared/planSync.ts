@@ -39,6 +39,7 @@ interface Stop {
   /** The meal the traveler goes to, or an activity; not a meal's alternative. */
   main: boolean;
   price: string;
+  about: string;
   label: string;
   placeId: string;
 }
@@ -58,6 +59,7 @@ function stopsOf(itinerary: unknown): Stop[] {
             id: str(s.id), name, kind, dayNumber, slot: str(period.label), itemIdx,
             main: kind === "activity" || itemIdx === primary,
             price: str(kind === "activity" ? s.cost : s.priceRange),
+            about: str(s.description).slice(0, 400),
             label: (str(s.mapQuery) || name).slice(0, 200),
             placeId: isObj(s.coords) ? str(s.coords.placeId) : "",
           });
@@ -80,6 +82,8 @@ export interface PlanChange {
   kind: "activity" | "dining";
   old?: string;
   new?: string;
+  /** What the new stop is, for writing about it. */
+  about?: string;
 }
 
 /** The stops that differ between two versions of a plan. */
@@ -93,10 +97,10 @@ export function planChanges(before: unknown, after: unknown): PlanChange[] {
     const at = { dayNumber: g.dayNumber, slot: g.slot, kind: g.kind };
     const n = fresh.find(f => !paired.has(f) && f.kind === g.kind && f.dayNumber === g.dayNumber && f.slot === g.slot && f.itemIdx === g.itemIdx);
     if (n) paired.add(n);
-    out.push(n ? { type: "swap", ...at, old: g.name, new: n.name } : { type: "cut", ...at, old: g.name });
+    out.push(n ? { type: "swap", ...at, old: g.name, new: n.name, ...(n.about ? { about: n.about } : {}) } : { type: "cut", ...at, old: g.name });
   }
   for (const f of fresh) {
-    if (!paired.has(f)) out.push({ type: "add", dayNumber: f.dayNumber, slot: f.slot, kind: f.kind, new: f.name });
+    if (!paired.has(f)) out.push({ type: "add", dayNumber: f.dayNumber, slot: f.slot, kind: f.kind, new: f.name, ...(f.about ? { about: f.about } : {}) });
   }
   for (const n of now) {
     const from = was.filter(s => sameStop(s, n));
@@ -129,6 +133,23 @@ function stopPrice(price: string, headCount: number | null): Range | null {
   if (!share) return null;
   const low = num(m[2]) / share;
   return { symbol: symbolOf(m[1]), low, high: m[3] ? num(m[3]) / share : low };
+}
+
+/**
+ * A price given as a number alone ("129", "40-70 per person") with the
+ * currency it was asked for in: that of the stop it replaces, or else the one
+ * currency every priced stop of the trip shares. Left as it is when neither
+ * says, since a wrong currency is worse than none.
+ */
+export function withCurrency(price: string, replaced: string, itinerary: unknown): string {
+  const m = price.trim().match(/^(\d[\d,]*(?:\.\d+)?)(?:\s?(?:–|-|—|to)\s?(\d[\d,]*(?:\.\d+)?))?\s*((?:\/|per\s|each\b|pp\b|for\s).*)?$/i);
+  if (!m) return price;
+  const symbolIn = (s: string) => s.match(PRICE)?.[1];
+  const used = new Set(stopsOf(itinerary).flatMap(s => symbolIn(s.price) ?? []));
+  const symbol = symbolIn(replaced) ?? (used.size === 1 ? [...used][0] : undefined);
+  if (!symbol) return price;
+  const unit = m[3] ? (m[3].startsWith("/") ? m[3] : ` ${m[3]}`) : "/person";
+  return `${symbol}${m[1]}${m[2] ? `–${symbol}${m[2]}` : ""}${unit}`;
 }
 
 /** "$1,400–$2,100" moved by an amount. Null when it holds anything but one price or range. */
@@ -248,6 +269,14 @@ const rename = (text: unknown, from: string, to: string) =>
     ? text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(from)}(?![\\p{L}\\p{N}])`, "giu"), () => to)
     : text;
 
+const MEAL: Record<string, string> = { morning: "Breakfast", afternoon: "Lunch", evening: "Dinner" };
+/** The highlight a new stop gets until, or unless, the prose pass writes a better one. */
+const standIn = (c: PlanChange): string => {
+  const name = c.new ?? "";
+  const meal = c.kind === "dining" ? MEAL[c.slot.toLowerCase()] : undefined;
+  return meal && !/\b(breakfast|brunch|lunch|dinner|supper)\b/i.test(name) ? `${meal} at ${name}` : name;
+};
+
 /**
  * `after` with everything that spoke of a stop in `before` brought into line.
  * `notes` are assumptions known to be about a stop that left (the app places
@@ -278,7 +307,7 @@ export function reconcilePlan<T>(before: unknown, after: T, opts: { headCount?: 
   const highlights = list.flatMap((h, i) => {
     const c = typeof h === "string" ? isGone(h) ?? momentGone(i) : undefined;
     // Its replacement stands in for it until the prose pass writes a better one.
-    return !c ? [h] : c.new ? [c.new] : [];
+    return !c ? [h] : c.new ? [standIn(c)] : [];
   }).filter((h, i, all) => all.indexOf(h) === i);
 
   const prose = (text: unknown) => gone.reduce<unknown>((t, c) => (c.new ? rename(t, c.old!, c.new) : t), text);
@@ -361,14 +390,16 @@ const touchedDays = (r: PlanSyncRequest) => new Set(r.changes.flatMap(c => [c.da
 
 const describe = (c: PlanChange) => {
   const at = `day ${c.dayNumber}, ${c.slot.toLowerCase()}`;
-  if (c.type === "swap") return `${at}: "${c.old}" was replaced by "${c.new}"`;
+  const about = c.about ? ` (${c.about})` : "";
+  if (c.type === "swap") return `${at}: "${c.old}" was replaced by "${c.new}"${about}`;
   if (c.type === "cut") return `${at}: "${c.old}" was removed`;
-  if (c.type === "add") return `${at}: "${c.new}" was added`;
+  if (c.type === "add") return `${at}: "${c.new}" was added${about}`;
   return `"${c.new}" moved from day ${c.fromDay} to ${at}`;
 };
 
 export function planSyncPrompt(r: PlanSyncRequest, voiceRule = ""): { system: string; user: string } {
   const days = [...touchedDays(r)].sort((a, b) => a - b);
+  const placeholders = r.highlights.filter(h => r.changes.some(c => c.new && (h === c.new || h === standIn(c))));
   return {
     system: `Some stops of a finished trip plan changed. The stops are right; the text around them was written for the old ones. Correct only the text that is no longer true of the plan as it is now, and leave everything else out of your answer.
 
@@ -376,7 +407,7 @@ Answer with ONLY this JSON object, omitting any field that needs no change:
 {"days": [{"dayNumber": 1, "title": "...", "overview": "...", "transitNote": "..."}], "highlights": ["..."], "vibeSummary": "...", "removeNotes": [0], "removeBookings": [0]}
 
 - "days": only days ${days.join(", ")}, and only the fields that are wrong now. A title that still describes the day stays. A title is at most 8 words; an overview is 1-2 sentences on how the day fits together.
-- "highlights": the COMPLETE list, only if one of them is wrong now or is just a bare stop name. Keep every true highlight word for word and in its place. Each must be something the plan actually contains, in the style and length of the others. Never more of them than there are now.
+- "highlights": the COMPLETE list, only if one of them is wrong now or is listed under PLACEHOLDER HIGHLIGHTS. Rewrite each placeholder in its place: still name the stop, and say what is good about it, using only what WHAT CHANGED says of it. Keep every other true highlight word for word and in its place. Each must be something the plan actually contains, in the style and length of the others. Never more of them than there are now.
 - "vibeSummary": only if it names or promises something no longer in the plan. One sentence.
 - "removeNotes" and "removeBookings": the numbers of notes and bookings that were ONLY about a stop that is no longer in the plan. When unsure, leave it in.
 - Plain text, no markdown. Never mention the change itself, what a stop replaced, or that anything was updated. Never invent a place, time or fact.
@@ -399,7 +430,10 @@ vibeSummary: ${r.vibeSummary || "(none)"}
 
 HIGHLIGHTS
 ${r.highlights.map(h => `- ${h}`).join("\n") || "(none)"}
-
+${placeholders.length ? `
+PLACEHOLDER HIGHLIGHTS (rewrite these)
+${placeholders.map(h => `- ${h}`).join("\n")}
+` : ""}
 NOTES
 ${r.notes.map((n, i) => `${i}. ${n}`).join("\n") || "(none)"}
 
