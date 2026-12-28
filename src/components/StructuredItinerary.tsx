@@ -1219,7 +1219,7 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
           )}
 
           {data.alternatives && data.alternatives.length > 0 && (
-            <details className="group rounded-xl border border-border/40 bg-muted/20 p-4">
+            <details open className="group rounded-xl border border-border/40 bg-muted/20 p-4">
               <summary className="flex cursor-pointer items-center gap-2 list-none">
                 <span className="text-xs font-semibold text-muted-foreground">Also consider</span>
                 <span className="text-xs text-muted-foreground/70">{data.alternatives.length} other idea{data.alternatives.length === 1 ? '' : 's'}</span>
