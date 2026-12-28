@@ -175,6 +175,15 @@ describe("hotel booking links", () => {
     return data;
   };
 
+  it("shows a price's fine print as a note, not in the price", () => {
+    const data = withHotels();
+    data.accommodation[0].options[0].pricePerNight = "$0–$25 (campsite fee Bs 10–15 per person)";
+    render(<StructuredItinerary data={data} />);
+    fireEvent.click(screen.getByRole("button", { name: "Bookings" }));
+    expect(screen.getByText("$0–$25")).toHaveTextContent(/^\$0–\$25\/night$/);
+    expect(screen.getByText("Campsite fee Bs 10–15 per person")).toBeInTheDocument();
+  });
+
   it("links each hotel only where it is listed, and says so where it is not", () => {
     // Places to stay are on the Bookings tab
     render(<StructuredItinerary data={withHotels()} stayPagesLoading />);
