@@ -152,6 +152,33 @@ Deno.test("the full round: revise, accept some, publish v2; invitees see v2 with
   strictEqual(((await organizer({ action: "get" })).body as any).proposal, null);
 });
 
+Deno.test("publishing brings the text around the changed stops into line, even when the text pass fails", async () => {
+  for (const answer of ["patch", "fails"]) {
+    const { store, stopId } = await setup();
+    const before = (store.trips[0].variants as any[])[0].structuredData;
+    before.summary = { ...before.summary, highlights: ["Sintra hike", "Belém Tower"] };
+    before.days[0].title = "Tower and hills";
+    const change = swapSintra(stopId("Sintra hike"));
+    const call = (input: Record<string, unknown>) => handleOrganizerFeedback({
+      store,
+      revise: async () => ({ raw: { changes: [change] }, model: "test" }),
+      lookupPlace: async () => ({ location: null, hours: null }),
+      syncPlan: async request => {
+        assertEquals(request.changes.map(c => [c.type, c.old, c.new]), [["swap", "Sintra hike", "Gulbenkian Museum"]]);
+        if (answer === "fails") throw new Error("down");
+        return { days: [{ dayNumber: 1, title: "Tower and gardens" }], removeNotes: [], removeBookings: [] };
+      },
+    }, "organizer-1", { tripId: "trip-1", variantId: "slow", ...input } as any);
+    const { proposal } = (await call({ action: "revise" })).body as any;
+    await call({ action: "decide", proposalId: proposal.id, all: true, decision: "accepted" });
+    strictEqual((await call({ action: "publish", proposalId: proposal.id })).status, 200);
+    const v2 = store.versions.find(v => v.version_number === 2)!.itinerary as any;
+    assertEquals(v2.summary.highlights, ["Gulbenkian Museum", "Belém Tower"]);
+    strictEqual(v2.days[0].title, answer === "patch" ? "Tower and gardens" : "Tower and hills");
+    assertEquals((store.trips[0].variants as any[])[0].structuredData, v2);
+  }
+});
+
 Deno.test("accept all, and publishing with nothing accepted is refused", async () => {
   const { store, stopId, organizer, answers } = await setup();
   answers.push({ changes: [swapSintra(stopId("Sintra hike")), moveLx(stopId("LX Factory"))] });

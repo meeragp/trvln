@@ -304,7 +304,7 @@ describe("stop cards", () => {
   });
 
   it("keep their votes and comment box working on top of the link", () => {
-    render(<StructuredItinerary data={makeItinerary()} />);
+    render(<StructuredItinerary onSwapStop={() => {}} data={makeItinerary()} />);
     openDays();
     const card = screen.getByRole("link", { name: "Moab Diner" }).parentElement as HTMLElement;
     fireEvent.click(within(card).getByTitle("Request a change"));

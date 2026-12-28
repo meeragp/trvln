@@ -12,6 +12,7 @@ import {
   applyChanges, bookAheadDiff, checkNames, cleanRevision, feedbackRefs, publicChangelog, revisionPrompt,
   type RevisionChange,
 } from "./revision.ts";
+import { applyPlanPatch, buildPlanSync, planChanges, type PlanPatch, type PlanSyncRequest, reconcilePlan } from "./planSync.ts";
 import { checkRevision, type LookupPlace } from "./revisionChecks.ts";
 import { ideaExtract, ideaPlace, ideaSourceText, runIdea, toSummaryIdea, type IdeaDeps } from "./inspiration.ts";
 import { latestPublished, type HandlerResult } from "./shareTrip.ts";
@@ -39,6 +40,8 @@ export interface OrganizerFeedbackDeps {
   lookupPlace?: LookupPlace;
   /** Reads friends' ideas that are still pending before a revision. */
   ideas?: IdeaDeps;
+  /** Corrects the text around stops a published revision changed. Null leaves it as it is. */
+  syncPlan?: (request: PlanSyncRequest) => Promise<PlanPatch | null>;
   now?: () => Date;
 }
 
@@ -177,6 +180,15 @@ function workingCopy(trip: { variants: unknown }, variantId: string, fallback: u
   const data = index >= 0 && isObj(variants[index]) ? (variants[index] as Json).structuredData : null;
   const itinerary = isObj(data) && Array.isArray(data.days) && data.days.length ? data : fallback;
   return { index, itinerary: ensureStopIds(itinerary).itinerary };
+}
+
+/** How many are going, or null when it was never said. */
+function headCountOf(preferences: unknown): number | null {
+  if (!isObj(preferences)) return null;
+  const { travelers, groupSize } = preferences;
+  if (travelers === "solo") return 1;
+  if (travelers === "couple") return 2;
+  return typeof travelers === "string" && travelers && typeof groupSize === "number" && groupSize > 0 ? groupSize : null;
 }
 
 /** Same stops in the same places, and the same book-ahead list. */
@@ -406,8 +418,17 @@ async function revision(
     c.reason = countReason(c);
   }
   const stillNamed = new Set(checkNames(accepted, names, [destination]));
-  const { itinerary, applied, skipped } = applyChanges(working.itinerary, accepted.filter(c => !stillNamed.has(c.id)));
+  const { itinerary: revised, applied, skipped } = applyChanges(working.itinerary, accepted.filter(c => !stillNamed.has(c.id)));
   if (!applied.length) return fail(409, "nothing_to_apply");
+
+  // The highlights, day titles, notes, bookings and budget follow the stops
+  // before anyone sees the new version.
+  let itinerary = reconcilePlan(working.itinerary, revised, { headCount: headCountOf(trip.preferences) });
+  if (deps.syncPlan) {
+    const request = buildPlanSync(itinerary, planChanges(working.itinerary, revised));
+    const patch = request.changes.length ? await deps.syncPlan(request).catch(() => null) : null;
+    if (patch) itinerary = applyPlanPatch(itinerary, request, patch);
+  }
 
   const changelog: Record<string, unknown>[] = publicChangelog(applied);
   if (planShape(working.itinerary) !== planShape(current.itinerary)) {

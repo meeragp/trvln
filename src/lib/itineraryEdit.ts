@@ -1,6 +1,7 @@
 import type { ItineraryData, StayPages, TripIdea } from "@/types/itinerary";
 import { addedDaysAfter } from "@/lib/addedDays";
 import { regraftCoords } from "@/lib/dayRoute";
+import { reconcilePictures } from "@/lib/planSync";
 import { regraftStopIds } from "@/lib/stopIds";
 
 // Helpers for the whole-itinerary edit flow: what gets sent to the
@@ -124,10 +125,11 @@ export const mergeEditedItinerary = (
   if (!isRenderableItinerary(parsed)) return null;
   // Pictures are kept as they were: each is marked with the day title or
   // highlights it was made for, so whatever the edit changed is looked up
-  // again (lib/tripPictures.ts).
+  // again (lib/tripPictures.ts); what it says of stops the edit moved or cut
+  // is corrected here.
   const addedDays = addedDaysAfter(parsed, previous);
   const { addedDays: _ignored, ...merged } = regraftStopIds(regraftStayPages(regraftCoords(parsed, previous), previous), previous);
-  return {
+  return reconcilePictures(previous, {
     ...merged,
     // The edit keeps the trip's pricing basis (per person, or the whole party)
     budget: { ...merged.budget, ...(previous.budget?.perPerson ? { perPerson: true } : {}) },
@@ -136,7 +138,7 @@ export const mergeEditedItinerary = (
     ...(addedDays ? { addedDays } : {}),
     ...(previous.pictures ? { pictures: previous.pictures } : {}),
     ...(previous.stopPhotos ? { stopPhotos: previous.stopPhotos } : {}),
-  };
+  });
 };
 
 // A hotel kept through an edit keeps its looked-up pages; one the edit added

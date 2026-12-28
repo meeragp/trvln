@@ -59,15 +59,11 @@ export function mainDiningIdx(
 /**
  * @param skip Keys of stops not to suggest (closed when they are planned):
  *   they get no number and no pin, and a skipped meal's alternative stands in.
- * @param replaced Keys of items the traveler swapped for something else in
- *   this session. Their name still shows, but their old coordinates belong to
- *   the place that was replaced, so they lose their pin.
- * @param names Display-name overrides, keyed like `replaced`.
  */
 export function buildDayStops(
   day: ItineraryDay,
   dayIdx: number,
-  opts: { replaced?: ReadonlySet<string>; names?: Readonly<Record<string, string | undefined>>; skip?: ReadonlySet<string> } = {},
+  opts: { skip?: ReadonlySet<string> } = {},
 ): DayStop[] {
   const stops: Omit<DayStop, "number">[] = [];
   day.periods.forEach((period, p) => {
@@ -76,8 +72,8 @@ export function buildDayStops(
       if (opts.skip?.has(key)) return [];
       return [{
         key, periodIdx: p, periodLabel: period.label, kind: "activity", itemIdx: i,
-        name: opts.names?.[key] ?? a.name,
-        coords: opts.replaced?.has(key) ? undefined : a.coords,
+        name: a.name,
+        coords: a.coords,
       }];
     });
     const mealIdx = mainDiningIdx(period.dining, i => !!opts.skip?.has(diningKey(dayIdx, p, i)));
@@ -87,8 +83,8 @@ export function buildDayStops(
       const key = diningKey(dayIdx, p, mealIdx);
       meal.push({
         key, periodIdx: p, periodLabel: period.label, kind: "dining", itemIdx: mealIdx,
-        name: opts.names?.[key] ?? d.name,
-        coords: opts.replaced?.has(key) ? undefined : d.coords,
+        name: d.name,
+        coords: d.coords,
       });
     }
     stops.push(...(mealComesFirst(period.label) ? [...meal, ...acts] : [...acts, ...meal]));

@@ -232,6 +232,7 @@ ${TRAVELER_VOICE_RULE} An edit is no exception: a changed or new item never ment
 - A new stay's "pricePerNight" is ONLY the amount or range ("$65–$90"), with no words, brackets or "/night"; anything else about the cost goes in "why"
 - Every place to stay you add or swap in must be in a neighborhood known to be safe for visitors, including after dark. Never move a stay into an area with a reputation for crime or one visitors are told to avoid, even if the traveler asks for something cheaper — choose the cheapest option in a safe area instead and say why
 - If the edit changes costs, keep "budget" and "summary.totalBudget" consistent with the new plan. When the current budget has "perPerson": true, every line and the total stay per person (shared costs split evenly); keep "perPerson": true
+- Keep the WHOLE document in step with your edit. These describe the plan, so whatever the edit makes untrue in them is affected content and must be corrected: each changed day's "title", "location", "transitNote" and "overview"; "summary.highlights" (each one must be something the plan still contains), "summary.vibeSummary" and "summary.assumptions"; "bookingChecklist" (drop bookings for stops that left, add ones for new stops that need booking); "alternatives" (drop one that is now in the plan); "flights", and "accommodation" locations and nights; and, when the number of days changes, "summary.duration" and every "dayNumber"
 - Preserve every field of every unaffected item byte-for-byte — do not rewrite, reorder, or reformat content the edit does not touch
 - Do not invent new field names. If the input contains a field this schema does not list, preserve it unchanged — never drop it.`;
 
@@ -324,9 +325,9 @@ After </edit_planning>, output the COMPLETE updated itinerary.
 
 ## Important Guidelines
 
-- Make ONLY the changes requested - preserve everything else EXACTLY
-- If the edit affects one day, other days should remain unchanged
-- Maintain consistent budget if the user didn't ask to change it
+- Make ONLY the changes requested, plus what they make untrue elsewhere (summary, highlights, day titles, bookings, budget) - preserve everything else EXACTLY
+- If the edit affects one day, other days' plans should remain unchanged
+- Keep the budget as it is unless the edit changes what the trip costs
 - Keep the same level of detail and style as the original
 - If adding new activities/restaurants, provide the same detail level as existing ones
 - Ensure transportation and timing still make sense after the edit

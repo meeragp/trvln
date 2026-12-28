@@ -9,6 +9,7 @@ import type { LookupPlace } from "../_shared/revisionChecks.ts";
 import { scaleTokens, sonnetModel, sonnetProfile } from "../_shared/anthropic.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { liveIdeaDeps } from "../_shared/ideaServices.ts";
+import { askPlanPatch } from "../_shared/planSyncCall.ts";
 import { placesSearch } from "../_shared/placesSearch.ts";
 
 // The organizer's view of a shared theme's feedback, the AI summary of it,
@@ -125,16 +126,19 @@ serve(async (req) => {
     if (!parsed.success) return json(400, { error: "invalid_input" });
     const userId = await resolveUserId(req);
     const places = new CostTracker();
+    const sync = new CostTracker();
     const result = await handleOrganizerFeedback(
       {
         store: supabaseFeedbackStore(supabaseAdmin), summarize, revise, lookupPlace: placesLookup(places),
         // A revise first finishes reading friends' ideas that are still pending.
         ideas: liveIdeaDeps(places),
+        syncPlan: request => askPlanPatch(request, sync),
       },
       userId,
       parsed.data,
     );
     if (parsed.data.action === "revise") void persistCost(places, { function_name: "trip-feedback" });
+    if (sync.entries.length) void persistCost(sync, { function_name: "trip-feedback" });
     return json(result.status, result.body);
   } catch (e) {
     console.error("[trip-feedback] failed:", e instanceof Error ? e.message : e);
