@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useMemo, useRef, lazy, Suspense, Fragment, type ReactNode } from "react";
-import type { ItineraryData, PlacePhoto, TripMoment } from "@/types/itinerary";
+import type { ItineraryData, PlacePhoto, TripIdea, TripMoment } from "@/types/itinerary";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
@@ -9,6 +9,7 @@ import { LockedPanel } from "./LockedPanel";
 import { reservationsToShow } from "@/lib/reservations";
 import { TripMoments } from "./TripMoments";
 import { TripGlance } from "./TripGlance";
+import { TripIdeas } from "./TripIdeas";
 import { glanceBases, glanceDays } from "@/lib/tripGlance";
 import { MapBoundary } from "@/components/MapBoundary";
 import { TripPhoto } from "./TripPhoto";
@@ -18,6 +19,7 @@ import { StopArt } from "./StopArt";
 import { stopPhotoFor } from "@/lib/stopPhotos";
 import { dayPictureFor, momentTarget, momentsFor } from "@/lib/tripPictures";
 import { adultsFor, buildStayLinks, isVacationRental, hotelPages, monthStart, perRoomFor, stayCardUrl, stayDates, dayDates } from "@/lib/stayLinks";
+import { withAddedDays } from "@/lib/addedDays";
 import { splitStayPrice } from "@/lib/stayPrice";
 import { partySize } from "@/lib/party";
 import { budgetTotals, inDollars, totalLabel } from "@/lib/budgetTotals";
@@ -243,6 +245,10 @@ interface Props {
   readOnly?: boolean;
   /** Each hotel's own pages are being looked up; its links are searches until then. */
   stayPagesLoading?: boolean;
+  /** Works one of the "Also consider" ideas into the plan. Absent where the trip can't be edited. */
+  onApplyIdea?: (idea: TripIdea) => void;
+  /** The trip is being rewritten, so no other idea can be applied yet. */
+  isUpdating?: boolean;
   /** Called with the day on screen, so its stop photos can be looked up. */
   onDayShown?: (dayIdx: number) => void;
 }
@@ -274,7 +280,7 @@ const planOutline = (data: ItineraryData, swaps: Record<ActivityKey, FeedbackSta
   alternatives: data.alternatives?.map(a => ({ title: a.title, description: a.description })),
 });
 
-export function StructuredItinerary({ data, tripPreferences, editButton, editPanel, onUnlockRequest, lockedLabel, lockedNote, renderStopFooter, readOnly, stayPagesLoading, onDayShown }: Props) {
+export function StructuredItinerary({ data, tripPreferences, editButton, editPanel, onUnlockRequest, lockedLabel, lockedNote, renderStopFooter, readOnly, stayPagesLoading, onDayShown, onApplyIdea, isUpdating }: Props) {
   const [activeTab, setActiveTab] = useState<Tab>('overview');
   const [activeDayIdx, setActiveDayIdx] = useState(0);
   const [activeStopKey, setActiveStopKey] = useState<ActivityKey | null>(null);
@@ -374,10 +380,15 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
   const hasFormDates = tripPreferences?.dateFlexibility === 'strict' && !!tripPreferences?.startDate;
   const recommendedDates = data.summary.recommendedDates;
   const flightDates = data.flights?.dates;
+  // Days an edit added run past the end date the traveler gave.
+  const endDate = useMemo(
+    () => withAddedDays({ endDate: tripPreferences?.endDate }, { addedDays: data.addedDays }).endDate,
+    [tripPreferences?.endDate, data.addedDays],
+  );
   const { stayDatesByLocation, exampleDates } = useMemo(() => {
     if (hasFormDates) {
       return {
-        stayDatesByLocation: stayDates(data.accommodation, tripPreferences?.startDate, tripPreferences?.endDate),
+        stayDatesByLocation: stayDates(data.accommodation, tripPreferences?.startDate, endDate),
         exampleDates: !!tripPreferences?.flexibleDays,
       };
     }
@@ -388,14 +399,14 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
       ?? monthStart(recommendedDates);
     return { stayDatesByLocation: stayDates(data.accommodation, start), exampleDates: !!start };
   }, [data.accommodation, hasFormDates, recommendedDates, flightDates?.outbound, tripPreferences?.dateFlexibility, tripPreferences?.targetMonth,
-      tripPreferences?.startDate, tripPreferences?.endDate, tripPreferences?.flexibleDays]);
+      tripPreferences?.startDate, endDate, tripPreferences?.flexibleDays]);
   // A trip planned on exact dates shows each day's date. Flexible days (± a
   // few) mean the start isn't settled, so those trips keep day numbers only.
   const datesByDay = useMemo(
     () => hasFormDates && !tripPreferences?.flexibleDays
-      ? dayDates(data.days, tripPreferences?.startDate, tripPreferences?.endDate)
+      ? dayDates(data.days, tripPreferences?.startDate, endDate)
       : data.days.map(() => undefined),
-    [data.days, hasFormDates, tripPreferences?.flexibleDays, tripPreferences?.startDate, tripPreferences?.endDate],
+    [data.days, hasFormDates, tripPreferences?.flexibleDays, tripPreferences?.startDate, endDate],
   );
   const activeDayDate = datesByDay[activeDayIdx];
   // When a stop happens, for finding it a replacement: its day's date, or on
@@ -1167,6 +1178,11 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
             <TripGlance data={data} days={glance.days} bases={glance.bases} onOpenDay={openDay} />
           </div>
 
+          {/* What the plan left out, for a reader who'd choose differently */}
+          {data.alternatives && data.alternatives.length > 0 && (
+            <TripIdeas ideas={data.alternatives} onApply={onApplyIdea} isUpdating={isUpdating} />
+          )}
+
           {/* Budget: one line per category, the total at the foot */}
           <div>
             <h4 className="text-base font-bold text-foreground mb-1">Budget</h4>
@@ -1246,28 +1262,6 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
                 </p>
               )}
             </div>
-          )}
-
-          {data.alternatives && data.alternatives.length > 0 && (
-            <details className="group rounded-xl border border-border/40 bg-muted/20 p-4">
-              <summary className="flex cursor-pointer items-center gap-2 list-none">
-                <span className="text-xs font-semibold text-muted-foreground">Also consider</span>
-                <span className="text-xs text-muted-foreground/70">{data.alternatives.length} other idea{data.alternatives.length === 1 ? '' : 's'}</span>
-                <ChevronRight className="w-3.5 h-3.5 text-muted-foreground ml-auto transition-transform group-open:rotate-90" />
-              </summary>
-              <ul className="mt-3 space-y-2">
-                {data.alternatives.map((alt, i) => (
-                  <li key={i} className="text-sm">
-                    {alt.url ? (
-                      <a href={alt.url} target="_blank" rel="noopener noreferrer" className="font-medium text-foreground underline-offset-2 hover:underline">{alt.title}</a>
-                    ) : (
-                      <span className="font-medium text-foreground">{alt.title}</span>
-                    )}
-                    <span className="text-muted-foreground"> — {alt.description}</span>
-                  </li>
-                ))}
-              </ul>
-            </details>
           )}
 
           {/* What the research was grounded in. Collapsed by default — it is

@@ -19,6 +19,7 @@ import { crewFeedback, feedbackUrlFor, shareTheme, shareWholeTrip, unshareTheme,
 import { CrewFeedbackDialog } from "@/components/CrewFeedback";
 import { ensureStopIds } from "@/lib/stopIds";
 import { supabase, functionHeaders } from "@/lib/supabase";
+import { withAddedDays } from "@/lib/addedDays";
 import { forOption, plannerPreferences } from "@/lib/plannerPreferences";
 import { startCheckout, savePendingCheckout, consumePendingCheckout, clearPendingCheckout, waitForPurchase, type CreditPack } from "@/lib/checkout";
 import { UnlockDialog } from "@/components/UnlockDialog";
@@ -29,7 +30,7 @@ import { interleave } from "@/lib/interleave";
 import { toast } from "@/hooks/use-toast";
 import type { ItineraryData, PlacePhoto } from "@/types/itinerary";
 import { applyStopPhotos, buildStopPhotosRequest, fetchStopPhotos } from "@/lib/stopPhotos";
-import { parseStructuredItinerary, stripPlanningSection, buildEditableItinerary, mergeEditedItinerary } from "@/lib/itineraryEdit";
+import { parseStructuredItinerary, stripPlanningSection, buildEditableItinerary, mergeEditedItinerary, withoutIdea } from "@/lib/itineraryEdit";
 import { applyStayPages, fetchStayPages, staysToLookUp, type FoundStayPages } from "@/lib/stayPagesLookup";
 import { applyTripPictures, buildPicturesRequest, coverKey, coverOption, fetchTripCovers, fetchTripPictures, needsCover, needsPictures, tripMonth } from "@/lib/tripPictures";
 import type { Json } from "@/integrations/supabase/types";
@@ -2168,7 +2169,7 @@ const Index = () => {
   // What the open option's page and its edits take the trip's places to be.
   const currentPreferences = useMemo(() => forOption(preferences, itineraries[activeVariant]), [preferences, itineraries, activeVariant]);
 
-  const handleEdit = useCallback(async (editRequest: string) => {
+  const handleEdit = useCallback(async (editRequest: string, appliedIdea?: string) => {
     const current = itineraries[activeVariant];
     if (!current) return;
     const controller = new AbortController();
@@ -2178,7 +2179,7 @@ const Index = () => {
     try {
       const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/edit-itinerary`, {
         method: "POST", headers: await getHeaders(), signal: controller.signal,
-        body: JSON.stringify({ editRequest, currentItinerary: buildEditableItinerary(current), themeTitle: `${current.emoji} ${current.name}`, tripPreferences: plannerPreferences(forOption(preferences, current)) }),
+        body: JSON.stringify({ editRequest, currentItinerary: buildEditableItinerary(current), themeTitle: `${current.emoji} ${current.name}`, tripPreferences: plannerPreferences(withAddedDays(forOption(preferences, current), current.structuredData)) }),
       });
       if (!response.ok) { const e = await response.json().catch(() => ({})); throw new Error(e.error || "Failed to edit itinerary"); }
       const data = await response.json();
@@ -2188,10 +2189,11 @@ const Index = () => {
         // A structured trip must stay structured — dropping structuredData here
         // would silently fall back to the legacy markdown renderer, and
         // committing malformed structured data would crash the renderer.
-        const merged = mergeEditedItinerary(displayContent, current.structuredData);
-        if (!merged) {
+        const edited = mergeEditedItinerary(displayContent, current.structuredData);
+        if (!edited) {
           throw new Error("The updated itinerary came back in an unexpected format. Please try again.");
         }
+        const merged = appliedIdea ? withoutIdea(edited, appliedIdea) : edited;
         setItineraries(prev => prev.map((it, idx) =>
           idx === activeVariant ? { ...it, content: JSON.stringify(merged), structuredData: merged } : it
         ));
@@ -2386,7 +2388,7 @@ const Index = () => {
 
             {/* Summary card — markdown fallback only */}
             {currentItinerary?.content && !loadingVariants[currentItinerary.id] && !currentItinerary.structuredData && (
-              <TripSummaryCard data={currentItinerary.structuredData} departureCity={[preferences.departureCity, ...(preferences.extraDepartures ?? [])].filter(Boolean).map(currentAirportValue).join(' · ')} startDate={preferences.startDate} endDate={preferences.endDate} durationDays={preferences.durationDays} />
+              <TripSummaryCard data={currentItinerary.structuredData} departureCity={[preferences.departureCity, ...(preferences.extraDepartures ?? [])].filter(Boolean).map(currentAirportValue).join(' · ')} startDate={preferences.startDate} {...withAddedDays({ endDate: preferences.endDate, durationDays: preferences.durationDays }, currentItinerary.structuredData)} />
             )}
 
             {/* Itinerary card */}
