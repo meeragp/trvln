@@ -16,6 +16,7 @@ import { StopArt } from "./StopArt";
 import { stopPhotoFor } from "@/lib/stopPhotos";
 import { dayPictureFor, momentTarget, momentsFor } from "@/lib/tripPictures";
 import { adultsFor, buildStayLinks, isVacationRental, hotelPages, monthStart, perRoomFor, stayCardUrl, stayDates, dayDates } from "@/lib/stayLinks";
+import { splitStayPrice } from "@/lib/stayPrice";
 import { partySize } from "@/lib/party";
 import { budgetTotals, inDollars, totalLabel } from "@/lib/budgetTotals";
 import {
@@ -1478,7 +1479,7 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
                         </p>
                       )}
                     </div>
-                    <span className="text-sm font-semibold text-foreground whitespace-nowrap shrink-0">{f.price}</span>
+                    <span className="text-sm font-semibold text-foreground text-right shrink-0 max-w-[50%]">{f.price}</span>
                   </a>
                 ))}
               </div>
@@ -1509,6 +1510,7 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
                         const finding = !rental && !looked && !!stayPagesLoading;
                         const links = buildStayLinks(opt, loc.location, { ...stayDatesByLocation[i], adults: stayAdults, perRoom: stayPerRoom }, { pending: finding });
                         const cardUrl = stayCardUrl(opt, links);
+                        const { price, perNight, note } = splitStayPrice(opt.pricePerNight);
                         const cardBody = (
                           <div className="flex items-start justify-between gap-3">
                             <div className="flex-1 min-w-0">
@@ -1521,14 +1523,18 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
                               {opt.why && (
                                 <p className="text-xs text-muted-foreground mt-1">{opt.why}</p>
                               )}
+                              {note && (
+                                <p className="text-xs text-muted-foreground mt-1">{note}</p>
+                              )}
                             </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span className="text-sm font-semibold text-foreground whitespace-nowrap">
-                                {opt.pricePerNight}
-                                <span className="text-xs font-normal text-muted-foreground">/night</span>
+                            {/* Capped and free to wrap, so no price can squeeze out the name */}
+                            <div className="flex items-center gap-2 shrink-0 max-w-[50%]">
+                              <span className="min-w-0 text-right text-sm font-semibold text-foreground">
+                                {price}
+                                {perNight && <span className="text-xs font-normal text-muted-foreground">/night</span>}
                               </span>
                               {cardUrl && (
-                                <ExternalLink className="w-3.5 h-3.5 text-muted-foreground group-hover:text-foreground transition-colors" />
+                                <ExternalLink className="w-3.5 h-3.5 shrink-0 text-muted-foreground group-hover:text-foreground transition-colors" />
                               )}
                             </div>
                           </div>
