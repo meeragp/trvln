@@ -66,6 +66,10 @@ is a good day or a sick one. The order of the days has to respect:
 - **Altitude**: the first high night low enough, sleeping altitude raised slowly, days
   above 4,000 m after two nights at altitude and near 5,000 m after three.
 - **Hours**: travel plus outings fit the day, and very long days do not run together.
+- **The way home**: no lodge boat or single daily flight that has to work before a long
+  flight home. A remote region goes earlier, or the last night is in the gateway.
+- **The order of the regions**: at least two different orders compared (`routeOptions`)
+  before days are filled, not the first one that works.
 - **When things run**: morning-only boats, weekday closures, seasonal roads.
 
 These are conditions to prepare for, not reasons to leave something out. The answer to
@@ -75,8 +79,9 @@ to and which facts decide its order (`tripLogic`), then fills the days, rather t
 slotting stops where they fit. A route fix that takes a high day out is turned down.
 
 The planner records `sleepAltitudeM`, `highestPointM` and `hoursOut` on each day.
-`supabase/functions/_shared/routeChecks.ts` measures the first two points on them; the
-route pass (`emit_route_fix`) repairs the order and covers the third, and its answer is
+`supabase/functions/_shared/routeChecks.ts` measures altitude, hours and the way
+home (`journeysBeforeFlightHome`); the route pass (`emit_route_fix`) can move days or whole
+regions and covers the rest, and its answer is
 used only when the measurements get no worse. What cannot be fixed reaches the day's
 writer, and a trip that goes high always carries a note saying how high.
 

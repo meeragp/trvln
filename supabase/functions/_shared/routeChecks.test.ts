@@ -118,7 +118,7 @@ Deno.test("unusable or harmful fixes are turned down", () => {
   rejected(/nights/, { order: [1, 4, 5, 2, 3, 6] }, [], eager(), [{ location: "Lima", nights: 2 }]);
   // The highest day brought forward in a trip that was fine.
   const good = goodPeru();
-  rejected(/problem/, { order: [1, 2, 3, 4, 11, 5, 6, 7, 8, 9, 10, 12, 13, 14] }, [], good, good.slice(0, 13).map(d => ({ location: d.location, nights: 1 })));
+  rejected(/worse/, { order: [1, 2, 3, 4, 11, 5, 6, 7, 8, 9, 10, 12, 13, 14] }, [], good, good.slice(0, 13).map(d => ({ location: d.location, nights: 1 })));
 });
 
 Deno.test("notes follow their day to its new number, and ones it made untrue go", () => {
@@ -164,4 +164,38 @@ Deno.test("a lesser day turned into an acclimatising one is taken, and the high 
 
 Deno.test("what a high day's writer is told keeps it in the trip", () => {
   ok(checkRoute(eager())[1].finding.includes("stays in the trip"));
+});
+
+const peruStays = () => ([["Lima", 1], ["Paracas", 1], ["Huacachina", 1], ["Lima", 1], ["Ollantaytambo", 1], ["Aguas Calientes", 1], ["Maras", 2], ["Cusco", 3], ["Puerto Maldonado", 2]] as [string, number][])
+  .map(([location, nights]) => ({ location, nights }));
+
+Deno.test("a whole region moves earlier so the trip no longer ends on a lodge boat", () => {
+  const days = goodPeru();
+  days[13].journeysBeforeFlightHome = 2;
+  assertEquals(checkRoute(days).map(p => p.dayNumber), [14]);
+  const fixed = applied(applyRouteFix(days, peruStays(), {
+    order: [1, 2, 3, 4, 12, 13, 5, 6, 7, 8, 9, 10, 11, 14],
+    days: [
+      { dayNumber: 5, transitNote: "Fly from Lima" },
+      { dayNumber: 7, transitNote: "Fly to Cusco and drive down to the valley" },
+      { dayNumber: 14, transitNote: "Fly from Cusco to Lima", journeysBeforeFlightHome: 1 },
+    ],
+  }));
+  assertEquals(checkRoute(fixed.days), []);
+  assertEquals(fixed.stays.map(st => [st.location, st.nights]), [
+    ["Lima", 1], ["Paracas", 1], ["Huacachina", 1], ["Lima", 1], ["Puerto Maldonado", 2],
+    ["Ollantaytambo", 1], ["Aguas Calientes", 1], ["Maras", 2], ["Cusco", 3],
+  ]);
+  // The highest day is still the last thing before going home.
+  strictEqual(fixed.days[12].highestPointM, 5000);
+});
+
+Deno.test("an easier way home is not worth a day climbed too soon", () => {
+  const days = goodPeru();
+  days[13].journeysBeforeFlightHome = 2;
+  const r = applyRouteFix(days, peruStays(), {
+    order: [1, 2, 3, 4, 11, 12, 13, 5, 6, 7, 8, 9, 10, 14],
+    days: [{ dayNumber: 14, journeysBeforeFlightHome: 1 }],
+  });
+  ok("rejected" in r && /worse/.test(r.rejected), JSON.stringify(r));
 });

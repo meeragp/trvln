@@ -25,6 +25,8 @@ export interface RouteDay extends PlanDay {
   highestPointM?: number;
   /** Hours from setting out to being done: travel and outings together. */
   hoursOut?: number;
+  /** On the last day: separate journeys that must work before the flight home. */
+  journeysBeforeFlightHome?: number;
   dining?: Record<string, unknown>;
   [key: string]: unknown;
 }
@@ -49,7 +51,11 @@ export interface RouteProblem {
   dayNumber: number;
   /** For the day's writer, phrased as what to do if the route stays as it is. */
   finding: string;
+  /** How much it matters when two orders are compared: health counts double. */
+  weight: number;
 }
+
+const score = (problems: RouteProblem[]) => problems.reduce((sum, p) => sum + p.weight, 0);
 
 // A number, or a string the model put its unit in ("3,400 m").
 const num = (v: unknown): number => {
@@ -74,6 +80,7 @@ export function checkRoute(days: RouteDay[]): RouteProblem[] {
     if (rule && nightsUp < rule.nights) {
       problems.push({
         dayNumber,
+        weight: 2,
         finding: `Day ${dayNumber}: it climbs to ${metres(high)} after ${nightsUp === 0 ? "no nights" : nightsUp === 1 ? "one night" : `${nightsUp} nights`} at altitude. ` +
           `It stays in the trip: help it go well. Keep the walk unhurried, the time at the top short and the rest of the day easy, and say in the description how high it is and to turn back if a headache or nausea starts.`,
       });
@@ -85,12 +92,14 @@ export function checkRoute(days: RouteDay[]): RouteProblem[] {
       if (nightsUp === 0) {
         problems.push({
           dayNumber,
+          weight: 2,
           finding: `Day ${dayNumber}: the first night at altitude is already at ${metres(sleep)}. ` +
             `Make the hours after arriving slow and flat, with no climb or hard outing, and say why.`,
         });
       } else if (sleep - highestSlept > NIGHTLY_GAIN_MAX_M) {
         problems.push({
           dayNumber,
+          weight: 2,
           finding: `Day ${dayNumber}: the night is at ${metres(sleep)}, ${metres(sleep - highestSlept)} higher than any night before it. Keep the day's effort low once there.`,
         });
       }
@@ -101,15 +110,26 @@ export function checkRoute(days: RouteDay[]): RouteProblem[] {
     if (hours > TOO_LONG_H) {
       problems.push({
         dayNumber,
+        weight: 1,
         finding: `Day ${dayNumber}: travel and outings add up to about ${Math.round(hours)} hours. Leave out whatever is not the point of the day.`,
       });
     } else if (hours >= LONG_H && hoursBefore >= LONG_H) {
       problems.push({
         dayNumber,
+        weight: 1,
         finding: `Day ${dayNumber}: a ${Math.round(hours)}-hour day straight after another very long one. Start later or leave out the smaller stops.`,
       });
     }
   });
+  const journeys = num(days[days.length - 1]?.journeysBeforeFlightHome);
+  if (days.length > 1 && journeys >= 2) {
+    problems.push({
+      dayNumber: days.length,
+      weight: 1,
+      finding: `Day ${days.length}: ${journeys} separate journeys have to work before the flight home. ` +
+        `Plan nothing else, take the earliest of each, and say in the overview to fly home as late as possible, on one ticket where it can be.`,
+    });
+  }
   return problems;
 }
 
@@ -191,7 +211,7 @@ export function applyRouteFix(
     const anchors = Array.isArray(patch.anchors)
       ? patch.anchors.filter((a): a is string => typeof a === "string" && a.trim().length > 0) : [];
     if (anchors.length) day.anchors = anchors.slice(0, 4);
-    for (const key of ["sleepAltitudeM", "highestPointM", "hoursOut"] as const) {
+    for (const key of ["sleepAltitudeM", "highestPointM", "hoursOut", "journeysBeforeFlightHome"] as const) {
       if (patch[key] !== undefined) day[key] = num(patch[key]) || undefined;
     }
     if (!day.location) return { rejected: "it leaves a day without a place" };
@@ -240,9 +260,9 @@ export function applyRouteFix(
     return { rejected: "it lowers the trip's high point instead of preparing for it" };
   }
 
-  const before = checkRoute(days).length;
-  const after = checkRoute(out).length;
-  if (after > before) return { rejected: `it leaves ${after} problem(s) where there were ${before}` };
+  const before = score(checkRoute(days));
+  const after = score(checkRoute(out));
+  if (after > before) return { rejected: `it leaves worse problems than it found (${before} to ${after})` };
 
   return { days: out, stays: staysFromNights(outNights), order, patched,
     ...(typeof fix.tripLogic === "string" && fix.tripLogic.trim() ? { tripLogic: fix.tripLogic.trim() } : {}) };
