@@ -38,7 +38,7 @@ import {
 } from "@/lib/dayView";
 import {
   ExternalLink, Sunrise, Sun, Moon, ChevronRight, Info,
-  Heart, Frown, MessageSquare, Loader2, Send, X, AlertCircle, Lock,
+  ArrowRight, Heart, Frown, MessageSquare, Loader2, Send, X, AlertCircle, Lock,
   Footprints, Navigation, Square, CloudSun
 } from "lucide-react";
 
@@ -314,7 +314,7 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
   // A highlight was opened: show its day, and once that day is drawn, bring
   // its stop (or, for a highlight that is the whole day, the day) into view.
   const daysTopRef = useRef<HTMLDivElement>(null);
-  const [pendingScroll, setPendingScroll] = useState<{ stopKey?: string } | null>(null);
+  const [pendingScroll, setPendingScroll] = useState<{ stopKey?: string; focusDay?: boolean } | null>(null);
   const openMoment = (moment: TripMoment): (() => void) | null => {
     const target = momentTarget(data, moment);
     if (!target) return null;
@@ -326,9 +326,31 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
       setPendingScroll({ stopKey: target.stopKey });
     };
   };
+  // On to the next day, from wherever the reader is in this one: back up to
+  // the top of the days, with focus on the new day's title.
+  const dayTitleRef = useRef<HTMLHeadingElement>(null);
+  const nextDay = data.days[activeDayIdx + 1];
+  const goToNextDay = () => {
+    setActiveDayIdx(activeDayIdx + 1);
+    setActiveStopKey(null);
+    setCurrentPeriodIdx(0);
+    setPendingScroll({ focusDay: true });
+  };
+  // Keep the chosen day's card in sight when the strip is wider than the page.
+  const dayStripRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const strip = dayStripRef.current;
+    const card = strip?.children[activeDayIdx];
+    if (!strip || !card) return;
+    const s = strip.getBoundingClientRect();
+    const c = card.getBoundingClientRect();
+    if (c.left >= s.left && c.right <= s.right) return;
+    strip.scrollTo?.({ left: strip.scrollLeft + c.left - s.left - (s.width - c.width) / 2, behavior: scrollBehavior() });
+  }, [activeTab, activeDayIdx]);
   useEffect(() => {
     if (!pendingScroll || activeTab !== 'days') return;
     setPendingScroll(null);
+    if (pendingScroll.focusDay) dayTitleRef.current?.focus({ preventScroll: true });
     // A stop the day does not show (closed at that hour) has no card.
     const card = pendingScroll.stopKey ? document.getElementById(stopDomId(pendingScroll.stopKey)) : null;
     if (card) {
@@ -1265,7 +1287,7 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
       {activeTab === 'days' && (
         <div ref={daysTopRef} className="space-y-4">
           {/* Day strip: each day as its photo, title and what it asks */}
-          <div className="flex gap-2.5 overflow-x-auto pb-1" style={{ scrollbarWidth: 'none' }}>
+          <div ref={dayStripRef} className="flex gap-2.5 overflow-x-auto pb-1" style={{ scrollbarWidth: 'none' }}>
             {data.days.map((day, i) => {
               const picture = dayPictureFor(data, day);
               return (
@@ -1314,7 +1336,7 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
                 className="!mb-4 h-48 w-full rounded-2xl sm:h-64"
                 fallback={null}
               />
-              <h3 className="text-3xl font-display text-foreground leading-tight">{activeDay.title}</h3>
+              <h3 ref={dayTitleRef} tabIndex={-1} className="text-3xl font-display text-foreground leading-tight focus:outline-none">{activeDay.title}</h3>
               <p className="text-sm text-muted-foreground">
                 {[activeDayDate && dayHeadingDate(activeDayDate), activeDay.location, activeDay.transitNote].filter(Boolean).join(' · ')}
               </p>
@@ -1403,33 +1425,46 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
           )}
 
           {/* Jump links: the whole day is on one page, so its parts are places
-              to scroll to, not filters. Only parts with something in them. */}
-          {sections.length > 1 && (
-            <nav
-              aria-label="Jump to part of the day"
-              className="sticky top-[var(--itinerary-sticky-top,0px)] z-10 bg-card border-b border-border flex gap-5 sm:gap-6"
-            >
-              {sections.map(section => {
-                const Icon = PERIOD_ICONS[section.label as keyof typeof PERIOD_ICONS] || Sun;
-                const current = currentSectionIdx === section.periodIdx;
-                return (
-                  <a
-                    key={section.periodIdx}
-                    href={`#${periodDomId(activeDayIdx, section.periodIdx)}`}
-                    onClick={e => { e.preventDefault(); jumpToPeriod(section.periodIdx); }}
-                    aria-current={current ? 'location' : undefined}
-                    className={cn(
-                      "relative inline-flex items-center gap-1.5 min-h-[44px] text-sm font-medium transition-colors",
-                      current ? "text-foreground" : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <Icon aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
-                    {section.label}
-                    {current && <span aria-hidden="true" className="absolute left-0 right-0 -bottom-px h-0.5 bg-primary rounded-full" />}
-                  </a>
-                );
-              })}
-            </nav>
+              to scroll to, not filters. Only parts with something in them. The
+              next day rides along at the end, in reach from anywhere. */}
+          {(sections.length > 1 || (sections.length > 0 && nextDay)) && (
+            <div className="sticky top-[var(--itinerary-sticky-top,0px)] z-10 bg-card border-b border-border flex items-center justify-between gap-3">
+              {sections.length > 1 && (
+                <nav aria-label="Jump to part of the day" className="flex gap-3.5 sm:gap-6">
+                  {sections.map(section => {
+                    const Icon = PERIOD_ICONS[section.label as keyof typeof PERIOD_ICONS] || Sun;
+                    const current = currentSectionIdx === section.periodIdx;
+                    return (
+                      <a
+                        key={section.periodIdx}
+                        href={`#${periodDomId(activeDayIdx, section.periodIdx)}`}
+                        onClick={e => { e.preventDefault(); jumpToPeriod(section.periodIdx); }}
+                        aria-current={current ? 'location' : undefined}
+                        className={cn(
+                          "relative inline-flex items-center gap-1.5 min-h-[44px] text-sm font-medium transition-colors",
+                          current ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <Icon aria-hidden="true" className="hidden sm:block w-3.5 h-3.5 shrink-0" />
+                        {section.label}
+                        {current && <span aria-hidden="true" className="absolute left-0 right-0 -bottom-px h-0.5 bg-primary rounded-full" />}
+                      </a>
+                    );
+                  })}
+                </nav>
+              )}
+              {nextDay && (
+                <button
+                  type="button"
+                  onClick={goToNextDay}
+                  aria-label={`Next: Day ${nextDay.dayNumber}, ${nextDay.title}`}
+                  className="group ml-auto inline-flex min-h-[44px] shrink-0 items-center gap-1.5 text-sm font-medium text-primary transition-colors hover:text-foreground"
+                >
+                  <span className="max-[359px]:hidden">Day {nextDay.dayNumber}</span>
+                  <ArrowRight aria-hidden="true" className="h-4 w-4 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" />
+                </button>
+              )}
+            </div>
           )}
 
           {/* The day, in visit order, one section per part of the day. */}
@@ -1443,7 +1478,7 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
                 id={periodDomId(activeDayIdx, section.periodIdx)}
                 data-period-idx={section.periodIdx}
                 aria-labelledby={headingId}
-                className="scroll-mt-[calc(var(--itinerary-sticky-top,0px)+64px)] pt-3"
+                className="isolate scroll-mt-[calc(var(--itinerary-sticky-top,0px)+64px)] pt-3"
               >
                 <div className="flex items-center gap-2 mb-3 pb-2 border-b border-foreground">
                   <Icon className="w-4 h-4 text-muted-foreground" />
@@ -1467,6 +1502,21 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
               </section>
             );
           })}
+          {/* The end of the day leads on to the next: plain text, matching the
+              jump bar's link, so it never reads as one more stop. */}
+          {nextDay && (
+            <div className="!mt-6 flex justify-end border-t border-border pt-1">
+              <button
+                type="button"
+                onClick={goToNextDay}
+                aria-label={`Next day: Day ${nextDay.dayNumber}, ${nextDay.title}`}
+                className="group inline-flex min-h-[44px] items-center gap-1.5 text-sm font-medium text-primary transition-colors hover:text-foreground"
+              >
+                Next day
+                <ArrowRight aria-hidden="true" className="h-4 w-4 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" />
+              </button>
+            </div>
+          )}
           {(data.days.some(day => dayPictureFor(data, day)?.photo) || Object.values(data.stopPhotos ?? {}).some(Boolean)) && (
             <p className="text-[11px] text-muted-foreground">
               Photos from Google Maps{stopPhotoCredits.length > 0 && `. Stops by ${stopPhotoCredits.join(', ')}`}
