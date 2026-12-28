@@ -1,8 +1,9 @@
-// The overview's day-by-day summary: what each day holds, by part of the day,
-// named and nothing more. It reads the same plan the Days tab does, so a stop
-// the day leaves out (closed then) or that was swapped reads the same in both.
+// The overview's telling of the trip: each day in a sentence, its few main
+// things in the order they happen. It reads the same plan the Days tab does,
+// so a stop the day leaves out (closed then) or that was swapped reads the
+// same in both.
 
-import { mainDiningIdx, activityKey, diningKey } from "@/lib/dayRoute";
+import { activityKey, diningKey } from "@/lib/dayRoute";
 import { daySections, stopRole } from "@/lib/dayView";
 import { momentTarget } from "@/lib/tripPictures";
 import type { AccommodationLocation, ItineraryData, TripMoment } from "@/types/itinerary";
@@ -14,17 +15,16 @@ export interface GlanceItem {
   moment?: TripMoment;
 }
 
-export interface GlancePart {
-  label: string;
+export interface GlanceDay {
+  dayIdx: number;
+  /** True when a trip highlight is the day as a whole, not one stop on it. */
+  highlight: boolean;
+  /** The day's main things, in visit order, at most MAX_ITEMS. */
   items: GlanceItem[];
 }
 
-export interface GlanceDay {
-  dayIdx: number;
-  /** Highlights that are the day as a whole rather than one stop on it. */
-  wholeDay: TripMoment[];
-  parts: GlancePart[];
-}
+// More than this and the line stops being a summary.
+const MAX_ITEMS = 3;
 
 interface Options {
   moments?: TripMoment[] | null;
@@ -36,49 +36,42 @@ interface Options {
 
 export function glanceDays(data: ItineraryData, { moments, skip = new Set(), names = new Map() }: Options = {}): GlanceDay[] {
   const byStop = new Map<string, TripMoment>();
-  const byDay = new Map<number, TripMoment[]>();
+  const wholeDays = new Set<number>();
   for (const m of moments ?? []) {
     const target = momentTarget(data, m);
     if (!target) continue;
     if (target.stopKey && !byStop.has(target.stopKey)) byStop.set(target.stopKey, m);
-    else byDay.set(target.dayIdx, [...(byDay.get(target.dayIdx) ?? []), m]);
+    else if (!target.stopKey) wholeDays.add(target.dayIdx);
   }
   // A swapped stop is a different place, so no longer the highlight.
-  const item = (key: string, name: string, prefix = ""): GlanceItem => {
+  const item = (key: string, name: string): GlanceItem => {
     const moment = names.has(key) ? undefined : byStop.get(key);
-    return { key, name: moment ? moment.title : prefix + (names.get(key) ?? name), ...(moment ? { moment } : {}) };
+    return { key, name: moment?.title ?? names.get(key) ?? name, ...(moment ? { moment } : {}) };
   };
 
   return data.days.map((day, d) => {
-    if (day.locked || day.generationFailed) return { dayIdx: d, wholeDay: byDay.get(d) ?? [], parts: [] };
-    const parts = daySections(day, d, skip).flatMap((section): GlancePart[] => {
-      const stops: GlanceItem[] = [];
-      const errands: GlanceItem[] = [];
-      let dinner: GlanceItem | undefined;
-      for (const it of section.items) {
-        const period = day.periods[it.periodIdx];
-        if (it.kind === "activity") {
-          const a = period.activities[it.itemIdx];
-          const key = activityKey(d, it.periodIdx, it.itemIdx);
-          (stopRole(a) === "logistics" ? errands : stops).push(item(key, a.name));
-          continue;
-        }
-        const dining = period.dining ?? [];
-        // A meal is only named when it is a highlight, or is the evening.
-        dining.forEach((o, i) => {
-          const key = diningKey(d, it.periodIdx, i);
-          if (byStop.has(key) && !names.has(key) && !skip.has(key)) stops.push(item(key, o.name));
-        });
-        const main = mainDiningIdx(dining, i => skip.has(diningKey(d, it.periodIdx, i)));
-        if (main >= 0 && period.label.toLowerCase() === "evening") {
-          dinner = item(diningKey(d, it.periodIdx, main), dining[main].name, "Dinner: ");
-        }
+    const highlight = wholeDays.has(d);
+    if (day.locked || day.generationFailed) return { dayIdx: d, highlight, items: [] };
+    const stops: GlanceItem[] = [];
+    const errands: GlanceItem[] = [];
+    for (const it of daySections(day, d, skip).flatMap(s => s.items)) {
+      const period = day.periods[it.periodIdx];
+      if (it.kind === "activity") {
+        const a = period.activities[it.itemIdx];
+        (stopRole(a) === "logistics" ? errands : stops).push(item(activityKey(d, it.periodIdx, it.itemIdx), a.name));
+        continue;
       }
-      // Checking in or dropping bags is only news when nothing else happens.
-      const items = stops.length ? stops : dinner ? [...errands, dinner] : errands;
-      return items.length ? [{ label: section.label, items }] : [];
-    });
-    return { dayIdx: d, wholeDay: byDay.get(d) ?? [], parts };
+      // A meal is only named when it is a highlight.
+      (period.dining ?? []).forEach((o, i) => {
+        const meal = item(diningKey(d, it.periodIdx, i), o.name);
+        if (meal.moment && !skip.has(meal.key)) stops.push(meal);
+      });
+    }
+    // Checking in or dropping bags is only news when nothing else happens.
+    const all = stops.length ? stops : errands;
+    // Highlights always make the cut; the rest fill what is left, in order.
+    let room = MAX_ITEMS - all.filter(i => i.moment).length;
+    return { dayIdx: d, highlight, items: all.filter(i => i.moment || room-- > 0) };
   });
 }
 

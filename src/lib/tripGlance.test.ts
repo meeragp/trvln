@@ -3,28 +3,28 @@ import { glanceBases, glanceDays } from "./tripGlance";
 import { makeItinerary } from "@/test/fixtures/itinerary";
 import { makeMontreal } from "@/test/fixtures/montreal";
 
-const lines = (g: ReturnType<typeof glanceDays>[number]) =>
-  g.parts.map(p => `${p.label}: ${p.items.map(i => i.name).join(", ")}`);
+const names = (g: ReturnType<typeof glanceDays>[number]) => g.items.map(i => i.name);
 
 describe("glanceDays", () => {
-  it("names each part of the day's activities, not its meals", () => {
-    expect(lines(glanceDays(makeItinerary())[1])).toEqual([
-      "Morning: Mesa Arch sunrise",
-      "Afternoon: Grand View Point trail",
-      "Evening: Stargazing at Dead Horse Point",
+  it("names the day's activities in order, not its meals", () => {
+    expect(names(glanceDays(makeItinerary())[1])).toEqual([
+      "Mesa Arch sunrise", "Grand View Point trail", "Stargazing at Dead Horse Point",
     ]);
   });
 
-  it("names dinner on an evening with nothing else", () => {
+  it("leaves errands out unless they are all there is", () => {
+    expect(names(glanceDays(makeMontreal())[3])).not.toContain("Hotel checkout");
     const data = makeItinerary();
-    data.days[1].periods[2].activities = [];
-    expect(lines(glanceDays(data)[1])[2]).toBe("Evening: Dinner: Antica Forma");
+    data.days[0].periods.splice(1);
+    expect(names(glanceDays(data)[0])).toEqual(["Arrive and check in"]);
   });
 
-  it("leaves errands out where something else happens", () => {
-    const day = glanceDays(makeMontreal())[3];
-    expect(lines(day)[0]).toBe("Morning: Jean-Talon Market");
-    expect(lines(glanceDays(makeItinerary())[0])[0]).toBe("Morning: Arrive and check in");
+  it("keeps to three things, never dropping a highlight", () => {
+    const data = makeItinerary();
+    const [morning] = data.days[1].periods;
+    morning.activities.push({ name: "Rim walk", description: "" }, { name: "Visitor center", description: "" });
+    const moments = [{ title: "A sky full of stars", dayNumber: 2, stop: "Stargazing at Dead Horse Point" }];
+    expect(names(glanceDays(data, { moments })[1])).toEqual(["Mesa Arch sunrise", "Rim walk", "A sky full of stars"]);
   });
 
   it("marks a highlight at its stop or its day, and not once swapped", () => {
@@ -34,19 +34,19 @@ describe("glanceDays", () => {
       { title: "A day of arches", dayNumber: 1 },
     ];
     const days = glanceDays(data, { moments });
-    expect(days[1].parts[0].items[0]).toMatchObject({ name: "Sunrise at Mesa Arch", moment: moments[0] });
-    expect(days[0].wholeDay).toEqual([moments[1]]);
+    expect(days[1].items[0]).toMatchObject({ name: "Sunrise at Mesa Arch", moment: moments[0] });
+    expect(days.map(d => d.highlight)).toEqual([true, false]);
 
     const swapped = glanceDays(data, { moments, names: new Map([["d1-p0-a0", "Green River Overlook"]]) });
-    expect(swapped[1].parts[0].items).toEqual([{ key: "d1-p0-a0", name: "Green River Overlook" }]);
+    expect(swapped[1].items[0]).toEqual({ key: "d1-p0-a0", name: "Green River Overlook" });
   });
 
   it("leaves out skipped stops and says nothing of a locked day", () => {
     const data = makeItinerary();
     data.days[0].locked = true;
     const days = glanceDays(data, { skip: new Set(["d1-p1-a0"]) });
-    expect(days[0].parts).toEqual([]);
-    expect(lines(days[1]).join()).not.toContain("Grand View");
+    expect(days[0].items).toEqual([]);
+    expect(names(days[1])).not.toContain("Grand View Point trail");
   });
 });
 

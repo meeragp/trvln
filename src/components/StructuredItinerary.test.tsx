@@ -36,9 +36,9 @@ describe("StructuredItinerary design", () => {
   it("sums up every day on the overview, and opens the one picked", () => {
     window.scrollTo = vi.fn() as typeof window.scrollTo;
     render(<StructuredItinerary data={makeItinerary()} />);
-    expect(screen.getByRole("heading", { name: "At a glance" })).toBeInTheDocument();
-    expect(screen.getByText("Arches scenic drive")).toBeInTheDocument();
-    expect(screen.getByText("Mesa Arch sunrise")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "How it unfolds" })).toBeInTheDocument();
+    expect(screen.getByText(/Arches scenic drive/)).toBeInTheDocument();
+    expect(screen.getByText(/Mesa Arch sunrise/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Open day 2: Canyonlands Island in the Sky" }));
     expect(screen.getByRole("button", { name: /^Day 2/ })).toHaveAttribute("aria-pressed", "true");

@@ -7,6 +7,7 @@ import { functionHeaders } from "@/lib/supabase";
 import { toast } from "@/hooks/use-toast";
 import { LockedPanel } from "./LockedPanel";
 import { reservationsToShow } from "@/lib/reservations";
+import { TripMoments } from "./TripMoments";
 import { TripGlance } from "./TripGlance";
 import { glanceBases, glanceDays } from "@/lib/tripGlance";
 import { MapBoundary } from "@/components/MapBoundary";
@@ -290,6 +291,7 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
   const [expandedCards, setExpandedCards] = useState<Record<ActivityKey, boolean>>({});
 
   const activeDay = data.days[activeDayIdx];
+  const moments = momentsFor(data);
   const activeDayPhoto = activeDay ? dayPictureFor(data, activeDay)?.photo : null;
   useEffect(() => {
     if (activeTab === 'days') onDayShown?.(activeDayIdx);
@@ -607,7 +609,7 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
     () => (activeDay && !activeDay.locked ? daySections(activeDay, activeDayIdx, skipKeys) : []),
     [activeDay, activeDayIdx, skipKeys],
   );
-  // The overview's day-by-day summary, leaving out and renaming the same
+  // The overview's telling of the trip, leaving out and renaming the same
   // stops the days themselves do.
   const glance = useMemo(() => {
     const skip = new Set<string>();
@@ -616,12 +618,9 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
       const dateLabel = datesByDay[i]?.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
       for (const key of organizeDayNotes(day, i, notes, { dateLabel }).closed) if (!replacedKeys.has(key)) skip.add(key);
     });
-    const all = momentsFor(data);
     return {
-      days: glanceDays(data, { moments: all, skip, names: new Map(Object.entries(nameOverrides)) }),
+      days: glanceDays(data, { moments: momentsFor(data), skip, names: new Map(Object.entries(nameOverrides)) }),
       bases: glanceBases(data.days.length, data.accommodation),
-      // Highlights not tied to a day: all of them until they are looked up.
-      unplaced: all ? all.filter(m => !momentTarget(data, m)).map(m => m.effort ? `${m.title} (${m.effort})` : m.title) : data.summary.highlights,
     };
   }, [data, datesByDay, notes, replacedKeys, nameOverrides]);
   const openDay = (dayIdx: number) => {
@@ -1092,32 +1091,28 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
             )}
           </div>
 
-          {/* The trip at a glance: every day in a few lines, with the
-              highlights marked where they happen once they have been looked
-              up (lib/tripPictures.ts), and listed on their own until then */}
+          {/* The trip's signature moments: photos once they have been looked
+              up (lib/tripPictures.ts), a list until then */}
           <div>
-            <h4 className="text-base font-bold text-foreground mb-3">At a glance</h4>
-            {glance.unplaced.length > 0 && (
-              <div className="mb-6">
-                <h5 className="text-sm font-semibold text-foreground mb-2">Highlights</h5>
-                <ul className="space-y-1.5">
-                  {glance.unplaced.map((h, i) => (
-                    <li key={i} className="flex items-start gap-3 text-sm text-foreground leading-relaxed">
-                      <span aria-hidden="true" className="font-bold leading-6">+</span>
-                      <span>{h}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
+            <h4 className="text-base font-bold text-foreground mb-3">Highlights</h4>
+            {moments ? (
+              <TripMoments moments={moments} onOpen={openMoment} />
+            ) : (
+              <ul className="space-y-2">
+                {data.summary.highlights.map((h, i) => (
+                  <li key={i} className="flex items-start gap-3 text-sm text-foreground leading-relaxed">
+                    <span aria-hidden="true" className="font-bold leading-6">+</span>
+                    <span>{h}</span>
+                  </li>
+                ))}
+              </ul>
             )}
-            <TripGlance
-              data={data}
-              days={glance.days}
-              bases={glance.bases}
-              dates={datesByDay.map(d => d && dayCardDate(d))}
-              onOpenDay={openDay}
-              onOpenMoment={openMoment}
-            />
+          </div>
+
+          {/* How the trip runs: one line from the first day to the last */}
+          <div>
+            <h4 className="text-base font-bold text-foreground mb-4">How it unfolds</h4>
+            <TripGlance data={data} days={glance.days} bases={glance.bases} onOpenDay={openDay} />
           </div>
 
           {/* Budget: one line per category, the total at the foot */}
