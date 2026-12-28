@@ -1,4 +1,5 @@
 import type { CostTracker } from "./costs.ts";
+import { type Coords, distanceKm } from "./distance.ts";
 import type { CityDining } from "./research.ts";
 
 // ============================================================================
@@ -22,9 +23,7 @@ import type { CityDining } from "./research.ts";
 // Nothing here throws. A failed lookup is a missing pin, never a failed day.
 // ============================================================================
 
-// placeName is what Google calls the place: a photo lookup later checks the
-// stop against it without paying to ask again (stopPhotos.ts).
-export type Coords = { lat: number; lng: number; placeId?: string; placeName?: string };
+export { type Coords, distanceKm };
 
 type Json = Record<string, unknown>;
 
@@ -110,15 +109,6 @@ export function locatePlace(
   // A failed lookup is not remembered: the next request may find it.
   lookup.then(c => { if (!c) placeCache.delete(key); });
   return lookup;
-}
-
-const toRad = (d: number) => (d * Math.PI) / 180;
-export function distanceKm(a: Coords, b: Coords): number {
-  const dLat = toRad(b.lat - a.lat);
-  const dLng = toRad(b.lng - a.lng);
-  const h = Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
-  return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
 const median = (xs: number[]) => {

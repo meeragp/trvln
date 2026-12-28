@@ -73,6 +73,30 @@ describe("swapStop", () => {
     expect(user).toContain('replaced by "Sunset Grill" (Steaks above town.)');
   });
 
+  it("treats a stop the plan already has elsewhere as a swap, not a cut", () => {
+    const data = makeItinerary();
+    data.summary.highlights[2] = "A send-off dinner at Desert Bistro";
+    const next = swapStop(data, { ...diner, periodIdx: 2, name: "Desert Bistro" }, { ...grill, name: "Moab Diner" }, 2);
+    expect(planChanges(data, next)).toEqual([
+      { type: "swap", dayNumber: 1, slot: "Evening", kind: "dining", old: "Desert Bistro", new: "Moab Diner", about: "Steaks above town." },
+    ]);
+    expect(next.summary.highlights[2]).toBe("Dinner at Moab Diner");
+  });
+
+  it("keeps the location out of titles and made-up hours out of highlights", () => {
+    const data = makeItinerary();
+    data.summary.highlights[2] = "A send-off dinner at Desert Bistro";
+    const next = swapStop(data, { ...diner, periodIdx: 2, name: "Desert Bistro" }, grill, 2);
+    const request = buildPlanSync(next, planChanges(data, next));
+    const patch = (title: string, highlight: string) => readPlanPatch({
+      days: [{ dayNumber: 1, title }], highlights: [...request.highlights.slice(0, 2), highlight],
+    }, request)!;
+    expect(patch("Arches by day (Moab)", "x").days[0].title).toBe("Arches by day");
+    expect(patch("t", "Steaks at Sunset Grill, served until late").highlights![2]).toBe("Dinner at Sunset Grill");
+    expect(patch("t", "Steaks at Sunset Grill from 9 pm").highlights![2]).toBe("Dinner at Sunset Grill");
+    expect(patch("t", "Steaks above town at Sunset Grill").highlights![2]).toBe("Steaks above town at Sunset Grill");
+  });
+
   it("leaves a pin in another city off the map", () => {
     const data = makeItinerary();
     data.days[0].periods[1].activities[0].coords = { lat: 38.6, lng: -109.5 };

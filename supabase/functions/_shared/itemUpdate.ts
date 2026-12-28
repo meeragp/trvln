@@ -3,6 +3,8 @@
 // belongs to a place — its name, description, price and link — must come back
 // with it; a card that keeps the old price or link describes two places at once.
 
+import { type Coords, distanceKm } from "./distance.ts";
+
 export type Vote = "up" | "down" | "neutral" | null;
 
 export interface Replacement {
@@ -70,6 +72,38 @@ export const isRepeat = (name: string, rejected: string[], isDining: boolean): b
     return isDining && (` ${a} `.includes(` ${b} `) || ` ${b} `.includes(` ${a} `));
   });
 };
+
+/** Beyond this from everything else that day, a match is another city's place. Generous enough for a day's drive. */
+export const FAR_KM = 150;
+
+/** Whether a place is nowhere near any of these points. False when there is nothing to compare. */
+export const isFar = (at: Coords | null | undefined, near: Coords[]): boolean =>
+  !!at && near.length > 0 && near.every(p => distanceKm(p, at) > FAR_KM);
+
+/**
+ * Why a suggestion can't be used, in words the model can act on, or null when
+ * it can. `taken` is what the plan already has: that day's restaurants for a
+ * meal, every activity of the trip for an activity.
+ */
+export const swapProblem = (a: {
+  name: string;
+  isDining: boolean;
+  rejected: string[];
+  taken: string[];
+  at?: Coords | null;
+  near: Coords[];
+  area?: string;
+}): "repeat" | "taken" | "far" | null =>
+  isRepeat(a.name, a.rejected, a.isDining) ? "repeat"
+  : isRepeat(a.name, a.taken, a.isDining) ? "taken"
+  : isFar(a.at, a.near) ? "far"
+  : null;
+
+export const problemText = (problem: "repeat" | "taken" | "far", name: string, area?: string): string => ({
+  repeat: `"${name}" was already turned down for this stop. Pick a different place that satisfies the request.`,
+  taken: `"${name}" is already in the plan. Pick a different place that satisfies the request.`,
+  far: `"${name}" is not ${area ? `in or near ${area}` : "anywhere near this day's stops"}. Pick a place you are certain is there. If you know of none that fits the whole request, pick the closest fit that really is there.`,
+}[problem]);
 
 /** What was already tried at this stop. Empty on the first request. */
 export const historyBlock = (rejected: string[], earlierRequests: string[]): string => [

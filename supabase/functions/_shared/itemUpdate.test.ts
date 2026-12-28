@@ -1,7 +1,7 @@
 // A swapped stop is a different place: its price and link come back with it,
 // and the traveler's note is what the replacement must satisfy.
 import { deepStrictEqual as assertEquals, ok as assert } from "node:assert/strict";
-import { feedbackInstruction, historyBlock, isRepeat, mapsSearchUrl, parseReplacement, swapResearchQuery } from "./itemUpdate.ts";
+import { feedbackInstruction, historyBlock, isRepeat, mapsSearchUrl, parseReplacement, swapResearchQuery, problemText, swapProblem } from "./itemUpdate.ts";
 
 Deno.test("a restaurant reply carries its own price and a link to find it", () => {
   const raw = '```json\n{"name": "Sunset Grill", "description": "Steaks above town.", "priceRange": "$60–$90/person"}\n```';
@@ -72,4 +72,17 @@ Deno.test("the search knows the date, the whole request and what to skip", () =>
 
 Deno.test("source marks from the research stay off the card", () => {
   assertEquals(parseReplacement('{"name": "Mistral [2]", "description": "Piano, then a DJ [1][3].", "priceRange": "MX$3,300/person"}', true)?.description, "Piano, then a DJ.");
+});
+
+Deno.test("a restaurant in another city, or already in the day, can't replace a stop", () => {
+  const moab = { lat: 38.5733, lng: -109.5498 };
+  const base = { name: "Sabai Thai Kitchen", isDining: true, rejected: ["Desert Bistro"], taken: ["Moab Diner"], near: [moab] };
+  assertEquals(swapProblem({ ...base, at: { lat: 29.6256, lng: -98.4963 } }), "far");
+  assertEquals(swapProblem({ ...base, at: { lat: 38.5625, lng: -109.5497 } }), null);
+  assertEquals(swapProblem({ ...base, name: "The Moab Diner" }), "taken");
+  assertEquals(swapProblem({ ...base, name: "Desert Bistro" }), "repeat");
+  // Nothing found, or nothing to compare with, proves nothing.
+  assertEquals(swapProblem(base), null);
+  assertEquals(swapProblem({ ...base, near: [], at: { lat: 29.6256, lng: -98.4963 } }), null);
+  assert(problemText("far", "Sabai Thai Kitchen", "Moab").includes("not in or near Moab"));
 });
