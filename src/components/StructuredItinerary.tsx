@@ -1473,39 +1473,21 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
               </section>
             );
           })}
-          {/* The end of the day opens onto the next one. */}
-          {nextDay && (() => {
-            const picture = dayPictureFor(data, nextDay);
-            const date = datesByDay[activeDayIdx + 1];
-            return (
+          {/* The end of the day leads on to the next: plain text, matching the
+              jump bar's link, so it never reads as one more stop. */}
+          {nextDay && (
+            <div className="!mt-6 flex justify-end border-t border-border pt-1">
               <button
                 type="button"
                 onClick={goToNextDay}
                 aria-label={`Next day: Day ${nextDay.dayNumber}, ${nextDay.title}`}
-                className="group !mt-8 flex w-full items-stretch overflow-hidden rounded-2xl border border-border bg-card text-left transition-colors hover:border-foreground"
+                className="group inline-flex min-h-[44px] items-center gap-1.5 text-sm font-medium text-primary transition-colors hover:text-foreground"
               >
-                <TripPhoto
-                  photo={picture?.photo}
-                  alt=""
-                  width={400}
-                  credit={false}
-                  className="min-h-28 w-24 shrink-0 sm:w-44"
-                  fallback={<div aria-hidden="true" className="flex w-24 shrink-0 sm:w-44"><DayArt travel={picture?.travel} title={nextDay.title} location={nextDay.location} className="min-h-28 w-full" /></div>}
-                />
-                <span className="flex min-w-0 flex-1 flex-col justify-center gap-1 px-4 py-4 sm:px-6">
-                  <span className="flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
-                    Next · Day {nextDay.dayNumber}
-                    {date && ` · ${dayCardDate(date)}`}
-                    {nextDay.locked && <Lock className="h-3 w-3" aria-hidden="true" />}
-                  </span>
-                  <span className="font-display text-xl leading-tight text-foreground line-clamp-3 sm:text-2xl">{nextDay.title}</span>
-                </span>
-                <span aria-hidden="true" className="flex shrink-0 items-center pr-4 text-primary sm:pr-6">
-                  <ArrowRight className="h-5 w-5 transition-transform group-hover:translate-x-1 motion-reduce:transition-none" />
-                </span>
+                Next day
+                <ArrowRight aria-hidden="true" className="h-4 w-4 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" />
               </button>
-            );
-          })()}
+            </div>
+          )}
           {(data.days.some(day => dayPictureFor(data, day)?.photo) || Object.values(data.stopPhotos ?? {}).some(Boolean)) && (
             <p className="text-[11px] text-muted-foreground">
               Photos from Google Maps{stopPhotoCredits.length > 0 && `. Stops by ${stopPhotoCredits.join(', ')}`}
