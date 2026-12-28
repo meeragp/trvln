@@ -258,7 +258,8 @@ export default function TripLink() {
 
             <div
               className="mx-2 bg-card rounded-2xl shadow-medium sm:mx-4"
-              style={{ '--itinerary-sticky-top': '57px' } as CSSProperties}
+              // Tucked 1px under the top bar (45px here), so nothing shows between.
+              style={{ '--itinerary-sticky-top': '44px' } as CSSProperties}
             >
               <div className="p-4 sm:p-6">
                 <ItineraryOutput
