@@ -1,4 +1,5 @@
-import type { ItineraryData, StayPages } from "@/types/itinerary";
+import type { ItineraryData, StayPages, TripIdea } from "@/types/itinerary";
+import { addedDaysAfter } from "@/lib/addedDays";
 import { regraftCoords } from "@/lib/dayRoute";
 import { reconcilePictures } from "@/lib/planSync";
 import { regraftStopIds } from "@/lib/stopIds";
@@ -52,8 +53,8 @@ export const parseStructuredItinerary = (content: string): ItineraryData | undef
   }
 };
 
-// What goes to the edit model. Sources, access and pictures are held back: the model has
-// no business rewriting citations or entitlement state, and both are
+// What goes to the edit model. Sources, access, pictures and the count of added days are held back: the model has
+// no business rewriting citations or entitlement state, and they are
 // re-attached to whatever comes back. Legacy markdown trips (saved before the
 // JSON migration) send their raw content unchanged.
 export const buildEditableItinerary = (variant: {
@@ -61,7 +62,7 @@ export const buildEditableItinerary = (variant: {
   structuredData?: ItineraryData;
 }): string => {
   if (!variant.structuredData) return variant.content;
-  const { sources: _sources, access: _access, pictures: _pictures, stopPhotos: _stopPhotos, ...editable } = variant.structuredData;
+  const { sources: _sources, access: _access, pictures: _pictures, stopPhotos: _stopPhotos, addedDays: _addedDays, ...editable } = variant.structuredData;
   // A hotel's looked-up pages are re-attached by name after the edit, never
   // passed through the model, which could change a URL it cannot check.
   const accommodation = editable.accommodation?.map(loc => ({
@@ -70,6 +71,16 @@ export const buildEditableItinerary = (variant: {
   }));
   return JSON.stringify({ ...editable, accommodation });
 };
+
+// The edit request behind an "Also consider" idea's "Apply it".
+export const applyIdeaRequest = (idea: TripIdea): string =>
+  `Apply this idea to the trip: "${idea.title}" — ${idea.description}
+
+Make it part of the day-by-day plan. If it swaps something out, replace that thing and leave the other days alone. If it adds a day, insert the day where it fits the route, renumber the days after it, and update the trip's duration, dates and nights to match. Update the stays, bookings, budget and highlights it affects.`;
+
+// An applied idea is in the plan now, so it is no longer one to consider.
+export const withoutIdea = (data: ItineraryData, title: string): ItineraryData =>
+  data.alternatives ? { ...data, alternatives: data.alternatives.filter(a => a.title !== title) } : data;
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null;
@@ -116,13 +127,15 @@ export const mergeEditedItinerary = (
   // highlights it was made for, so whatever the edit changed is looked up
   // again (lib/tripPictures.ts); what it says of stops the edit moved or cut
   // is corrected here.
-  const merged = regraftStopIds(regraftStayPages(regraftCoords(parsed, previous), previous), previous);
+  const addedDays = addedDaysAfter(parsed, previous);
+  const { addedDays: _ignored, ...merged } = regraftStopIds(regraftStayPages(regraftCoords(parsed, previous), previous), previous);
   return reconcilePictures(previous, {
     ...merged,
     // The edit keeps the trip's pricing basis (per person, or the whole party)
     budget: { ...merged.budget, ...(previous.budget?.perPerson ? { perPerson: true } : {}) },
     sources: previous.sources,
     access: previous.access,
+    ...(addedDays ? { addedDays } : {}),
     ...(previous.pictures ? { pictures: previous.pictures } : {}),
     ...(previous.stopPhotos ? { stopPhotos: previous.stopPhotos } : {}),
   });

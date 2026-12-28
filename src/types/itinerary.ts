@@ -118,6 +118,13 @@ export interface BookingItem {
   priority: 'high' | 'medium' | 'low';
 }
 
+/** An "Also consider" idea: a change to the plan the traveler could make. */
+export interface TripIdea {
+  title: string;
+  description: string;
+  url?: string;
+}
+
 export interface ItineraryData {
   summary: {
     destination: string;
@@ -153,7 +160,11 @@ export interface ItineraryData {
   accommodation: AccommodationLocation[];
   bookingChecklist: BookingItem[];
   days: ItineraryDay[];
-  alternatives?: { title: string; description: string; url?: string }[];
+  alternatives?: TripIdea[];
+  // How many days edits have made the trip longer (or, below zero, shorter)
+  // than it was planned. The traveler's own dates are shared by every option,
+  // so a longer option's end date is worked out from this (lib/addedDays.ts).
+  addedDays?: number;
   // What the live research was grounded in, grouped by the topic it answered.
   // Absent on itineraries generated before sources were returned, and on the
   // single-call fallback path, so every consumer must treat it as optional.
