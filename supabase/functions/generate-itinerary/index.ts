@@ -774,8 +774,10 @@ const REVIEW_BUDGET_CUTOFF_MS = 108_000;
 // starts only while there is room for that, and its answer is taken only if it
 // is back soon enough; otherwise the plan goes ahead as written, with the
 // problems handed to the days' writers.
-const ROUTE_START_CUTOFF_MS = 85_000;
-const ROUTE_ANSWER_BY_MS = 97_000;
+// Measured on a live 14-day trip that did its own research (Dec 2026): plan
+// at 77s, then hotels, days and all the details done 17s later.
+const ROUTE_START_CUTOFF_MS = 100_000;
+const ROUTE_ANSWER_BY_MS = 115_000;
 const ROUTE_MAX_WAIT_MS = 20_000;
 // Map pin lookups run as each day slice lands, which on a normal request is
 // past 135s (production logs: every slice of every trip): the days are
