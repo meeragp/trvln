@@ -1,5 +1,5 @@
 import {
-  applyPlanPatch, buildPlanSync, planChanges, reconcilePictures, reconcilePlan,
+  applyPlanPatch, buildPlanSync, planChanges, reconcilePictures, reconcilePlan, withCurrency,
   type PlanChange, type PlanPatch, type PlanSyncRequest,
 } from "../../supabase/functions/_shared/planSync.ts";
 import { activityNoteKey, diningNoteKey, organizeAssumptions } from "@/lib/assumptions";
@@ -83,19 +83,20 @@ export function swapStop(data: ItineraryData, spot: StopSpot, to: StopReplacemen
   if (!at) return data;
   const old = listAt(data, at.dayIdx, at.periodIdx, at.kind)[at.itemIdx];
   const coords = plausible(to.coords, data, at.dayIdx);
+  const price = to.price && withCurrency(to.price, ("cost" in old ? old.cost : "priceRange" in old ? old.priceRange : "") ?? "", data);
   // Built from nothing: the old stop's id, tags, links and pin are not the new one's.
   const own = webUrl(to.url);
   const stop: Stop = at.kind === "activity"
     ? {
       name: to.name, description: to.description,
-      ...(to.price ? { cost: to.price } : {}),
+      ...(price ? { cost: price } : {}),
       ...(to.duration ? { duration: to.duration } : {}),
       ...(own && !isMapUrl(own) ? { bookingUrl: own } : {}),
       ...(coords ? { coords } : {}),
     }
     : {
       name: to.name, description: to.description,
-      ...(to.price ? { priceRange: to.price } : {}),
+      ...(price ? { priceRange: price } : {}),
       ...(own ? { url: own } : {}),
       ...((old as DiningOption).isPrimary !== undefined ? { isPrimary: (old as DiningOption).isPrimary } : {}),
       ...(coords ? { coords } : {}),

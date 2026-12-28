@@ -39,6 +39,40 @@ describe("swapStop", () => {
     expect(swapStop(data, { ...diner, name: "Nowhere" }, grill, 2)).toBe(data);
   });
 
+  it("gives a price that came back as a bare number its currency", () => {
+    const costOf = (price: string, edit?: (d: ItineraryData) => void) => {
+      const data = makeItinerary();
+      edit?.(data);
+      return swapStop(data, mesa, { ...river, price }, 2).days[1].periods[0].activities[0].cost;
+    };
+    expect(costOf("129")).toBe("$129/person");
+    expect(costOf("40-70 per person")).toBe("$40–$70 per person");
+    expect(costOf("1,200/group")).toBe("$1,200/group");
+    for (const p of ["Free", "€20", "129 MXN", "$45/person"]) expect(costOf(p)).toBe(p);
+    // The stop's own currency wins; without one, only a currency the whole trip shares will do.
+    expect(costOf("20", d => { d.days[1].periods[0].activities[0].cost = "€15"; })).toBe("€20/person");
+    expect(costOf("20", d => { d.days[1].periods[0].activities[0].cost = "Free"; })).toBe("$20/person");
+    expect(costOf("20", d => {
+      d.days[1].periods[0].activities[0].cost = "Free";
+      d.days[0].periods[0].dining![0].priceRange = "€15";
+    })).toBe("20");
+  });
+
+  it("moves the budget for a price that came back bare", () => {
+    const next = swapStop(withMealBudget(), diner, { ...grill, price: "60-90" }, 2);
+    expect(next.budget.items[1].range).toBe("$250–$375");
+  });
+
+  it("stands a swapped meal in for its highlight as more than a name, and asks for better", () => {
+    const data = makeItinerary();
+    data.summary.highlights[2] = "A send-off dinner at Desert Bistro";
+    const next = swapStop(data, { ...diner, periodIdx: 2, name: "Desert Bistro" }, grill, 2);
+    expect(next.summary.highlights[2]).toBe("Dinner at Sunset Grill");
+    const { user } = planSyncPrompt(buildPlanSync(next, planChanges(data, next)));
+    expect(user).toContain("PLACEHOLDER HIGHLIGHTS (rewrite these)\n- Dinner at Sunset Grill\n");
+    expect(user).toContain('replaced by "Sunset Grill" (Steaks above town.)');
+  });
+
   it("leaves a pin in another city off the map", () => {
     const data = makeItinerary();
     data.days[0].periods[1].activities[0].coords = { lat: 38.6, lng: -109.5 };
@@ -108,7 +142,7 @@ describe("the text pass", () => {
 
   it("asks about the day that changed", () => {
     const { request } = swapped();
-    expect(request.changes).toEqual([{ type: "swap", dayNumber: 2, slot: "Morning", kind: "activity", old: "Mesa Arch sunrise", new: "Green River Overlook" }]);
+    expect(request.changes).toEqual([{ type: "swap", dayNumber: 2, slot: "Morning", kind: "activity", old: "Mesa Arch sunrise", new: "Green River Overlook", about: "A quiet rim." }]);
     const { system, user } = planSyncPrompt(request);
     expect(system).toContain("only days 2,");
     expect(user).toContain('"Mesa Arch sunrise" was replaced by "Green River Overlook"');

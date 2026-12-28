@@ -22,6 +22,7 @@ const RequestSchema = z.object({
     kind: z.enum(["activity", "dining"]),
     old: z.string().max(500).optional(),
     new: z.string().max(500).optional(),
+    about: z.string().max(400).optional(),
   })).min(1).max(20),
   vibeSummary: z.string().max(600),
   highlights: z.array(z.string().max(400)).max(12),

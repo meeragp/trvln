@@ -126,7 +126,8 @@ export const parseReplacement = (rawText: string, isDining: boolean, area?: stri
   const name = str(parsed.name);
   const description = str(parsed.description);
   if (!name || !description) return null;
-  const price = str(isDining ? parsed.priceRange : parsed.cost);
+  const cost = isDining ? parsed.priceRange : parsed.cost;
+  const price = typeof cost === "number" ? String(cost) : str(cost);
   return {
     name,
     description,
