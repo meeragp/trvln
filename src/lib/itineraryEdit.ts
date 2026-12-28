@@ -1,4 +1,5 @@
 import type { ItineraryData, StayPages, TripIdea } from "@/types/itinerary";
+import { addedDaysAfter } from "@/lib/addedDays";
 import { regraftCoords } from "@/lib/dayRoute";
 import { regraftStopIds } from "@/lib/stopIds";
 
@@ -51,8 +52,8 @@ export const parseStructuredItinerary = (content: string): ItineraryData | undef
   }
 };
 
-// What goes to the edit model. Sources, access and pictures are held back: the model has
-// no business rewriting citations or entitlement state, and both are
+// What goes to the edit model. Sources, access, pictures and the count of added days are held back: the model has
+// no business rewriting citations or entitlement state, and they are
 // re-attached to whatever comes back. Legacy markdown trips (saved before the
 // JSON migration) send their raw content unchanged.
 export const buildEditableItinerary = (variant: {
@@ -60,7 +61,7 @@ export const buildEditableItinerary = (variant: {
   structuredData?: ItineraryData;
 }): string => {
   if (!variant.structuredData) return variant.content;
-  const { sources: _sources, access: _access, pictures: _pictures, stopPhotos: _stopPhotos, ...editable } = variant.structuredData;
+  const { sources: _sources, access: _access, pictures: _pictures, stopPhotos: _stopPhotos, addedDays: _addedDays, ...editable } = variant.structuredData;
   // A hotel's looked-up pages are re-attached by name after the edit, never
   // passed through the model, which could change a URL it cannot check.
   const accommodation = editable.accommodation?.map(loc => ({
@@ -124,13 +125,15 @@ export const mergeEditedItinerary = (
   // Pictures are kept as they were: each is marked with the day title or
   // highlights it was made for, so whatever the edit changed is looked up
   // again (lib/tripPictures.ts).
-  const merged = regraftStopIds(regraftStayPages(regraftCoords(parsed, previous), previous), previous);
+  const addedDays = addedDaysAfter(parsed, previous);
+  const { addedDays: _ignored, ...merged } = regraftStopIds(regraftStayPages(regraftCoords(parsed, previous), previous), previous);
   return {
     ...merged,
     // The edit keeps the trip's pricing basis (per person, or the whole party)
     budget: { ...merged.budget, ...(previous.budget?.perPerson ? { perPerson: true } : {}) },
     sources: previous.sources,
     access: previous.access,
+    ...(addedDays ? { addedDays } : {}),
     ...(previous.pictures ? { pictures: previous.pictures } : {}),
     ...(previous.stopPhotos ? { stopPhotos: previous.stopPhotos } : {}),
   };

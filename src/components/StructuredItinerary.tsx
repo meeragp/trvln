@@ -19,6 +19,7 @@ import { StopArt } from "./StopArt";
 import { stopPhotoFor } from "@/lib/stopPhotos";
 import { dayPictureFor, momentTarget, momentsFor } from "@/lib/tripPictures";
 import { adultsFor, buildStayLinks, isVacationRental, hotelPages, monthStart, perRoomFor, stayCardUrl, stayDates, dayDates } from "@/lib/stayLinks";
+import { withAddedDays } from "@/lib/addedDays";
 import { splitStayPrice } from "@/lib/stayPrice";
 import { partySize } from "@/lib/party";
 import { budgetTotals, inDollars, totalLabel } from "@/lib/budgetTotals";
@@ -379,10 +380,15 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
   const hasFormDates = tripPreferences?.dateFlexibility === 'strict' && !!tripPreferences?.startDate;
   const recommendedDates = data.summary.recommendedDates;
   const flightDates = data.flights?.dates;
+  // Days an edit added run past the end date the traveler gave.
+  const endDate = useMemo(
+    () => withAddedDays({ endDate: tripPreferences?.endDate }, { addedDays: data.addedDays }).endDate,
+    [tripPreferences?.endDate, data.addedDays],
+  );
   const { stayDatesByLocation, exampleDates } = useMemo(() => {
     if (hasFormDates) {
       return {
-        stayDatesByLocation: stayDates(data.accommodation, tripPreferences?.startDate, tripPreferences?.endDate),
+        stayDatesByLocation: stayDates(data.accommodation, tripPreferences?.startDate, endDate),
         exampleDates: !!tripPreferences?.flexibleDays,
       };
     }
@@ -393,14 +399,14 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
       ?? monthStart(recommendedDates);
     return { stayDatesByLocation: stayDates(data.accommodation, start), exampleDates: !!start };
   }, [data.accommodation, hasFormDates, recommendedDates, flightDates?.outbound, tripPreferences?.dateFlexibility, tripPreferences?.targetMonth,
-      tripPreferences?.startDate, tripPreferences?.endDate, tripPreferences?.flexibleDays]);
+      tripPreferences?.startDate, endDate, tripPreferences?.flexibleDays]);
   // A trip planned on exact dates shows each day's date. Flexible days (± a
   // few) mean the start isn't settled, so those trips keep day numbers only.
   const datesByDay = useMemo(
     () => hasFormDates && !tripPreferences?.flexibleDays
-      ? dayDates(data.days, tripPreferences?.startDate, tripPreferences?.endDate)
+      ? dayDates(data.days, tripPreferences?.startDate, endDate)
       : data.days.map(() => undefined),
-    [data.days, hasFormDates, tripPreferences?.flexibleDays, tripPreferences?.startDate, tripPreferences?.endDate],
+    [data.days, hasFormDates, tripPreferences?.flexibleDays, tripPreferences?.startDate, endDate],
   );
   const activeDayDate = datesByDay[activeDayIdx];
   // When a stop happens, for finding it a replacement: its day's date, or on

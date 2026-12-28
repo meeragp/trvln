@@ -19,6 +19,7 @@ import { crewFeedback, feedbackUrlFor, shareTheme, shareWholeTrip, unshareTheme,
 import { CrewFeedbackDialog } from "@/components/CrewFeedback";
 import { ensureStopIds } from "@/lib/stopIds";
 import { supabase, functionHeaders } from "@/lib/supabase";
+import { withAddedDays } from "@/lib/addedDays";
 import { forOption, plannerPreferences } from "@/lib/plannerPreferences";
 import { startCheckout, savePendingCheckout, consumePendingCheckout, clearPendingCheckout, waitForPurchase, type CreditPack } from "@/lib/checkout";
 import { UnlockDialog } from "@/components/UnlockDialog";
@@ -2178,7 +2179,7 @@ const Index = () => {
     try {
       const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/edit-itinerary`, {
         method: "POST", headers: await getHeaders(), signal: controller.signal,
-        body: JSON.stringify({ editRequest, currentItinerary: buildEditableItinerary(current), themeTitle: `${current.emoji} ${current.name}`, tripPreferences: plannerPreferences(forOption(preferences, current)) }),
+        body: JSON.stringify({ editRequest, currentItinerary: buildEditableItinerary(current), themeTitle: `${current.emoji} ${current.name}`, tripPreferences: plannerPreferences(withAddedDays(forOption(preferences, current), current.structuredData)) }),
       });
       if (!response.ok) { const e = await response.json().catch(() => ({})); throw new Error(e.error || "Failed to edit itinerary"); }
       const data = await response.json();
@@ -2387,7 +2388,7 @@ const Index = () => {
 
             {/* Summary card — markdown fallback only */}
             {currentItinerary?.content && !loadingVariants[currentItinerary.id] && !currentItinerary.structuredData && (
-              <TripSummaryCard data={currentItinerary.structuredData} departureCity={[preferences.departureCity, ...(preferences.extraDepartures ?? [])].filter(Boolean).map(currentAirportValue).join(' · ')} startDate={preferences.startDate} endDate={preferences.endDate} durationDays={preferences.durationDays} />
+              <TripSummaryCard data={currentItinerary.structuredData} departureCity={[preferences.departureCity, ...(preferences.extraDepartures ?? [])].filter(Boolean).map(currentAirportValue).join(' · ')} startDate={preferences.startDate} {...withAddedDays({ endDate: preferences.endDate, durationDays: preferences.durationDays }, currentItinerary.structuredData)} />
             )}
 
             {/* Itinerary card */}
