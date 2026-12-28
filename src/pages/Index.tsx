@@ -2031,7 +2031,7 @@ const Index = () => {
       if (mediaWithUrls.length > 0) {
         setIsAnalyzingMedia(true);
         // Interleave so the analyzer's 20-image cap keeps some of every photo
-        // and video (each video sends up to 10 frames). Media read when it was
+        // and video (a video sends up to 10 frames, a photo post up to 20). Media read when it was
         // added isn't paid for twice.
         const allImageUrls = interleave(mediaWithUrls.map(item =>
           item.type === 'image' && item.url ? [item.url]
