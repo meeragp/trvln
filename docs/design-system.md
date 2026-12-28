@@ -70,6 +70,9 @@ There is no dark theme. The `.dark` block in `index.css` is unused.
   `bg-primary/10`, culture and the rest `bg-accent`. A checkout or a flight
   is a slim dashed card with a grey icon. Only the trip's highlights get
   their photo across the card, so they stay the loudest thing in the day.
+- The overview tells the trip as a story, not a schedule (`TripGlance`): one
+  ink-and-teal route line, a marigold stop where each stay begins, and a
+  "Day N" label with its few main things, a line each. No paragraphs. Times, prices and per-stop pictures belong to the Days tab.
 - The loading scene is an ink line drawing at 1.6px: ink walker and ground,
   faint ink scenery, teal route and carried item, marigold sun, and the
   route lands on the app's pin.

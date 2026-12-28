@@ -8,6 +8,8 @@ import { toast } from "@/hooks/use-toast";
 import { LockedPanel } from "./LockedPanel";
 import { reservationsToShow } from "@/lib/reservations";
 import { TripMoments } from "./TripMoments";
+import { TripGlance } from "./TripGlance";
+import { glanceBases, glanceDays } from "@/lib/tripGlance";
 import { MapBoundary } from "@/components/MapBoundary";
 import { TripPhoto } from "./TripPhoto";
 import { DayArt } from "./DayArt";
@@ -289,8 +291,8 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
   const [expandedCards, setExpandedCards] = useState<Record<ActivityKey, boolean>>({});
 
   const activeDay = data.days[activeDayIdx];
-  const activeDayPhoto = activeDay ? dayPictureFor(data, activeDay)?.photo : null;
   const moments = momentsFor(data);
+  const activeDayPhoto = activeDay ? dayPictureFor(data, activeDay)?.photo : null;
   useEffect(() => {
     if (activeTab === 'days') onDayShown?.(activeDayIdx);
   }, [activeTab, activeDayIdx, onDayShown]);
@@ -607,6 +609,27 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
     () => (activeDay && !activeDay.locked ? daySections(activeDay, activeDayIdx, skipKeys) : []),
     [activeDay, activeDayIdx, skipKeys],
   );
+  // The overview's telling of the trip, leaving out and renaming the same
+  // stops the days themselves do.
+  const glance = useMemo(() => {
+    const skip = new Set<string>();
+    data.days.forEach((day, i) => {
+      if (day.locked) return;
+      const dateLabel = datesByDay[i]?.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      for (const key of organizeDayNotes(day, i, notes, { dateLabel }).closed) if (!replacedKeys.has(key)) skip.add(key);
+    });
+    return {
+      days: glanceDays(data, { moments: momentsFor(data), skip, names: new Map(Object.entries(nameOverrides)) }),
+      bases: glanceBases(data.days.length, data.accommodation),
+    };
+  }, [data, datesByDay, notes, replacedKeys, nameOverrides]);
+  const openDay = (dayIdx: number) => {
+    setActiveTab('days');
+    setActiveDayIdx(dayIdx);
+    setActiveStopKey(null);
+    setCurrentPeriodIdx(0);
+    setPendingScroll({});
+  };
   const dayStops = useMemo(
     () => (activeDay && !activeDay.locked
       ? buildDayStops(activeDay, activeDayIdx, { replaced: replacedKeys, names: nameOverrides, skip: skipKeys })
@@ -1084,6 +1107,12 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
                 ))}
               </ul>
             )}
+          </div>
+
+          {/* How the trip runs: one line from the first day to the last */}
+          <div>
+            <h4 className="text-base font-bold text-foreground mb-4">Trip summary</h4>
+            <TripGlance data={data} days={glance.days} bases={glance.bases} onOpenDay={openDay} />
           </div>
 
           {/* Budget: one line per category, the total at the foot */}
