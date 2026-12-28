@@ -1,4 +1,4 @@
-// The overview's telling of the trip: each day in a sentence, its few main
+// The overview's telling of the trip: each day's few main
 // things in the order they happen. It reads the same plan the Days tab does,
 // so a stop the day leaves out (closed then) or that was swapped reads the
 // same in both.
@@ -23,8 +23,8 @@ export interface GlanceDay {
   items: GlanceItem[];
 }
 
-// More than this and the line stops being a summary.
-const MAX_ITEMS = 3;
+// More than this and the day stops being a summary.
+const MAX_ITEMS = 4;
 
 interface Options {
   moments?: TripMoment[] | null;

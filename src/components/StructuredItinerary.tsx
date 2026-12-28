@@ -1111,7 +1111,7 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
 
           {/* How the trip runs: one line from the first day to the last */}
           <div>
-            <h4 className="text-base font-bold text-foreground mb-4">How it unfolds</h4>
+            <h4 className="text-base font-bold text-foreground mb-4">Trip summary</h4>
             <TripGlance data={data} days={glance.days} bases={glance.bases} onOpenDay={openDay} />
           </div>
 

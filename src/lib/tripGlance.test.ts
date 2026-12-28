@@ -19,12 +19,12 @@ describe("glanceDays", () => {
     expect(names(glanceDays(data)[0])).toEqual(["Arrive and check in"]);
   });
 
-  it("keeps to three things, never dropping a highlight", () => {
+  it("keeps to four things, never dropping a highlight", () => {
     const data = makeItinerary();
     const [morning] = data.days[1].periods;
-    morning.activities.push({ name: "Rim walk", description: "" }, { name: "Visitor center", description: "" });
+    morning.activities.push({ name: "Rim walk", description: "" }, { name: "Visitor center", description: "" }, { name: "Gift shop", description: "" });
     const moments = [{ title: "A sky full of stars", dayNumber: 2, stop: "Stargazing at Dead Horse Point" }];
-    expect(names(glanceDays(data, { moments })[1])).toEqual(["Mesa Arch sunrise", "Rim walk", "A sky full of stars"]);
+    expect(names(glanceDays(data, { moments })[1])).toEqual(["Mesa Arch sunrise", "Rim walk", "Visitor center", "A sky full of stars"]);
   });
 
   it("marks a highlight at its stop or its day, and not once swapped", () => {

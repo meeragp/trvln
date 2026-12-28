@@ -36,7 +36,7 @@ describe("StructuredItinerary design", () => {
   it("sums up every day on the overview, and opens the one picked", () => {
     window.scrollTo = vi.fn() as typeof window.scrollTo;
     render(<StructuredItinerary data={makeItinerary()} />);
-    expect(screen.getByRole("heading", { name: "How it unfolds" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Trip summary" })).toBeInTheDocument();
     expect(screen.getByText(/Arches scenic drive/)).toBeInTheDocument();
     expect(screen.getByText(/Mesa Arch sunrise/)).toBeInTheDocument();
 

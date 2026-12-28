@@ -1,6 +1,5 @@
-import { Fragment } from "react";
 import { Lock, Star } from "lucide-react";
-import type { GlanceBase, GlanceDay, GlanceItem } from "@/lib/tripGlance";
+import type { GlanceBase, GlanceDay } from "@/lib/tripGlance";
 import type { ItineraryData } from "@/types/itinerary";
 
 interface Props {
@@ -17,31 +16,21 @@ const Highlight = () => (
   </>
 );
 
-// "A, B, then C"
-const joiner = (i: number, count: number) => (i === 0 ? "" : i === count - 1 ? ", then " : ", ");
-
-const line = (items: GlanceItem[]) => items.map((item, i) => (
-  <Fragment key={item.key}>
-    {joiner(i, items.length)}
-    {item.moment ? <span className="text-foreground"><Highlight />{item.name}</span> : item.name}
-  </Fragment>
-));
-
 /**
  * The trip as one line from its first day to its last: a stop where each stay
- * begins, and under it every day as its title and a sentence of what it
- * holds. The when, the where to eat and the pictures are the Days tab's.
+ * begins, and under it every day, labelled as one, with its title and its few
+ * main things a line each. The when, the where to eat and the pictures are the Days tab's.
  */
 export function TripGlance({ data, days, bases, onOpenDay }: Props) {
   return (
     <div className="relative">
       {/* The route, behind its stops. */}
-      <span aria-hidden="true" className="absolute bottom-3 left-[13px] top-3 border-l-[1.6px] border-dashed border-primary" />
+      <span aria-hidden="true" className="absolute bottom-3 left-[27px] top-3 border-l-[1.6px] border-dashed border-primary" />
       {bases.map((base, b) => (
         <div key={b} className={b > 0 ? "mt-7" : undefined}>
           {base.location && (
-            <div className="relative mb-3 pl-11">
-              <span aria-hidden="true" className="absolute left-[7px] top-2 h-3.5 w-3.5 rounded-full border-[1.6px] border-foreground bg-marigold ring-4 ring-card" />
+            <div className="relative mb-3 pl-[4.5rem]">
+              <span aria-hidden="true" className="absolute left-[21px] top-2 h-3.5 w-3.5 rounded-full border-[1.6px] border-foreground bg-marigold ring-4 ring-card" />
               <p className="font-display text-2xl leading-tight text-foreground">{base.location}</p>
               <p className="text-xs text-muted-foreground">
                 {base.nights} night{base.nights === 1 ? "" : "s"}
@@ -50,19 +39,19 @@ export function TripGlance({ data, days, bases, onOpenDay }: Props) {
               </p>
             </div>
           )}
-          <ol className="space-y-4">
+          <ol className="space-y-5">
             {base.dayIdxs.map(d => {
               const day = data.days[d];
               const { items, highlight } = days[d];
               return (
-                <li key={d} className="group relative pl-11">
+                <li key={d} className="group relative pl-[4.5rem]">
                   {/* The route ends at the last day. */}
-                  {d === days.length - 1 && <span aria-hidden="true" className="absolute bottom-0 left-0 top-0 w-7 bg-card" />}
+                  {d === days.length - 1 && <span aria-hidden="true" className="absolute bottom-0 left-0 top-0 w-14 bg-card" />}
                   <span
                     aria-hidden="true"
-                    className="absolute left-0 top-0 flex h-7 w-7 items-center justify-center rounded-full border border-foreground bg-card text-xs font-medium text-foreground ring-4 ring-card transition-colors group-hover:bg-foreground group-hover:text-background"
+                    className="absolute left-0 top-0 flex h-7 w-14 items-center justify-center rounded-full border border-foreground bg-card text-xs font-medium text-foreground ring-4 ring-card transition-colors group-hover:bg-foreground group-hover:text-background"
                   >
-                    {day.dayNumber}
+                    Day {day.dayNumber}
                   </span>
                   <h5 className="pt-0.5 text-base font-semibold leading-snug text-foreground">
                     {/* Laid over the whole day. */}
@@ -77,7 +66,16 @@ export function TripGlance({ data, days, bases, onOpenDay }: Props) {
                     </button>
                     {day.locked && <Lock className="ml-1.5 inline-block h-3 w-3 text-muted-foreground" aria-label="Locked" />}
                   </h5>
-                  {items.length > 0 && <p className="text-sm leading-relaxed text-muted-foreground">{line(items)}</p>}
+                  {items.length > 0 && (
+                    <ul className="mt-1 space-y-0.5 text-sm leading-relaxed text-muted-foreground">
+                      {items.map(item => (
+                        <li key={item.key} className={item.moment && "text-foreground"}>
+                          {item.moment && <Highlight />}
+                          {item.name}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </li>
               );
             })}
