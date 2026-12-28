@@ -5,9 +5,9 @@ import { GROUP_SIZE_MAX, travelersLabelFor } from "../_shared/party.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { HAIKU_REQUEST, responseText } from "../_shared/anthropic.ts";
 import {
-  feedbackInstruction, historyBlock, isRepeat, parseReplacement, SWAP_RESEARCH_INSTRUCTIONS, swapResearchQuery,
+  feedbackInstruction, historyBlock, parseReplacement, problemText, SWAP_RESEARCH_INSTRUCTIONS, swapProblem, swapResearchQuery,
 } from "../_shared/itemUpdate.ts";
-import { geocodeDays } from "../_shared/geocode.ts";
+import { type Coords, geocodeDays, locatePlace } from "../_shared/geocode.ts";
 import { searchWithPerplexity } from "../_shared/research.ts";
 import { TRAVELER_VOICE_RULE } from "../_shared/planningTalk.ts";
 
@@ -146,7 +146,7 @@ RULES:
 1. Return ONLY valid JSON with exactly three fields: {"name": "...", "description": "...", "priceRange": "..."}
 2. "name" is the restaurant's real, specific name (no markdown). "description" is 1 short plain-prose sentence on what to order or the vibe — no markdown, no URLs. "priceRange" is the NEW restaurant's typical spend, just the price and always with its currency symbol, in the same style and currency as the current one (e.g. "$40–$70/person").
 3. Suggest a real, specific, different establishment — never a reworded version of the one being replaced.
-4. Do NOT suggest the OTHER restaurant already recommended for this same meal slot (see "OTHER OPTION THIS SLOT"). It is perfectly fine to suggest a place that appears on a different day — only this one meal slot must stay distinct.
+4. Do NOT suggest a restaurant that is already in this day's plan, at any meal (see "ALREADY EATING HERE THIS DAY"). A place that appears on a different day is fine. The restaurant must really be in or near the area of this day: never one you only know from another city.
 5. Match the meal period in "${itemContext}" (breakfast/café for Morning, lunch for Afternoon, dinner for Evening) and prefer somewhere near that period's activities. Convenience never outranks the request: for a special meal, anywhere in the same city is fine.
 6. The user's request in FEEDBACK comes first: if they ask for somewhere fancier, cheaper, more casual, a cuisine, etc., the new place must clearly be that, even when it departs from the trip's general budget. Otherwise respect the traveler's budget and food preferences.
 7. The description is about the new place, never the swap: not what it replaces, not "instead of", not the feedback.
@@ -193,6 +193,10 @@ RULES:
     let sameDayBlock = '';
     let otherDiningBlock = '';
     let sameSlotActivitiesBlock = '';
+    // What the plan already has that the replacement must not repeat, and where
+    // the rest of the day is, to tell a place in another city.
+    let taken: string[] = [];
+    let near: Coords[] = [];
     // Where the stop is, to narrow the new place's map link.
     let area: string | undefined = tripPreferences.cities?.[0];
 
@@ -204,20 +208,22 @@ RULES:
         const dayNum = dayMatch ? parseInt(dayMatch[1], 10) : null;
         const day = dayNum != null ? (itin.days ?? []).find((d: any) => d.dayNumber === dayNum) : null;
         if (day?.location) area = day.location;
+        near = (day?.periods ?? [])
+          .flatMap((p: any) => [...(p.activities ?? []), ...(p.dining ?? [])])
+          .map((s: any) => s?.coords)
+          .filter((c: any) => Number.isFinite(c?.lat) && Number.isFinite(c?.lng));
 
         if (isDining) {
-          // Dining only needs the SAME meal slot's other option (dedup is per-period;
-          // repeats across days are fine) plus that slot's activities for proximity.
+          // Dining needs the day's other restaurants (repeats across days are
+          // fine) plus that slot's activities for proximity.
+          taken = [...new Set<string>((day?.periods ?? [])
+            .flatMap((p: any) => (p.dining ?? []).map((d: any) => d?.name))
+            .filter((n: any) => typeof n === 'string' && n && !itemContent.startsWith(`${n}:`)))];
+          otherDiningBlock = taken.map(n => `- ${n}`).join('\n');
           const period = day && periodMatch
             ? (day.periods ?? []).find((p: any) => (p.label || '').toLowerCase() === periodMatch[1].toLowerCase())
             : null;
           if (period) {
-            const otherDining = (period.dining ?? [])
-              .map((d: any) => d?.name)
-              .filter(Boolean);
-            if (otherDining.length) {
-              otherDiningBlock = otherDining.map((n: string) => `- ${n}`).join('\n');
-            }
             const acts = (period.activities ?? []).map((a: any) => a.name).filter(Boolean);
             if (acts.length || day.location) {
               sameSlotActivitiesBlock = [
@@ -239,6 +245,7 @@ RULES:
               }
             }
           }
+          taken = allNames;
           if (allNames.length) {
             existingActivitiesBlock = allNames.map((n: string) => `- ${n}`).join('\n');
           }
@@ -303,7 +310,7 @@ If the replacement has something special on that date, say so in the description
 ` : ''}${sameSlotActivitiesBlock ? `THIS MEAL SLOT (pick somewhere convenient to these):
 ${sameSlotActivitiesBlock}
 
-` : ''}${otherDiningBlock ? `OTHER OPTION THIS SLOT (do NOT suggest this one — it's the same meal slot):
+` : ''}${otherDiningBlock ? `ALREADY EATING HERE THIS DAY (do NOT suggest any of these):
 ${otherDiningBlock}
 
 ` : ''}${sameDayBlock ? `THIS DAY'S PLAN (keep the replacement coherent with these — type, area, and easy transit between them):
@@ -379,30 +386,52 @@ ${isStructured ? 'Answer with the JSON object only.' : 'Provide the updated item
 
     console.log('Point update raw:', rawText);
 
+    // Each suggestion is looked up on the map, which also gives the day's map,
+    // route and photo its place. One that is a repeat, or in another city, is
+    // sent back once with the reason. Without a match the stop shows unpinned.
     let replacement = isStructured ? parseReplacement(rawText, isDining, area) : null;
-    if (isStructured && (!replacement || isRepeat(replacement.name, rejected, isDining))) {
-      // Unreadable, or a place already turned down: one more try, told why.
-      const problem = replacement
-        ? `"${replacement.name}" was already turned down for this stop. Pick a different place that satisfies the request.`
-        : 'That was not usable. Answer with the JSON object only.';
-      console.warn('[item_swap] retrying:', problem);
-      const second = await ask(`${userPrompt}\n\nYOUR LAST ANSWER WAS REJECTED: ${problem}`);
-      const secondData = second.ok ? await second.json() : null;
-      if (secondData) costs.addAnthropic('item_update_retry', HAIKU_REQUEST.model, secondData.usage);
-      replacement = secondData ? parseReplacement(responseText(secondData).trim(), isDining, area) : null;
-      if (replacement && isRepeat(replacement.name, rejected, isDining)) replacement = null;
-    }
-
-    // Where the new place is, so the day's map, route and photo follow it.
-    // Best-effort: without it the stop shows unpinned.
-    let coords: unknown;
-    if (replacement) {
-      const stop: Record<string, unknown> = { name: replacement.name };
-      await geocodeDays(
-        [{ location: area ?? '', periods: [isDining ? { dining: [stop] } : { activities: [stop] }] }],
-        { apiKey: Deno.env.get('GOOGLE_PLACES_API_KEY')?.trim(), costs, phase: 'places_geocode_swap', deadline: Date.now() + 4_000 },
-      );
-      coords = stop.coords;
+    let coords: Coords | undefined;
+    if (isStructured) {
+      const placesKey = Deno.env.get('GOOGLE_PLACES_API_KEY')?.trim();
+      if (!near.length && area && placesKey) {
+        const center = await locatePlace(area, placesKey, () => costs.addGooglePlaces('places_area_swap', 1), 3_000);
+        if (center) near = [center];
+      }
+      const check = async (r: typeof replacement) => {
+        if (!r) return 'That was not usable. Answer with the JSON object only.';
+        coords = undefined;
+        const args = { name: r.name, isDining, rejected, taken, near };
+        let problem = swapProblem(args);
+        if (!problem) {
+          const stop: Record<string, unknown> = { name: r.name };
+          await geocodeDays(
+            [{ location: area ?? '', periods: [isDining ? { dining: [stop] } : { activities: [stop] }] }],
+            { apiKey: placesKey, costs, phase: 'places_geocode_swap', deadline: Date.now() + 4_000 },
+          );
+          coords = stop.coords as Coords | undefined;
+          problem = swapProblem({ ...args, at: coords });
+          if (problem === 'far') {
+            coords = undefined;
+            // An activity's title isn't always a place's name, so a far match
+            // says little of it: it stays, unpinned. A restaurant's is.
+            if (!isDining) return null;
+          }
+        }
+        return problem && problemText(problem, r.name, area);
+      };
+      const problem = await check(replacement);
+      if (problem) {
+        console.warn('[item_swap] retrying:', problem);
+        const second = await ask(`${userPrompt}\n\nYOUR LAST ANSWER WAS REJECTED: ${problem}`);
+        const secondData = second.ok ? await second.json() : null;
+        if (secondData) costs.addAnthropic('item_update_retry', HAIKU_REQUEST.model, secondData.usage);
+        replacement = secondData ? parseReplacement(responseText(secondData).trim(), isDining, area) : null;
+        const still = await check(replacement);
+        if (still) {
+          console.warn('[item_swap] gave up:', still);
+          replacement = null;
+        }
+      }
     }
 
     console.log("[cost] summary " + JSON.stringify(costs.summary()));

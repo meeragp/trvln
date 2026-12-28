@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useMemo, useRef, lazy, Suspense, Fragment, type ReactNode } from "react";
-import type { ItineraryData, PlacePhoto, TripIdea, TripMoment } from "@/types/itinerary";
+import type { GeoPoint, ItineraryData, PlacePhoto, TripIdea, TripMoment } from "@/types/itinerary";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
@@ -267,6 +267,7 @@ const dayHeadingDate = (d: Date) => d.toLocaleDateString('en-US', { weekday: 'lo
 
 const fullDate = (d: Date) => d.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
 
+const spot = (s: { coords?: GeoPoint }) => s.coords && { lat: s.coords.lat, lng: s.coords.lng };
 /** What a swap needs to know of the plan. */
 const planOutline = (data: ItineraryData) => ({
   days: data.days.map(day => ({
@@ -276,8 +277,8 @@ const planOutline = (data: ItineraryData) => ({
     transitNote: day.transitNote,
     periods: (day.periods ?? []).map(period => ({
       label: period.label,
-      activities: (period.activities ?? []).map(a => ({ name: a.name })),
-      dining: (period.dining ?? []).map(o => ({ name: o.name })),
+      activities: (period.activities ?? []).map(a => ({ name: a.name, coords: spot(a) })),
+      dining: (period.dining ?? []).map(o => ({ name: o.name, coords: spot(o) })),
     })),
   })),
   alternatives: data.alternatives?.map(a => ({ title: a.title, description: a.description })),
