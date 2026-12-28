@@ -66,8 +66,9 @@ const ThemeVariantSchema = z.object({
   id: z.string().max(100),
   name: z.string().max(200),
   emoji: z.string().max(10),
-  // Set by suggest-themes when the traveler named no destination: each theme
-  // is its own trip somewhere, and this is where.
+  // Set by suggest-themes when the traveler named no destination (each theme
+  // is its own trip somewhere), or asked for this option to go somewhere other
+  // than the places the trip names. Either way, this is where it goes.
   destination: z.array(z.string().max(200)).max(3).optional(),
   // What its card says, and how suggest-themes built it to differ from the
   // other options (see _shared/themes.ts). Absent from older clients.
@@ -1632,7 +1633,11 @@ serve(async (req) => {
     const { budgetInfo, flightBudget, durationContext, dateContext, guidedLabel, adventureLabel, travelersLabel, groupNotes, stayBudgetSet, flightBudgetSet, origins, originsNotes } = trip;
 
     // Theme variant context
-    const themeContext = themeContextFor(themeVariant, otherThemes);
+    // An option without a destination of its own goes where the trip does; said
+    // here so options set in different places aren't told apart from each other.
+    const placed = <T extends { destination?: string[] }>(o: T): T =>
+      o.destination?.length || !cities?.length ? o : { ...o, destination: cities };
+    const themeContext = themeContextFor(themeVariant && placed(themeVariant), otherThemes.map(placed));
 
     // ============================================
     // READING THE REQUEST, RESOLVING THE DESTINATION
@@ -1644,12 +1649,12 @@ serve(async (req) => {
     // request reads and researches the trip itself, exactly as before.
     //
     // With no destination from the traveler, each theme is its own trip
-    // somewhere (themeVariant.destination). Only the theme set where
-    // research-trip resolved can use the batch's research; any other is
-    // researched here, for its own destination.
-    const themeDestination = (cities?.length ?? 0) === 0 && themeVariant?.destination?.length
-      ? themeVariant.destination
-      : undefined;
+    // somewhere (themeVariant.destination). With one, an option can still go
+    // elsewhere because they asked it to, and its destination wins over the
+    // trip's: its title describes it. Only a theme set where research-trip
+    // resolved can use the batch's research; any other is researched here, for
+    // its own destination.
+    const themeDestination = themeVariant?.destination?.length ? themeVariant.destination : undefined;
     const batchReading = researchId
       ? await timePhase("shared_reading_wait", () =>
         waitForTripReading(() => lookupTripResearch(researchId), batchId ?? null))
@@ -1705,7 +1710,9 @@ ${departureLineFor(origins)}`;
     const userInputsBlock = `
 **INSPIRATION (destinations)**: ${inspirationContext || "No specific destinations — use preferences to guide choice"}
 ${themeDestination
-  ? "**Note: Destination was chosen for this itinerary's theme, whose name and tagline describe it. Keep the trip there — do not move it somewhere else.**"
+  ? "**Note: Destination was chosen for this itinerary's theme, whose name and tagline describe it. Keep the trip there — do not move it somewhere else.**" + (cities?.length && !sameDestination(cities, themeDestination)
+    ? ` **The traveler set the trip up for ${cities.join(", ")}, then asked for this option to go to the destinations above instead. Where their notes below name other places, the destinations above win; everything else in the notes still applies.**`
+    : "")
   : destinationWasResolved
   ? "**Note: Destination was AI-suggested from the user's preferences. You may refine or replace it if a better fit exists, but stay consistent with the spirit of the request.**"
   : "**Note: The destinations listed above MUST be included in the itinerary. You may also suggest additional nearby destinations if appropriate for the trip duration and interests.**"

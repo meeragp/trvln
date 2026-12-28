@@ -27,6 +27,9 @@ export interface TripPreferences {
   // Inspiration
   media: MediaItem[];
   cities: string[];
+  // Where an event they mentioned is ("a trip before a wedding in La Paz"),
+  // when they left open where the rest of the trip goes. Read from the notes.
+  eventPlace?: string;
 
   // Logistics
   budgetAccommodation: number;

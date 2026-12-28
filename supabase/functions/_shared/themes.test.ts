@@ -1,5 +1,5 @@
 import { deepStrictEqual as assertEquals, ok as assert } from "node:assert/strict";
-import { destinationInstructions, FALLBACK_THEMES, finalizeThemes, moreInstructions, passedOnSection, responseFormat, shapeInstructions, themeContextFor, uniqueId } from "./themes.ts";
+import { destinationInstructions, elsewhereInstructions, FALLBACK_THEMES, finalizeThemes, moreInstructions, passedOnSection, responseFormat, shapeInstructions, themeContextFor, uniqueId } from "./themes.ts";
 
 const raw = [
   { id: "volcano", name: "Jungle Volcano Trek", emoji: "🌋", tagline: "a", destination: ["Antigua, Guatemala"] },
@@ -159,4 +159,32 @@ Deno.test("the planner is given the tagline, the shape and the other options in 
   assert(themeContextFor(peru, [{ name: "Culinary Cusco", destination: ["cusco, peru"] }]).includes("- Culinary Cusco"));
   // The traveler's note still comes last and outranks the theme.
   assert(themeContextFor({ ...lisbon, note: "less walking" }, others).endsWith("their ask wins."));
+});
+
+Deno.test("an option asked to go elsewhere keeps its destination on a trip that names its places", () => {
+  const opts = { pickDestinations: false, chosen: null, count: 1, taken: new Set<string>(), elsewhere: ["La Paz, Bolivia"] };
+  const peru = { id: "inca", name: "Machu Picchu Trek", emoji: "🏔️", tagline: "x", shape: "Cusco base.", destination: ["Cusco, Peru"] };
+  const [there] = finalizeThemes([peru], opts);
+  assertEquals(there.destination, ["Cusco, Peru"]);
+  assertEquals(there.shape, "Cusco base.");
+  // The trip's own places are no destination of its own, nor is one nobody asked for.
+  assertEquals(finalizeThemes([{ ...peru, destination: ["la paz, bolivia"] }], opts)[0].destination, undefined);
+  assertEquals(finalizeThemes([peru], { ...opts, elsewhere: undefined })[0].destination, undefined);
+  assert(elsewhereInstructions(["La Paz, Bolivia"]).includes("that wins over the places named for the trip"));
+  assert(responseFormat(false, 1, true).includes('"destination"'));
+});
+
+Deno.test("a trip around an event: options go to different places and all end at the event", () => {
+  const eventPlace = "La Paz, Bolivia";
+  const chosen = ["Uyuni, Bolivia", eventPlace];
+  const themes = finalizeThemes([
+    { id: "a", name: "Salt Flats", emoji: "🧂", tagline: "x", destination: ["Uyuni, Bolivia"] },
+    { id: "b", name: "Machu Picchu", emoji: "🏔️", tagline: "x", destination: ["Cusco, Peru"] },
+    { id: "c", name: "Atacama Skies", emoji: "🌵", tagline: "x" },
+  ], { pickDestinations: true, chosen, eventPlace });
+  assertEquals(themes.map(t => t.destination), [chosen, ["Cusco, Peru", eventPlace], undefined]);
+  assertEquals(themes.map(t => !!t.sharesResearch), [true, false, false]);
+  const text = destinationInstructions(true, chosen, 3, eventPlace);
+  assert(text.includes("At most one of the themes may spend its free days in the same country"));
+  assert(!destinationInstructions(true, null).includes("event"));
 });

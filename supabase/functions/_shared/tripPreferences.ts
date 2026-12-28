@@ -15,6 +15,9 @@ export const PreferencesSchema = z.object({
     name: z.string().max(200).optional(),
   })).max(10).default([]),
   cities: z.array(z.string().max(100)).max(20).default([]),
+  // Where an event they are attending is, when the rest of the trip is open
+  // (see eventPlace.ts). Never one of the cities.
+  eventPlace: z.string().max(100).optional(),
   budgetAccommodation: z.number().min(0).max(100).default(50),
   budgetFlight: z.number().min(0).max(100).default(50),
   // false when the traveler never gave that budget: the slider then holds only

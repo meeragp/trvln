@@ -19,7 +19,7 @@ import { crewFeedback, feedbackUrlFor, shareTheme, shareWholeTrip, unshareTheme,
 import { CrewFeedbackDialog } from "@/components/CrewFeedback";
 import { ensureStopIds } from "@/lib/stopIds";
 import { supabase, functionHeaders } from "@/lib/supabase";
-import { plannerPreferences } from "@/lib/plannerPreferences";
+import { forOption, plannerPreferences } from "@/lib/plannerPreferences";
 import { startCheckout, savePendingCheckout, consumePendingCheckout, clearPendingCheckout, waitForPurchase, type CreditPack } from "@/lib/checkout";
 import { UnlockDialog } from "@/components/UnlockDialog";
 import { PaywallModal } from "@/components/PaywallModal";
@@ -83,7 +83,8 @@ export type ItineraryVariant = {
   // suggest-themes set it apart from the others. For the planner; not shown.
   shape?: string;
   // Where this theme's trip goes, when the traveler named no destination and
-  // each theme was set somewhere different. Kept with the variant so opening,
+  // each theme was set somewhere different, or asked for this one to go
+  // somewhere other than the trip's places. Kept with the variant so opening,
   // rebuilding or regenerating it after a reload researches the same place.
   destination?: string[];
   // Set in the place the batch's shared research covers, so it reuses that.
@@ -360,7 +361,7 @@ const Index = () => {
   const [mediaReading, setMediaReading] = useState<TripReading | null>(null);
   const mediaReadingRef = useRef<TripReading | null>(null);
   mediaReadingRef.current = mediaReading;
-  const [notesReading, setNotesReading] = useState<{ key: string; reading: TripReading | null; places: string[] } | null>(null);
+  const [notesReading, setNotesReading] = useState<{ key: string; reading: TripReading | null; places: string[]; eventPlace?: string } | null>(null);
   // The notes version whose read failed, so it stops counting as pending
   const [notesFailedKey, setNotesFailedKey] = useState<string | null>(null);
   // True while the best-time and stay hints for the current places load
@@ -672,7 +673,7 @@ const Index = () => {
     [preferences.media],
   );
   const notesKey = JSON.stringify([notesText, captions]);
-  const notesReadRef = useRef<{ key: string; promise: Promise<{ reading: TripReading | null; places: string[] } | null> } | null>(null);
+  const notesReadRef = useRef<{ key: string; promise: Promise<{ reading: TripReading | null; places: string[]; eventPlace?: string } | null> } | null>(null);
   const readNotes = useCallback((key: string, text: string, caps: string[]) => {
     if (notesReadRef.current?.key === key) return notesReadRef.current.promise;
     const promise = (async () => {
@@ -686,7 +687,8 @@ const Index = () => {
         const data = await response.json();
         const reading: TripReading | null = data.vibe || data.logistics ? { vibe: data.vibe ?? null, logistics: data.logistics ?? null } : null;
         const places: string[] = Array.isArray(data.places) ? data.places.filter((p: unknown) => typeof p === 'string') : [];
-        return { reading, places };
+        const eventPlace = typeof data.eventPlace === 'string' && data.eventPlace.trim() ? data.eventPlace.trim() : undefined;
+        return { reading, places, eventPlace };
       } catch {
         return null;
       }
@@ -699,10 +701,11 @@ const Index = () => {
 
   // Put the notes' places on the list, and take back ones an earlier version
   // of the notes added
-  const applyNotePlaces = useCallback((prefs: TripPreferences, places: string[]): TripPreferences => {
+  const applyNotePlaces = useCallback((prefs: TripPreferences, places: string[], eventPlace?: string): TripPreferences => {
     const { cities, fromNotes } = syncNotePlaces(prefs.cities, places, notePlacesRef.current, isDismissed);
     notePlacesRef.current = fromNotes;
-    return cities.length === prefs.cities.length && cities.every((c, i) => c === prefs.cities[i]) ? prefs : { ...prefs, cities };
+    return cities.length === prefs.cities.length && cities.every((c, i) => c === prefs.cities[i]) && prefs.eventPlace === eventPlace
+      ? prefs : { ...prefs, cities, eventPlace };
   }, []);
 
   // Read the notes as they are now. Results land only while the notes still
@@ -718,7 +721,7 @@ const Index = () => {
       setNotesInFlight(false);
       if (!result) { setNotesFailedKey(key); return; }
       setNotesReading(prev => prev?.key === key ? prev : { key, ...result });
-      setPreferences(prev => applyNotePlaces(prev, result.places));
+      setPreferences(prev => applyNotePlaces(prev, result.places, result.eventPlace));
     });
   }, [readNotes, applyNotePlaces]);
 
@@ -2015,7 +2018,7 @@ const Index = () => {
         effectivePreferences.additionalNotes.trim(),
         effectivePreferences.media.map(m => m.caption?.trim() ?? '').filter(Boolean),
       ]);
-      const notesDone: Promise<{ reading: TripReading | null; places: string[] } | null> =
+      const notesDone: Promise<{ reading: TripReading | null; places: string[]; eventPlace?: string } | null> =
         notesReading?.key === notesKeyNow ? Promise.resolve(notesReading)
         : !effectivePreferences.additionalNotes.trim() && !effectivePreferences.media.some(m => m.caption?.trim()) ? Promise.resolve(null)
         : Promise.race([
@@ -2071,7 +2074,7 @@ const Index = () => {
       const notesNow = await notesDone;
       if (isStale()) return;
       if (notesNow) {
-        effectivePreferences = applyNotePlaces(effectivePreferences, notesNow.places);
+        effectivePreferences = applyNotePlaces(effectivePreferences, notesNow.places, notesNow.eventPlace);
         if (notesNow !== notesReading) setNotesReading({ key: notesKeyNow, ...notesNow });
       }
       effectivePreferences = fillForm(effectivePreferences, targetsFor(mediaNow, notesNow?.reading, hintsRef.current));
@@ -2159,6 +2162,9 @@ const Index = () => {
     }
   }, [preferences, suggestThemes, researchTrip, enqueueVariant, analyzeInspiration, notesReading, readNotes, applyNotePlaces, fillForm, targetsFor, setTripRow, resetOptionShaping]);
 
+  // What the open option's page and its edits take the trip's places to be.
+  const currentPreferences = useMemo(() => forOption(preferences, itineraries[activeVariant]), [preferences, itineraries, activeVariant]);
+
   const handleEdit = useCallback(async (editRequest: string) => {
     const current = itineraries[activeVariant];
     if (!current) return;
@@ -2167,7 +2173,7 @@ const Index = () => {
     try {
       const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/edit-itinerary`, {
         method: "POST", headers: await getHeaders(),
-        body: JSON.stringify({ editRequest, currentItinerary: buildEditableItinerary(current), themeTitle: `${current.emoji} ${current.name}`, tripPreferences: plannerPreferences(preferences) }),
+        body: JSON.stringify({ editRequest, currentItinerary: buildEditableItinerary(current), themeTitle: `${current.emoji} ${current.name}`, tripPreferences: plannerPreferences(forOption(preferences, current)) }),
       });
       if (!response.ok) { const e = await response.json().catch(() => ({})); throw new Error(e.error || "Failed to edit itinerary"); }
       const data = await response.json();
@@ -2417,7 +2423,7 @@ const Index = () => {
                     onRetry={handleRetryVariant}
                     onEdit={handleEdit}
                     themeTitle={currentItinerary ? `${currentItinerary.emoji} ${currentItinerary.name}` : undefined}
-                    tripPreferences={preferences}
+                    tripPreferences={currentPreferences}
                     onUnlockRequest={handleUnlockRequest}
                     stayPagesLoading={!!(currentItinerary && stayPagesLoading[currentItinerary.id])}
                     onDayShown={handleDayShown}
