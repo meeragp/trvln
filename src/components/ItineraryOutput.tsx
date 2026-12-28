@@ -30,6 +30,8 @@ interface ItineraryOutputProps {
   /** Re-runs this variant's generation after a cut-off stream. */
   onRetry?: () => void;
   onEdit?: (editRequest: string) => void;
+  /** Stops the edit being applied. Present only while one can be stopped. */
+  onCancelEdit?: () => void;
   themeTitle?: string;
   structuredData?: ItineraryData;
   tripPreferences?: {
@@ -70,7 +72,7 @@ const stripEmojis = (text: string): string => {
   return text.replace(/[\u{1F300}-\u{1F9FF}]|[\u{2600}-\u{26FF}]|[\u{2700}-\u{27BF}]|[\u{1F600}-\u{1F64F}]|[\u{1F680}-\u{1F6FF}]|[\u{1F1E0}-\u{1F1FF}]|[\u{1F000}-\u{1FFFF}]/gu, '').replace(/\s+/g, ' ').trim();
 };
 
-export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStreaming, isEditing, onRetry, onEdit, themeTitle, structuredData, tripPreferences, onUnlockRequest, readOnly, lockedLabel, lockedNote, renderStopFooter, stayPagesLoading, onDayShown }: ItineraryOutputProps) {
+export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStreaming, isEditing, onRetry, onEdit, onCancelEdit, themeTitle, structuredData, tripPreferences, onUnlockRequest, readOnly, lockedLabel, lockedNote, renderStopFooter, stayPagesLoading, onDayShown }: ItineraryOutputProps) {
   const [editMode, setEditMode] = useState(false);
   const [editRequest, setEditRequest] = useState("");
   const [addingNearMiss, setAddingNearMiss] = useState<string | null>(null);
@@ -303,6 +305,18 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
     }
   };
 
+  // Cancel stops a running edit and keeps the box open with the request still
+  // in it, to reword or resend; with nothing running it just closes the box.
+  const editCancelledRef = useRef(false);
+  const handleCancelEdit = () => {
+    if (!isEditing) {
+      setEditMode(false);
+    } else if (onCancelEdit) {
+      editCancelledRef.current = true;
+      onCancelEdit();
+    }
+  };
+
   // Track previous isEditing state to detect when edit completes
   const wasEditingRef = useRef(false);
   
@@ -310,8 +324,11 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
   useEffect(() => {
     if (wasEditingRef.current && !isEditing) {
       // Edit just completed, close the edit box
-      setEditRequest("");
-      setEditMode(false);
+      if (!editCancelledRef.current) {
+        setEditRequest("");
+        setEditMode(false);
+      }
+      editCancelledRef.current = false;
     }
     wasEditingRef.current = !!isEditing;
   }, [isEditing]);
@@ -824,7 +841,7 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
             className="min-h-[80px] resize-none"
           />
           <div className="flex justify-end gap-2">
-            <Button variant="outline" size="sm" onClick={() => !isEditing && setEditMode(false)} disabled={isEditing}>
+            <Button variant="outline" size="sm" onClick={handleCancelEdit} disabled={isEditing && !onCancelEdit}>
               Cancel
             </Button>
             <Button size="sm" onClick={handleSubmitEdit} disabled={!editRequest.trim() || isEditing}>
@@ -845,6 +862,9 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
           <div className="flex items-center justify-center gap-3 py-4 text-muted-foreground bg-muted/30 rounded-xl">
             <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
             <span className="text-sm font-medium">Applying changes...</span>
+            {onCancelEdit && !editMode && (
+              <Button variant="outline" size="sm" onClick={handleCancelEdit}>Cancel</Button>
+            )}
           </div>
         )}
 
@@ -1267,7 +1287,7 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
                 className="min-h-[80px] resize-none"
               />
               <div className="flex justify-end gap-2">
-                <Button variant="outline" size="sm" onClick={() => !isEditing && setEditMode(false)} disabled={isEditing}>
+                <Button variant="outline" size="sm" onClick={handleCancelEdit} disabled={isEditing && !onCancelEdit}>
                   Cancel
                 </Button>
                 <Button size="sm" onClick={handleSubmitEdit} disabled={!editRequest.trim() || isEditing}>
@@ -1304,6 +1324,9 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
             <div className="flex items-center gap-3 text-muted-foreground bg-card px-4 py-3 rounded-lg shadow-medium">
               <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
               <span className="font-medium">Applying changes...</span>
+              {onCancelEdit && !editMode && (
+                <Button variant="outline" size="sm" onClick={handleCancelEdit}>Cancel</Button>
+              )}
             </div>
           </div>
         )}
