@@ -5,6 +5,7 @@ import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { sanitizeVibe, VIBE_OPTIONS } from "../_shared/vibe.ts";
 import { splitEventPlace } from "../_shared/eventPlace.ts";
 import { advisoryCountries } from "../_shared/travelAdvisory.ts";
+import { PLACE_FORMAT_RULE } from "../_shared/savedPosts.ts";
 import { LOGISTICS_PROMPT_SHAPE, resolveToday, sanitizeLogistics } from "../_shared/logistics.ts";
 
 // Reads what the traveler typed on the Inspiration step (and the captions of
@@ -41,7 +42,7 @@ const json = (body: unknown, status = 200) =>
 
 const readPlaces = (value: unknown): string[] =>
   Array.isArray(value)
-    ? [...new Set(value.filter((v): v is string => typeof v === "string").map((v) => v.trim().slice(0, 100)).filter(Boolean))].slice(0, 8)
+    ? [...new Set(value.filter((v): v is string => typeof v === "string").map((v) => v.trim().slice(0, 100)).filter(Boolean))].slice(0, 20)
     : [];
 
 serve(async (req) => {
@@ -61,13 +62,13 @@ serve(async (req) => {
 
     const systemPrompt = `You read a traveler's trip request and fill in a trip-planning form from it. Today is ${today}.
 
-The request has two parts: what the traveler wrote themselves, and the captions of travel videos they saved. What they wrote is about their own trip. A caption describes someone else's trip, so take only the place, the season and the length from it, never budget, company or where they fly from.
+The request has two parts: what the traveler wrote themselves, and the captions of travel posts they saved. What they wrote is about their own trip. A caption describes someone else's trip, so take only the places, the season and the length from it, never budget, company or where they fly from.
 
 Only fill a field the text states or clearly implies. The vibe fields, "guidedPreference" and the summary describe the WHOLE trip: a wish about one day or one part of it ("something chill on Sunday", "one big hike", "a fancy dinner on the last night", "a spa afternoon") belongs to that day, so it does not set them. "Something chill on Sunday" leaves adventureLevel null and keeps "chill" out of the summary; only "a chill weekend" or "a relaxing week" makes the whole trip relaxed. Leave everything else null or empty: the traveler answers whatever is left themselves, so a missing value is fine and a wrong one is not.
 
 Return a JSON object with exactly this structure:
 {
-  "places": ["<each destination they want to visit, as specific as they named it, e.g. \\"Lisbon, Portugal\\" or \\"Japan\\">"],
+  "places": ["<each destination they want to visit, as specific as they named it, e.g. \\"Lisbon, Portugal\\", \\"Laguna 69 (near Huaraz), Peru\\" or \\"Japan\\">"],
   "eventPlace": "<where an event they are attending is, only when where the rest of the trip goes is left open; else null>",
   "logistics": ${LOGISTICS_PROMPT_SHAPE},
   "vibe": {
@@ -82,6 +83,7 @@ Return a JSON object with exactly this structure:
 
 Rules:
 - "places" never includes where they leave from, places they want to avoid, or vague regions like "somewhere warm".
+- "places" from a caption: list EVERY place it recommends, up to 15, one entry each, in the caption's order, hashtags included when they name one. ${PLACE_FORMAT_RULE} A caption headed "Peru bucket list" that goes on to name Laguna 69, Huacachina and Lima gives those three, not "Peru". Work out the nearest town yourself when the caption leaves it out. Leave out tour companies, photographers, brands, and anywhere it only compares with or advises against. Places the traveler wrote themselves come first.
 - "eventPlace": an event (a wedding, a conference, a race) fixes where they must be on its dates, not where the rest of the trip goes. When they ask for a trip before, after or around an event and don't say where, its place goes here and NOT in "places": "suggest a trip before a wedding in La Paz, Bolivia" is places [] and eventPlace "La Paz, Bolivia". When the trip itself is to the event's place, it goes in "places" and eventPlace is null: "going to Whistler for a wedding", "a week in Lisbon around a conference there", "what to do in La Paz before a wedding".
 - "month" resolves relative timing against today: "next month" becomes the month name, "this winter" a month range. Use startDate and endDate only for specific days.
 - "duration": "a week" is "1-week", "a weekend" or "Friday to Sunday" is "weekend", "a long weekend" is "long-weekend", "10 days" is 10.
@@ -96,7 +98,7 @@ Rules:
 
     const parts = [
       notes.trim() && `What the traveler wrote:\n${notes.trim()}`,
-      ...captions.map((c, i) => c.trim() && `Caption of saved video ${i + 1}:\n${c.trim()}`),
+      ...captions.map((c, i) => c.trim() && `Caption of saved post ${i + 1}:\n${c.trim()}`),
     ].filter(Boolean);
 
     const result = await callGeminiWithFallback(MODELS, (model) =>

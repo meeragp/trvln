@@ -3,6 +3,7 @@
 // trip (the Vibe step) and the practical details (the Logistics step), and
 // pre-fills both, so the traveler corrects a guess instead of answering every
 // question from blank.
+import { addPlaces } from "@/lib/places";
 import type { TripPreferences } from "@/components/TripInputForm";
 import type { ActivityLevel } from "@/lib/activityLevel";
 import { flightPosition, stayPosition } from "@/lib/budgetScale";
@@ -303,12 +304,7 @@ export function syncNotePlaces(
   const wanted = new Set(places.map(lower));
   const kept = cities.filter(c => !fromNotes.has(lower(c)) || wanted.has(lower(c)));
   const nextFromNotes = new Set([...fromNotes].filter(p => wanted.has(p) && kept.some(c => lower(c) === p)));
-  for (const place of places) {
-    if (isDismissed(place)) continue;
-    const overlaps = kept.some(c => lower(c).includes(lower(place)) || lower(place).includes(lower(c)));
-    if (overlaps) continue;
-    kept.push(place);
-    nextFromNotes.add(lower(place));
-  }
-  return { cities: kept, fromNotes: nextFromNotes };
+  const next = addPlaces(kept, places, isDismissed);
+  for (const added of next.slice(kept.length)) nextFromNotes.add(lower(added));
+  return { cities: next, fromNotes: nextFromNotes };
 }

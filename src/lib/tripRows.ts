@@ -4,6 +4,7 @@
 // generation batch, so one generation is one row whichever write lands first.
 import { format } from "date-fns";
 import { supabase } from "@/lib/supabase";
+import { tripPlaceName } from "@/lib/places";
 import type { Json } from "@/integrations/supabase/types";
 import type { ItineraryVariant } from "@/pages/Index";
 import type { TripPreferences } from "@/components/TripInputForm";
@@ -12,7 +13,7 @@ import type { TripPreferences } from "@/components/TripInputForm";
 export function tripTitle(itineraries: ItineraryVariant[], prefs: TripPreferences): string {
   const destination =
     itineraries.find(v => v.structuredData?.summary?.destination)?.structuredData?.summary?.destination
-    ?? prefs.cities[0]
+    ?? (tripPlaceName(prefs.cities) || undefined)
     ?? "My Trip";
 
   let dateStr = "";

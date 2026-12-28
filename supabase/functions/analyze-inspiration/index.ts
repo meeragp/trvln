@@ -3,6 +3,7 @@ import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { CostTracker, persistCost } from "../_shared/costs.ts";
 import { callGeminiWithFallback, fetchGeminiChat, GEMINI_FAST, GEMINI_GENERAL, type GeminiFailureKind } from "../_shared/gemini.ts";
 import { sanitizeVibe, VIBE_OPTIONS } from "../_shared/vibe.ts";
+import { PLACE_FORMAT_RULE, savedPostsSection } from "../_shared/savedPosts.ts";
 import { mediaLogistics, resolveToday, sanitizeLogistics } from "../_shared/logistics.ts";
 
 const corsHeaders = {
@@ -28,6 +29,9 @@ const RequestSchema = z.object({
   // only place that knows which inspiration source the dollars came from, so
   // it is recorded on the cost row. Older clients omit it.
   source: z.enum(["image", "video", "mixed"]).optional(),
+  // Captions of the imported posts among the images, which often name what is
+  // pictured. Older clients omit it.
+  captions: z.array(z.string().max(2000)).max(10).default([]),
   // The traveler's local date, so a season shown resolves to the next one
   today: z.string().max(10).optional(),
 });
@@ -49,7 +53,7 @@ serve(async (req) => {
       );
     }
 
-    const { mediaUrls, source } = validationResult.data;
+    const { mediaUrls, source, captions } = validationResult.data;
     const today = resolveToday(validationResult.data.today);
 
     if (mediaUrls.length === 0) {
@@ -69,13 +73,14 @@ serve(async (req) => {
     const systemPrompt = `You are a travel location identification expert. Analyze the provided images and identify any travel destinations, landmarks, cities, or locations visible in them.
 
 For each image, identify:
-1. The specific location (city, landmark, region, country)
+1. The specific location (the lake, mountain, landmark, beach, town or city)
 2. Confidence level: "high" (iconic/unmistakable), "medium" (likely but not certain), "low" (educated guess)
 3. Brief reasoning for the identification
 
 IMPORTANT GUIDELINES:
-- Be specific: "Santorini, Greece" not just "Greece"
-- Include landmarks when identifiable: "Eiffel Tower, Paris, France"
+- ${PLACE_FORMAT_RULE}
+- Read any text on the image: posts often write the place's name over the photo
+- When post captions are given, match each image to the places they name. A caption that names a lake, and an image of a lake that fits, is that lake, with "high" confidence. Never use a caption to name something the image contradicts
 - If multiple locations are visible, list them all
 - If you cannot identify a location, say so honestly
 - Look for visual cues: architecture, signage, landscapes, famous landmarks, street styles
@@ -96,7 +101,7 @@ Return a JSON object with this exact structure:
 {
   "destinations": [
     {
-      "location": "City, Country" or "Landmark, City, Country",
+      "location": "City, Country" or "Landmark (near Town), Country",
       "confidence": "high" | "medium" | "low",
       "reasoning": "Brief explanation of how you identified this location"
     }
@@ -121,7 +126,7 @@ If no locations can be identified from any images, return an empty "destinations
     const content: any[] = [
       { 
         type: "text", 
-        text: `Analyze these ${mediaUrls.length} travel inspiration image(s) and identify the locations shown. Return your response as a JSON object.` 
+        text: `Analyze these ${mediaUrls.length} travel inspiration image(s) and identify the locations shown. Return your response as a JSON object.${captions.length > 0 ? `\n\n${savedPostsSection(captions.map((caption) => ({ caption })))}` : ""}` 
       }
     ];
 

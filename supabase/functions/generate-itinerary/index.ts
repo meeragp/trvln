@@ -1,3 +1,4 @@
+import { listedPlacesRule, savedPostsSection } from "../_shared/savedPosts.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -1707,6 +1708,7 @@ serve(async (req) => {
 ${departureLineFor(origins)}`;
     }
 
+    const savedPosts = savedPostsSection(media);
     const levelRule = activityPlanRule(preferences.adventureLevel, preferences.activityLevel);
     const userInputsBlock = `
 **INSPIRATION (destinations)**: ${inspirationContext || "No specific destinations — use preferences to guide choice"}
@@ -1716,7 +1718,7 @@ ${themeDestination
     : "")
   : destinationWasResolved
   ? "**Note: Destination was AI-suggested from the user's preferences. You may refine or replace it if a better fit exists, but stay consistent with the spirit of the request.**"
-  : "**Note: The destinations listed above MUST be included in the itinerary. You may also suggest additional nearby destinations if appropriate for the trip duration and interests.**"
+  : listedPlacesRule(media.length > 0)
 }
 
 **LOGISTICS**:
@@ -1735,7 +1737,7 @@ ${calendarText ? `\n${calendarText}\n` : ""}
 ${groupNotes ? `\n**GROUP SIZE**:\n${groupNotes}\n` : ""}${originsNotes ? `\n**FLYING IN FROM SEVERAL PLACES**:\n${originsNotes}\n` : ""}
 **OPEN TEXT / ADDITIONAL NOTES**:
 ${additionalNotes || "None provided"}
-`;
+${savedPosts ? `\n${savedPosts}\n` : ""}`;
 
     // ============================================
     // PERPLEXITY WEB SEARCH FOR GROUNDED RESEARCH

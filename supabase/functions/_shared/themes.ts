@@ -117,7 +117,7 @@ ${eventPlace ? `- ${eventPlaceRule(eventPlace)} "destination" is where the free 
 // is the same place, so without this they came back as one trip under three
 // names. Each has to differ in how it is built, and say how in "shape", which
 // goes to the planner with the theme.
-export function shapeInstructions(pickDestinations: boolean, count = 3): string {
+export function shapeInstructions(pickDestinations: boolean, count = 3, fromMedia = false): string {
   if (pickDestinations) return "";
   return `
 HOW THE OPTIONS DIFFER: The traveler named where they are going, so every theme is a trip to the same place. A new name or mood on the same days is not a different option. ${count === 1 ? "The new theme must differ from each option they already have" : "Every pair of themes must differ"} in at least one of these, and preferably two:
@@ -125,7 +125,7 @@ HOW THE OPTIONS DIFFER: The traveler named where they are going, so every theme 
 - Pace: a few long, unhurried stops a day against full days that cover more ground.
 - Where they sleep: one base throughout against moving on, or a different kind of area to stay in.
 Limits on that:
-- What the traveler asked for holds in every theme: every destination they named, anything they said they must do, their dates, trip length and budget. A pace or level of activity they stated holds too, so differ in area or where they sleep instead.
+- What the traveler asked for holds in every theme: ${fromMedia ? "every place their notes ask for (the other listed places were read from posts and photos they saved: each theme takes the ones that suit it and fit the trip length, and names them)" : "every destination they named"}, anything they said they must do, their dates, trip length and budget. A pace or level of activity they stated holds too, so differ in area or where they sleep instead.
 - Differ only as far as the trip length allows. On a short trip, never add an overnight elsewhere or a long transfer just to be different.
 - Do not make a theme worse to make it different. Each must be a trip a local expert would recommend.
 Give each theme a "shape": one plain sentence, at most 30 words, naming the actual areas or route, the pace, and where they sleep. The traveler does not see it; the planner builds the trip from it. Example: "Based in Alfama throughout, exploring the old eastern hills on foot, two sights a day and long evenings, no day trips."
