@@ -1,4 +1,5 @@
 import { Lock, Star } from "lucide-react";
+import { cn } from "@/lib/utils";
 import type { GlanceBase, GlanceDay } from "@/lib/tripGlance";
 import type { ItineraryData } from "@/types/itinerary";
 
@@ -9,9 +10,9 @@ interface Props {
   onOpenDay: (dayIdx: number) => void;
 }
 
-const Highlight = () => (
+const Highlight = ({ className = "mr-1 align-[-2px]" }: { className?: string }) => (
   <>
-    <Star aria-hidden="true" className="mr-1 inline-block h-3.5 w-3.5 fill-marigold align-[-2px] text-foreground" strokeWidth={1.5} />
+    <Star aria-hidden="true" className={cn("inline-block h-3.5 w-3.5 shrink-0 fill-marigold text-foreground", className)} strokeWidth={1.5} />
     <span className="sr-only">Trip highlight: </span>
   </>
 );
@@ -69,9 +70,14 @@ export function TripGlance({ data, days, bases, onOpenDay }: Props) {
                   {items.length > 0 && (
                     <ul className="mt-1 space-y-0.5 text-sm leading-relaxed text-muted-foreground">
                       {items.map(item => (
-                        <li key={item.key} className={item.moment && "text-foreground"}>
-                          {item.moment && <Highlight />}
-                          {item.name}
+                        <li key={item.key} className={cn("flex gap-2", item.moment && "text-foreground")}>
+                          {/* The bullet; a highlight's is its star. */}
+                          <span className="flex h-[1.625em] w-3.5 shrink-0 items-center justify-center">
+                            {item.moment
+                              ? <Highlight className="" />
+                              : <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-muted-foreground/60" />}
+                          </span>
+                          <span>{item.name}</span>
                         </li>
                       ))}
                     </ul>
