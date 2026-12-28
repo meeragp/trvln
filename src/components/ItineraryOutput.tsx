@@ -338,6 +338,9 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
     wasEditingRef.current = !!isEditing;
   }, [isEditing]);
 
+  // Item updates still running, by item id, so they can be cancelled.
+  const pendingItemsRef = useRef(new Map<string, AbortController>());
+
   // Handle feedback submission for a specific item
   const handleSubmitFeedback = useCallback(async (
     itemId: string,
@@ -369,12 +372,15 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
       setComment(itemId, overrides.comment ?? '');
     }
 
+    const controller = new AbortController();
+    pendingItemsRef.current.set(itemId, controller);
     setItemUpdating(itemId, true);
 
     try {
       const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/update-itinerary-item`, {
         method: "POST",
         headers: await functionHeaders(),
+        signal: controller.signal,
         body: JSON.stringify({
           itemContent: current.content,
           itemContext: current.context,
@@ -393,6 +399,7 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
       }
 
       const data = await response.json();
+      controller.signal.throwIfAborted();
 
       if (data.changed) {
         updateItemContent(itemId, data.updatedContent);
@@ -408,13 +415,19 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
         });
       }
     } catch (error) {
-      console.error("Error updating item:", error);
       setItemUpdating(itemId, false);
+      if (controller.signal.aborted) {
+        toast({ title: "Swap cancelled", description: "This recommendation is as it was" });
+        return;
+      }
+      console.error("Error updating item:", error);
       toast({
         title: "Couldn't update",
         description: error instanceof Error ? error.message : "Please try again",
         variant: "destructive",
       });
+    } finally {
+      pendingItemsRef.current.delete(itemId);
     }
   }, [getItem, itineraryText, tripPreferences, setItemUpdating, updateItemContent, setVote, setComment]);
 
@@ -1018,6 +1031,7 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
                 onComment={(comment) => setComment(item.id, comment)}
                 onSubmitFeedback={(overrides) => handleSubmitFeedback(item.id, overrides)}
                 onUndo={() => undoItem(item.id)}
+                onCancel={() => pendingItemsRef.current.get(item.id)?.abort()}
               />
             </div>
           )}
@@ -1208,6 +1222,7 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
                   onComment={(comment) => setComment(parent.id, comment)}
                   onSubmitFeedback={(overrides) => handleSubmitFeedback(parent.id, overrides)}
                   onUndo={() => undoItem(parent.id)}
+                  onCancel={() => pendingItemsRef.current.get(parent.id)?.abort()}
                 />
               )}
             </div>

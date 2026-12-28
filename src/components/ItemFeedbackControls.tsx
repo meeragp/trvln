@@ -13,6 +13,8 @@ interface ItemFeedbackControlsProps {
   onComment: (comment: string) => void;
   onSubmitFeedback: (overrides?: { vote?: 'up' | 'down' | 'neutral' | null; comment?: string | null }) => void;
   onUndo: () => void;
+  /** Stops the update that is running. */
+  onCancel: () => void;
 }
 
 export function ItemFeedbackControls({
@@ -22,6 +24,7 @@ export function ItemFeedbackControls({
   onComment,
   onSubmitFeedback,
   onUndo,
+  onCancel,
 }: ItemFeedbackControlsProps) {
   const [showCommentInput, setShowCommentInput] = useState(false);
   const [commentText, setCommentText] = useState(item.comment || '');
@@ -55,6 +58,13 @@ export function ItemFeedbackControls({
       <div className="flex items-center gap-2 px-2 py-1 bg-accent rounded-lg">
         <Loader2 className="w-3 h-3 animate-spin text-muted-foreground" />
         <span className="text-xs text-foreground">Updating...</span>
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); onCancel(); }}
+          className="text-xs font-medium text-primary hover:underline"
+        >
+          Cancel
+        </button>
       </div>
     );
   }

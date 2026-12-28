@@ -128,4 +128,49 @@ describe("swapping a restaurant from feedback", () => {
     openDays();
     expect(screen.queryByTitle("Request a change")).not.toBeInTheDocument();
   });
+
+  // Answers only by being aborted, like a real fetch cut short.
+  const hangingFetch = () => vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_, reject) => {
+    init.signal!.addEventListener("abort", () => reject(init.signal!.reason));
+  }));
+  const startSwap = () => {
+    render(<Trip data={makeItinerary()} />);
+    openDays();
+    const card = cardOf("Moab Diner");
+    fireEvent.click(within(card).getByTitle("Request a change"));
+    fireEvent.change(within(card).getByRole("textbox"), { target: { value: "somewhere fancier" } });
+    fireEvent.click(within(card).getByRole("button", { name: /Submit/ }));
+    return card;
+  };
+
+  it("can be cancelled, keeping the stop and the request", async () => {
+    const fetchMock = hangingFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    const card = startSwap();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+    fireEvent.click(within(card).getByRole("button", { name: "Cancel" }));
+    await within(card).findByRole("button", { name: /Submit/ });
+    expect(fetchMock.mock.calls[0][1].signal!.aborted).toBe(true);
+    expect(within(card).getByText("Moab Diner")).toBeInTheDocument();
+    expect(within(card).getByRole("textbox")).toHaveValue("somewhere fancier");
+
+    // With nothing running, Cancel closes the box.
+    fireEvent.click(within(card).getByRole("button", { name: "Cancel" }));
+    expect(within(card).queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  it("can still be cancelled after the box is closed", async () => {
+    const fetchMock = hangingFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    const card = startSwap();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    fireEvent.click(within(card).getByText("What would you change?").parentElement!.querySelector("button")!);
+    expect(within(card).queryByRole("textbox")).not.toBeInTheDocument();
+
+    fireEvent.click(within(card).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(within(card).queryByText(/Finding a match/)).not.toBeInTheDocument());
+    expect(fetchMock.mock.calls[0][1].signal!.aborted).toBe(true);
+    expect(within(card).getByText("Moab Diner")).toBeInTheDocument();
+  });
 });

@@ -476,6 +476,17 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
     }
   }, [openComment, setFeedback]);
 
+  // Swaps still being looked up, by stop, so they can be cancelled.
+  const pendingSwapsRef = useRef(new Map<ActivityKey, AbortController>());
+
+  // Cancel stops a running swap and leaves the stop and the typed request as
+  // they were; with nothing running it just closes the box.
+  const cancelSwap = (key: ActivityKey) => {
+    const pending = pendingSwapsRef.current.get(key);
+    if (pending) pending.abort();
+    else setOpenComment(null);
+  };
+
   const submitItemFeedback = async (spot: StopSpot) => {
     const { dayIdx, periodIdx, kind, itemIdx, name } = spot;
     const day = data.days[dayIdx];
@@ -488,6 +499,8 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
     const state = feedbackOn(key, name);
     const itemPrice = activity?.cost ?? dining?.priceRange;
     const itemDate = stopDate(dayIdx);
+    const controller = new AbortController();
+    pendingSwapsRef.current.set(key, controller);
     setFeedback(key, name, { isSubmitting: true });
 
     try {
@@ -496,6 +509,7 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
         {
           method: "POST",
           headers: await functionHeaders(),
+          signal: controller.signal,
           body: JSON.stringify({
             itemContent: `${name}: ${item.description}`,
             itemContext: `Day ${day.dayNumber}: ${day.title} > ${period.label}`,
@@ -514,6 +528,7 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
       if (!response.ok) throw new Error("Failed to update");
 
       const result = await response.json();
+      controller.signal.throwIfAborted();
       setOpenComment(open => (open === key ? null : open));
 
       if (result.changed) {
@@ -538,7 +553,13 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
       }
     } catch {
       setFeedback(key, name, { isSubmitting: false });
-      toast({ title: "Couldn't update", description: "Please try again", variant: "destructive" });
+      if (controller.signal.aborted) {
+        toast({ title: "Swap cancelled", description: "This stop is as it was" });
+      } else {
+        toast({ title: "Couldn't update", description: "Please try again", variant: "destructive" });
+      }
+    } finally {
+      pendingSwapsRef.current.delete(key);
     }
   };
 
@@ -884,7 +905,8 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
               className="min-h-[72px] resize-none text-sm"
               disabled={fb.isSubmitting}
             />
-            <div className="flex justify-end">
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => cancelSwap(key)}>Cancel</Button>
               <Button size="sm" onClick={spec.onSubmit} disabled={fb.isSubmitting}>
                 {fb.isSubmitting ? (
                   <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />Finding a match…</>
@@ -893,6 +915,14 @@ export function StructuredItinerary({ data, tripPreferences, editButton, editPan
                 )}
               </Button>
             </div>
+          </div>
+        )}
+
+        {/* The box was closed, or another stop's opened, mid-swap. */}
+        {!isOpen && fb.isSubmitting && (
+          <div className="relative mt-3 flex items-center justify-end gap-2 border-t border-border/50 pt-3 text-sm text-muted-foreground">
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />Finding a match…
+            <Button variant="outline" size="sm" onClick={() => cancelSwap(key)}>Cancel</Button>
           </div>
         )}
 
