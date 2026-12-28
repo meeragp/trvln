@@ -81,10 +81,12 @@ export function uniqueOptionId(id: string, taken: Iterable<string>): string {
   return `${id}_${n}`;
 }
 
-/** The options on screen, as suggest-themes is told about them. */
+/** The options on screen, as suggest-themes is told about them, and as
+ *  generate-itinerary is told about the ones beside the one it writes. */
 export const currentOptions = (options: ItineraryVariant[]) =>
   options.map(o => ({
     name: o.name,
     ...(o.destination?.length ? { destination: o.destination } : {}),
-    ...(o.tagline ? { tagline: o.tagline } : {}),
+    ...(o.tagline ? { tagline: o.tagline.slice(0, 400) } : {}),
+    ...(o.shape ? { shape: o.shape } : {}),
   }));

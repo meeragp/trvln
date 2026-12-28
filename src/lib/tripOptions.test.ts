@@ -66,8 +66,10 @@ describe("new options", () => {
     expect(uniqueOptionId("coast", ["coast", "coast_2"])).toBe("coast_3");
   });
 
-  it("describes the options on screen by name, place and tagline only", () => {
+  it("describes the options on screen by name, place, tagline and shape only", () => {
     expect(currentOptions([option("a", true, { tagline: "t", destination: ["Madeira, Portugal"], note: "n" })]))
       .toEqual([{ name: "a", destination: ["Madeira, Portugal"], tagline: "t" }]);
+    expect(currentOptions([option("b", false, { shape: "One base in Alfama." })]))
+      .toEqual([{ name: "b", shape: "One base in Alfama." }]);
   });
 });

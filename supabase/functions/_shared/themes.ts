@@ -15,6 +15,11 @@ export type Theme = {
   name: string;
   emoji: string;
   tagline: string;
+  // How this version of the trip is built: where it spends its time, its
+  // pace, where they sleep. Written for the planner, never shown. Only when
+  // the traveler named a destination, so the options share a place and have
+  // to differ in something else.
+  shape?: string;
   // Only when the traveler named no destination.
   destination?: string[];
   // Set where research-trip resolved, so it can use the batch's research.
@@ -51,6 +56,7 @@ export type CurrentOption = {
   name: string;
   destination?: string[];
   tagline?: string;
+  shape?: string;
 };
 
 const describeOption = (o: { name: string; destination?: string[]; tagline?: string }) =>
@@ -71,7 +77,7 @@ ${lines.join("\n")}`;
 export function moreInstructions(count: number, current: CurrentOption[], passed: PassedOption[], ask: string): string {
   const onScreen = current.length > 0
     ? `They already have these options, which they are keeping:
-${current.map(c => `- ${describeOption(c)}`).join("\n")}
+${current.map(c => `- ${describeOption(c)}${c.shape ? `\n  How it is built: ${c.shape}` : ""}`).join("\n")}
 Each new theme must be clearly different from every one of them: a different angle${current.some(c => c.destination?.length) ? " and a different destination" : ""}.`
     : "";
   return `
@@ -103,11 +109,30 @@ DESTINATIONS: The traveler named no destination, so each theme is a separate tri
 `;
 }
 
+// The counterpart when the traveler did name where they're going: every theme
+// is the same place, so without this they came back as one trip under three
+// names. Each has to differ in how it is built, and say how in "shape", which
+// goes to the planner with the theme.
+export function shapeInstructions(pickDestinations: boolean, count = 3): string {
+  if (pickDestinations) return "";
+  return `
+HOW THE OPTIONS DIFFER: The traveler named where they are going, so every theme is a trip to the same place. A new name or mood on the same days is not a different option. ${count === 1 ? "The new theme must differ from each option they already have" : "Every pair of themes must differ"} in at least one of these, and preferably two:
+- Area or route: which regions, towns or neighborhoods get most of the time. For a country or region, use different parts of it or a different route. For a single city, use different neighborhoods, or add a nearby overnight or day trips.
+- Pace: a few long, unhurried stops a day against full days that cover more ground.
+- Where they sleep: one base throughout against moving on, or a different kind of area to stay in.
+Limits on that:
+- What the traveler asked for holds in every theme: every destination they named, anything they said they must do, their dates, trip length and budget. A pace or level of activity they stated holds too, so differ in area or where they sleep instead.
+- Differ only as far as the trip length allows. On a short trip, never add an overnight elsewhere or a long transfer just to be different.
+- Do not make a theme worse to make it different. Each must be a trip a local expert would recommend.
+Give each theme a "shape": one plain sentence, at most 30 words, naming the actual areas or route, the pace, and where they sleep. The traveler does not see it; the planner builds the trip from it. Example: "Based in Alfama throughout, exploring the old eastern hills on foot, two sights a day and long evenings, no day trips."
+`;
+}
+
 export function responseFormat(pickDestinations: boolean, count = 3): string {
   const objects = count === 1 ? "1 object" : `${count} objects`;
   return pickDestinations
     ? `Respond with ONLY a JSON array of ${objects}, each with "id" (snake_case), "name", "emoji", "tagline", and "destination" (an array of 1-2 destination strings) fields. No other text.`
-    : `Respond with ONLY a JSON array of ${objects}, each with "id" (snake_case), "name", "emoji", and "tagline" fields. No other text.`;
+    : `Respond with ONLY a JSON array of ${objects}, each with "id" (snake_case), "name", "emoji", "tagline", and "shape" fields. No other text.`;
 }
 
 // A theme id not already used by an option on screen: the client keys each
@@ -153,7 +178,10 @@ export function finalizeThemes(
       emoji: typeof t.emoji === "string" && t.emoji ? t.emoji : ["🌟", "✨", "🎯"][i],
       tagline: typeof t.tagline === "string" ? t.tagline : "",
     };
-    if (!opts.pickDestinations) return theme;
+    if (!opts.pickDestinations) {
+      const shape = typeof t.shape === "string" ? t.shape.trim().slice(0, 400) : "";
+      return shape ? { ...theme, shape } : theme;
+    }
 
     const { chosen } = opts;
     // The generic fallbacks fit anywhere, so they all stay where the research is.
@@ -167,9 +195,32 @@ export function finalizeThemes(
   });
 }
 
-// The theme's section of generate-itinerary's prompt: what the theme is, and
-// what the traveler asked of it from its card before it was written.
-export function themeContextFor(theme?: { name?: string; emoji?: string; note?: string } | null): string {
+// The trip's other options, as the planner of one is told about them. Each
+// itinerary is written without seeing the rest, so this is what keeps them
+// from all reaching for the same highlights. Options set in another place
+// can't overlap, so they are left out.
+function otherThemesSection(destination: string[] | undefined, others: CurrentOption[]): string {
+  const samePlace = others.filter(o =>
+    !destination?.length || !o.destination?.length || sameDestination(destination, o.destination));
+  if (samePlace.length === 0) return "";
+  return `
+
+The traveler is choosing between this trip and these other versions of it, each planned separately:
+${samePlace.map(o => `- ${describeOption(o)}${o.shape ? `\n  How it is built: ${o.shape}` : ""}`).join("\n")}
+Make this one a real alternative to them:
+- Leave the experiences that define another version to that version. Spend this trip's days on what defines its own theme.
+- Where several restaurants or areas to stay fit equally well, choose the one that belongs to this theme rather than the obvious pick every version would land on.
+- This never overrides the traveler: anything they asked for, and every destination they named, belongs in this trip too. A sight the trip would be plainly incomplete without can also stay, given less time.
+- Never mention the other versions in anything you write.`;
+}
+
+// The theme's section of generate-itinerary's prompt: what the theme is, how
+// it differs from the trip's other options, and what the traveler asked of it
+// from its card before it was written.
+export function themeContextFor(
+  theme?: { name?: string; emoji?: string; tagline?: string; shape?: string; destination?: string[]; note?: string } | null,
+  others: CurrentOption[] = [],
+): string {
   if (!theme?.name) return "";
   let context = `## ${theme.emoji || "🌟"} THEME: ${theme.name.toUpperCase()}
 This itinerary MUST embody the "${theme.name}" theme throughout.
@@ -177,6 +228,20 @@ This itinerary MUST embody the "${theme.name}" theme throughout.
 - Make bold choices that fit this specific angle on the trip
 - This theme should make this itinerary feel DISTINCTLY different from other possible versions
 - The theme should influence: which neighborhoods to visit, which activities to prioritize, dining choices, timing of activities, and overall vibe`;
+  const tagline = theme.tagline?.trim();
+  if (tagline) {
+    context += `
+
+The traveler was shown this description of it, so the trip must deliver it, pace included: "${tagline}"`;
+  }
+  const shape = theme.shape?.trim();
+  if (shape) {
+    context += `
+
+How this version is built: ${shape}
+Follow it for where the days are spent, how full they are and where they sleep, unless the research shows part of it doesn't work or it conflicts with what the traveler asked for.`;
+  }
+  context += otherThemesSection(theme.destination, others);
   const note = theme.note?.trim();
   if (note) {
     context += `
