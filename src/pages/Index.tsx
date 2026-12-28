@@ -29,7 +29,7 @@ import { interleave } from "@/lib/interleave";
 import { toast } from "@/hooks/use-toast";
 import type { ItineraryData, PlacePhoto } from "@/types/itinerary";
 import { applyStopPhotos, buildStopPhotosRequest, fetchStopPhotos } from "@/lib/stopPhotos";
-import { parseStructuredItinerary, stripPlanningSection, buildEditableItinerary, mergeEditedItinerary } from "@/lib/itineraryEdit";
+import { parseStructuredItinerary, stripPlanningSection, buildEditableItinerary, mergeEditedItinerary, withoutIdea } from "@/lib/itineraryEdit";
 import { applyStayPages, fetchStayPages, staysToLookUp, type FoundStayPages } from "@/lib/stayPagesLookup";
 import { applyTripPictures, buildPicturesRequest, coverKey, coverOption, fetchTripCovers, fetchTripPictures, needsCover, needsPictures, tripMonth } from "@/lib/tripPictures";
 import type { Json } from "@/integrations/supabase/types";
@@ -2166,7 +2166,7 @@ const Index = () => {
   // What the open option's page and its edits take the trip's places to be.
   const currentPreferences = useMemo(() => forOption(preferences, itineraries[activeVariant]), [preferences, itineraries, activeVariant]);
 
-  const handleEdit = useCallback(async (editRequest: string) => {
+  const handleEdit = useCallback(async (editRequest: string, appliedIdea?: string) => {
     const current = itineraries[activeVariant];
     if (!current) return;
     toast({ title: "Processing your changes...", description: "Updating the itinerary based on your request" });
@@ -2183,10 +2183,11 @@ const Index = () => {
         // A structured trip must stay structured — dropping structuredData here
         // would silently fall back to the legacy markdown renderer, and
         // committing malformed structured data would crash the renderer.
-        const merged = mergeEditedItinerary(displayContent, current.structuredData);
-        if (!merged) {
+        const edited = mergeEditedItinerary(displayContent, current.structuredData);
+        if (!edited) {
           throw new Error("The updated itinerary came back in an unexpected format. Please try again.");
         }
+        const merged = appliedIdea ? withoutIdea(edited, appliedIdea) : edited;
         setItineraries(prev => prev.map((it, idx) =>
           idx === activeVariant ? { ...it, content: JSON.stringify(merged), structuredData: merged } : it
         ));

@@ -1,4 +1,4 @@
-import type { ItineraryData, StayPages } from "@/types/itinerary";
+import type { ItineraryData, StayPages, TripIdea } from "@/types/itinerary";
 import { regraftCoords } from "@/lib/dayRoute";
 import { regraftStopIds } from "@/lib/stopIds";
 
@@ -69,6 +69,16 @@ export const buildEditableItinerary = (variant: {
   }));
   return JSON.stringify({ ...editable, accommodation });
 };
+
+// The edit request behind an "Also consider" idea's "Apply it".
+export const applyIdeaRequest = (idea: TripIdea): string =>
+  `Apply this idea to the trip: "${idea.title}" — ${idea.description}
+
+Make it part of the day-by-day plan. If it swaps something out, replace that thing and leave the other days alone. If it adds a day, insert the day where it fits the route, renumber the days after it, and update the trip's duration, dates and nights to match. Update the stays, bookings, budget and highlights it affects.`;
+
+// An applied idea is in the plan now, so it is no longer one to consider.
+export const withoutIdea = (data: ItineraryData, title: string): ItineraryData =>
+  data.alternatives ? { ...data, alternatives: data.alternatives.filter(a => a.title !== title) } : data;
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null;

@@ -19,6 +19,7 @@ import { toast } from "@/hooks/use-toast";
 import { StructuredItinerary, type LockedNote } from "./StructuredItinerary";
 import { ItineraryLoadingScene } from "./ItineraryLoadingScene";
 import { ItineraryData } from "@/types/itinerary";
+import { applyIdeaRequest } from "@/lib/itineraryEdit";
 
 interface ItineraryOutputProps {
   itinerary: string;
@@ -29,7 +30,8 @@ interface ItineraryOutputProps {
   isEditing?: boolean;
   /** Re-runs this variant's generation after a cut-off stream. */
   onRetry?: () => void;
-  onEdit?: (editRequest: string) => void;
+  /** `appliedIdea` is the title of the "Also consider" idea the request applies, if it is one. */
+  onEdit?: (editRequest: string, appliedIdea?: string) => void;
   themeTitle?: string;
   structuredData?: ItineraryData;
   tripPreferences?: {
@@ -860,6 +862,11 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
           renderStopFooter={renderStopFooter}
           readOnly={readOnly}
           stayPagesLoading={stayPagesLoading}
+          onApplyIdea={onEdit && !readOnly ? (idea) => {
+            if (isPreview) onUnlockRequest?.();
+            else onEdit(applyIdeaRequest(idea), idea.title);
+          } : undefined}
+          isUpdating={isEditing || isStreaming}
           onDayShown={onDayShown}
         />
       </div>

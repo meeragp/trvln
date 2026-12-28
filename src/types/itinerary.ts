@@ -118,6 +118,13 @@ export interface BookingItem {
   priority: 'high' | 'medium' | 'low';
 }
 
+/** An "Also consider" idea: a change to the plan the traveler could make. */
+export interface TripIdea {
+  title: string;
+  description: string;
+  url?: string;
+}
+
 export interface ItineraryData {
   summary: {
     destination: string;
@@ -153,7 +160,7 @@ export interface ItineraryData {
   accommodation: AccommodationLocation[];
   bookingChecklist: BookingItem[];
   days: ItineraryDay[];
-  alternatives?: { title: string; description: string; url?: string }[];
+  alternatives?: TripIdea[];
   // What the live research was grounded in, grouped by the topic it answered.
   // Absent on itineraries generated before sources were returned, and on the
   // single-call fallback path, so every consumer must treat it as optional.
