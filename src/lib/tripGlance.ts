@@ -71,6 +71,16 @@ export function glanceDays(data: ItineraryData, { moments, skip = new Set() }: O
   });
 }
 
+const wordsOf = (s: string) =>
+  s.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/** The day's things its title does not already say ("Laguna Churup" on the
+ *  "Laguna Churup Acclimatization Hike" day). */
+export function beyondTitle(title: string, items: GlanceItem[]): GlanceItem[] {
+  const said = new Set(wordsOf(title));
+  return items.filter(i => !wordsOf(i.name).every(w => said.has(w)));
+}
+
 export interface GlanceBase {
   /** Where these days sleep; absent when the trip has one base, or the stays
    *  don't line up with the days. */

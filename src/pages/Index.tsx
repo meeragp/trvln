@@ -2337,7 +2337,7 @@ const Index = () => {
 
   // ── Shared top nav ─────────────────────────────────────────────────────────
   const ResultsNav = () => (
-    <div className="sticky top-0 z-30 bg-background/95 backdrop-blur-sm border-b border-border">
+    <div className="sticky top-0 z-30 bg-background border-b border-border">
       <div className="container max-w-4xl mx-auto flex items-center justify-between px-4 py-3">
         <button
           onClick={() => setView('input')}
@@ -2461,30 +2461,32 @@ const Index = () => {
               <div
                 className="bg-card rounded-2xl shadow-medium"
                 // Where the two sticky bars above end, for anything inside the
-                // card that sticks too (the day view's jump bar). 57px is the
-                // app bar; the trip header's height varies with its tagline.
+                // card that sticks too (the tabs, the day view's jump bar). 57px is the
+                // app bar; the title's height varies with how it wraps.
                 style={{ '--itinerary-sticky-top': `${57 + tripHeaderHeight}px` } as CSSProperties}
               >
-                <div ref={tripHeaderRef} className="sticky top-[57px] z-20 bg-card/95 backdrop-blur-sm px-6 py-5 md:px-8 rounded-t-2xl flex items-start justify-between gap-4">
-                  <div className="min-w-0">
-                    {itineraries.length > 1 && currentItinerary && (
-                      <p className="text-xs text-muted-foreground mb-0.5">Option {activeVariant + 1} of {itineraries.length}</p>
-                    )}
-                    <h2 className="font-display text-xl text-foreground leading-tight">
-                      {currentItinerary
-                        ? `${currentItinerary.emoji} ${currentItinerary.name}`
-                        : preferences.cities[0] ? `Your ${tripPlaceName(preferences.cities).split(/[,(]/)[0].trim()} trip` : "Your trip"}
-                    </h2>
-                    {/* Before themes exist there is nothing true to say here yet */}
-                    {(currentItinerary?.structuredData?.summary?.vibeSummary || currentItinerary?.tagline) && (
-                      <p className="text-sm text-muted-foreground mt-1 leading-snug">
-                        {currentItinerary?.structuredData?.summary?.vibeSummary || currentItinerary?.tagline}
-                      </p>
-                    )}
-                  </div>
+                {/* Only the title stays while reading; the line above it and
+                    the tagline scroll away, and the tabs stick below it. */}
+                <div className="px-6 pt-4 md:px-8">
+                  {itineraries.length > 1 && currentItinerary && (
+                    <p className="text-xs text-muted-foreground">Option {activeVariant + 1} of {itineraries.length}</p>
+                  )}
+                </div>
+                <div ref={tripHeaderRef} className="sticky top-[57px] z-[25] bg-card px-6 py-1 md:px-8 flex items-center justify-between gap-4">
+                  <h2 className="min-w-0 font-display text-xl text-foreground leading-tight sm:text-2xl">
+                    {currentItinerary
+                      ? `${currentItinerary.emoji} ${currentItinerary.name}`
+                      : preferences.cities[0] ? `Your ${tripPlaceName(preferences.cities).split(/[,(]/)[0].trim()} trip` : "Your trip"}
+                  </h2>
                   {currentItinerary && tripActions}
                 </div>
-                {/* The sticky header above already pads this edge: no full top padding here */}
+                {/* Before themes exist there is nothing true to say here yet */}
+                {(currentItinerary?.structuredData?.summary?.vibeSummary || currentItinerary?.tagline) && (
+                  <p className="px-6 pb-2 text-sm text-muted-foreground leading-snug md:px-8">
+                    {currentItinerary?.structuredData?.summary?.vibeSummary || currentItinerary?.tagline}
+                  </p>
+                )}
+                {/* The header above already pads this edge: no full top padding here */}
                 <div className="px-6 pb-6 pt-1 md:px-8 md:pb-8 md:pt-2">
                   <ItineraryOutput
                     itinerary={currentItinerary?.content || ""}

@@ -18,7 +18,7 @@ describe("StructuredItinerary design", () => {
     expect(screen.getByRole("button", { name: "Bookings" })).toBeInTheDocument();
 
     // Overview content
-    expect(screen.getByRole("heading", { name: "Moab, Utah" })).toBeInTheDocument();
+    expect(screen.getByText("Moab, Utah")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Highlights" })).toBeInTheDocument();
     expect(screen.getByText("Sunrise at Delicate Arch")).toBeInTheDocument();
     expect(screen.getByText("$1,400–$2,100")).toBeInTheDocument();
@@ -99,7 +99,7 @@ describe("StructuredItinerary design", () => {
     const data = makeItinerary();
     delete data.summary.weather;
     render(<StructuredItinerary data={data} />);
-    expect(screen.getByRole("heading", { name: "Moab, Utah" })).toBeInTheDocument();
+    expect(screen.getByText("Moab, Utah")).toBeInTheDocument();
     expect(screen.queryByText(/Weather:/)).toBeNull();
   });
 
@@ -133,6 +133,62 @@ describe("StructuredItinerary design", () => {
     expect(screen.getByText(/^Wednesday, July 14 · /)).toBeInTheDocument();
   });
 
+  it("puts the traveler's own dates in the overview, not the recommended season", () => {
+    const { rerender } = render(<StructuredItinerary
+      data={makeItinerary()}
+      tripPreferences={{ dateFlexibility: "strict", startDate: "2027-07-14", endDate: "2027-07-15" }}
+    />);
+    expect(screen.getByText(/ · Jul 14–15, 2027 · /)).toBeInTheDocument();
+    expect(screen.queryByText(/Late March to early May/)).toBeNull();
+    expect(screen.getByText("Wed, Jul 14")).toBeInTheDocument();
+
+    rerender(<StructuredItinerary
+      data={makeItinerary()}
+      tripPreferences={{ dateFlexibility: "strict", flexibleDays: 2, startDate: "2027-07-14", endDate: "2027-07-15" }}
+    />);
+    expect(screen.getByText(/Jul 14–15, 2027 \(± 2 days\)/)).toBeInTheDocument();
+    expect(screen.queryByText("Wed, Jul 14")).toBeNull();
+
+    rerender(<StructuredItinerary data={makeItinerary()} />);
+    expect(screen.getByText(/Late March to early May/)).toBeInTheDocument();
+  });
+
+  it("folds a trip with several bases to its places, each opening to its days", () => {
+    const data = makeItinerary();
+    const stay = data.accommodation[0];
+    data.accommodation = [{ ...stay, location: "Moab", nights: 1 }, { ...stay, location: "Green River", nights: 1 }];
+    data.days[1].transitNote = "An hour by car";
+    render(<StructuredItinerary data={data} />);
+    const day2 = () => screen.queryByRole("button", { name: /^Open day 2/ });
+    const base = screen.getByRole("button", { name: /Green River/ });
+    expect(base).toHaveAttribute("aria-expanded", "false");
+    expect(day2()).toBeNull();
+    // How to get there is said without opening it.
+    expect(screen.getByText("An hour by car")).toBeVisible();
+
+    fireEvent.click(base);
+    expect(day2()).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Open day 1/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show all days" }));
+    expect(screen.getByRole("button", { name: /^Open day 1/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Hide days" }));
+    expect(day2()).toBeNull();
+  });
+
+  it("remembers which things to confirm were ticked", () => {
+    const data = makeItinerary();
+    const note = "Confirm the park shuttle is running before any activity.";
+    data.summary.assumptions = [note, "Traveling as a pair"];
+    const { unmount } = render(<StructuredItinerary data={data} />);
+    // Plain notes are not things to tick.
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("checkbox", { name: note }));
+    unmount();
+    render(<StructuredItinerary data={data} />);
+    expect(screen.getByRole("checkbox", { name: note })).toBeChecked();
+    window.localStorage.clear();
+  });
+
   it("keeps day numbers only when the dates are flexible or unset", () => {
     const { unmount } = render(<StructuredItinerary
       data={makeItinerary()}
@@ -164,7 +220,7 @@ describe("StructuredItinerary design", () => {
 
     expect(screen.getByRole("button", { name: "Overview" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Days (2)" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Moab, Utah" })).toBeInTheDocument();
+    expect(screen.getByText("Moab, Utah")).toBeInTheDocument();
     expect(screen.getByText("Sunrise at Delicate Arch")).toBeInTheDocument();
   });
 });

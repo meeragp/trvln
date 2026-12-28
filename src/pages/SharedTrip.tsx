@@ -159,10 +159,11 @@ export default function SharedTrip() {
           <div
             hidden={comparing && trip.variants.length > 1}
             className="bg-card rounded-2xl shadow-medium"
-            style={{ '--itinerary-sticky-top': '57px' } as CSSProperties}
+            // Tucked 1px under the top bar (45px here), so nothing shows between.
+            style={{ '--itinerary-sticky-top': '44px' } as CSSProperties}
           >
             <div className="px-6 pt-5 md:px-8">
-              <h2 className="font-display text-xl text-foreground leading-tight">
+              <h2 className="font-display text-2xl text-foreground leading-tight">
                 {current.emoji} {current.name}
               </h2>
               {(current.structuredData?.summary?.vibeSummary || current.tagline) && (

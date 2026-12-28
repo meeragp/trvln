@@ -17,6 +17,8 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
+const Point = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) });
+
 const RequestSchema = z.object({
   destination: z.string().min(1).max(200),
   highlights: z.array(z.string().max(300)).max(12),
@@ -28,8 +30,10 @@ const RequestSchema = z.object({
     overview: z.string().max(800).optional(),
     stops: z.array(z.string().max(200)).max(15),
     meals: z.array(z.string().max(200)).max(15).optional(),
+    // The middle of the day's stops.
+    near: Point.optional(),
   })).min(1).max(30),
-  near: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).optional(),
+  near: Point.optional(),
   // Also answer with the place each moment and day was searched as, and what
   // each search found and why each result was or was not used.
   debug: z.boolean().optional(),
@@ -87,12 +91,22 @@ serve(async (req) => {
     }
     const plan = shapeAnswer(answer, highlights, days);
 
+    // Each place is looked for around its own day: the middle of a trip from
+    // Huaraz to La Paz is near neither.
+    const dayPoint = new Map(days.flatMap(d => d.near ? [[d.dayNumber, d.near] as const] : []));
+    const nearFor = new Map([...plan.days, ...plan.moments].flatMap(x => {
+      const point = x.dayNumber !== null ? dayPoint.get(x.dayNumber) : undefined;
+      return x.place && point ? [[x.place.trim(), point] as const] : [];
+    }));
+
     const searches: PlaceSearchTrace[] = [];
     const sets = await findPlacePhotoSets(
       [...plan.moments.map(m => m.place), ...plan.days.map(d => d.place)].filter((p): p is string => !!p),
       {
         apiKey: Deno.env.get("GOOGLE_PLACES_API_KEY")?.trim(),
         near,
+        nearFor,
+        tripPoints: [...dayPoint.values()],
         deadline: Date.now() + PHOTO_BUDGET_MS,
         costs,
         ...(debug ? { trace: (t: PlaceSearchTrace) => searches.push(t) } : {}),

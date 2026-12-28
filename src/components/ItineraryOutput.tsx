@@ -831,15 +831,18 @@ export function ItineraryOutput({ itinerary, isLoading, loadingHeadline, isStrea
     // the unlock dialog instead of the edit panel.
     const isPreview = !!structuredData.access;
     const editButton = onEdit ? (
-      <button
+      <Button
         type="button"
+        size="sm"
         onClick={() => (isPreview && onUnlockRequest ? onUnlockRequest() : setEditMode(v => !v))}
         aria-label="Request changes"
-        className="flex items-center gap-1.5 min-h-11 text-sm font-medium text-primary underline underline-offset-4 hover:text-foreground transition-colors"
+        // Drawn smaller than the 44px it can be tapped at.
+        className="relative h-9 gap-1.5 after:absolute after:-inset-y-1 after:inset-x-0"
       >
+        <Edit3 aria-hidden="true" className="hidden h-3.5 w-3.5 sm:block" />
         <span className="sm:hidden">Edit</span>
         <span className="hidden sm:inline">Request changes</span>
-      </button>
+      </Button>
     ) : undefined;
 
     const editPanel = onEdit && editMode ? (
