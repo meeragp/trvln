@@ -1,7 +1,8 @@
 // Distance between two places. On its own, with no imports, so pure modules can use it.
 
 // placeName is what Google calls the place: a photo lookup later checks the
-// stop against it without paying to ask again (stopPhotos.ts).
+// stop against it without paying to ask again (stopPhotos.ts). Restaurants from
+// the dining search carry it; map pins don't, as it would cost extra.
 export type Coords = { lat: number; lng: number; placeId?: string; placeName?: string };
 
 const toRad = (d: number) => (d * Math.PI) / 180;

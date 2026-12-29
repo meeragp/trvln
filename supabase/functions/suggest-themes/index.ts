@@ -202,8 +202,8 @@ serve(async (req) => {
     const reach = pickDestinations && oneOrigin ? flightReach(preferences) : null;
     const PLACES_KEY = Deno.env.get("GOOGLE_PLACES_API_KEY")?.trim();
     const measuring = pickDestinations && oneOrigin && !!PLACES_KEY && !noFlight && !!departureCity.trim();
-    let placesRequests = 0;
-    const locate = (q: string) => locatePlace(q, PLACES_KEY!, () => { placesRequests++; });
+    let placesLocated = 0;
+    const locate = (q: string) => locatePlace(q, PLACES_KEY!, () => { placesLocated++; });
     const home = measuring ? locate(departureCity) : Promise.resolve(null);
     // The first query that finds the place (see placeQueries).
     const locateDestination = async (destination: string) => {
@@ -440,7 +440,7 @@ IMPORTANT: Do not set any theme in ${refused.join(", ")} — under a government 
         if (retriedFar.length > 0) console.warn("[reach] still too far after asking again:", JSON.stringify(retriedFar));
       }
     }
-    costs.addGooglePlaces("theme_distance", placesRequests);
+    costs.addGooglePlaceLocations("theme_distance", placesLocated);
     // Whatever is still set in one is dropped rather than offered.
     validThemes = validThemes.filter(t => blockedIn([t]).length === 0);
     if (validThemes.length === 0 && !more) validThemes = finalizeThemes(null, shape);

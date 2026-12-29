@@ -1,6 +1,6 @@
 import { deepStrictEqual as assertEquals, ok as assert } from "node:assert/strict";
 import { CostTracker } from "./costs.ts";
-import { dropOutliers, geocodeDays, knownPlaceCoords, restoreCoords, takeCoords } from "./geocode.ts";
+import { dropOutliers, geocodeDays, knownPlaceCoords, locatePlace, restoreCoords, takeCoords } from "./geocode.ts";
 import type { CityDining } from "./research.ts";
 
 type Json = Record<string, unknown>;
@@ -29,18 +29,32 @@ const makeDay = (): Json => ({
   ],
 });
 
-// Records every query and answers from a lookup table; unknown queries get no result.
+// Records every query and answers from a lookup table; unknown queries get no
+// result. As Google does, the search answers with ids only, and each id is then
+// asked for its location.
 function stubPlaces(answers: Record<string, { lat: number; lng: number }>) {
   const queries: string[] = [];
+  const located: string[] = [];
+  const masks = new Set<string>();
   const realFetch = globalThis.fetch;
-  globalThis.fetch = ((_input: string | URL | Request, init?: RequestInit) => {
-    const q = JSON.parse(String(init?.body)).textQuery as string;
-    queries.push(q);
-    const hit = answers[q];
-    const body = hit ? { places: [{ id: `id:${q}`, location: { latitude: hit.lat, longitude: hit.lng } }] } : {};
+  globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    const mask = new Headers(init?.headers).get("X-Goog-FieldMask");
+    masks.add(`${url.endsWith(":searchText") ? "search" : "details"}: ${mask}`);
+    let body: unknown = {};
+    if (url.endsWith(":searchText")) {
+      const q = JSON.parse(String(init?.body)).textQuery as string;
+      queries.push(q);
+      if (answers[q]) body = { places: [{ id: `id:${q}` }] };
+    } else {
+      const id = decodeURIComponent(url.split("/places/")[1]);
+      located.push(id);
+      const hit = answers[id.replace(/^id:/, "")];
+      if (hit) body = { location: { latitude: hit.lat, longitude: hit.lng } };
+    }
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
   }) as typeof fetch;
-  return { queries, restore: () => { globalThis.fetch = realFetch; } };
+  return { queries, located, masks, restore: () => { globalThis.fetch = realFetch; } };
 }
 
 const at = (day: Json, p: number, kind: "activities" | "dining", i: number) =>
@@ -66,7 +80,11 @@ Deno.test("pins every activity and primary meal, but pays for no meal alternativ
     // The query already names its town, so the day's location is not appended twice.
     assert(stub.queries.includes("Torre dos Clérigos, Porto"));
     assert(!stub.queries.some(q => q.includes("Café Santiago")));
-    assertEquals(costs.entries.reduce((n, e) => n + e.requests, 0), stub.queries.length);
+    // The search is free only while it asks for nothing but the id; only the
+    // places it found are paid for. (Cantinho do Avillez found nothing.)
+    assertEquals([...stub.masks].sort(), ["details: location", "search: places.id"]);
+    assertEquals([stub.queries.length, stub.located.length], [5, 4]);
+    assertEquals(costs.summary().by_phase, { places_geocode: 0.02 });
   } finally {
     stub.restore();
   }
@@ -137,6 +155,21 @@ Deno.test("out of time: no lookups start, and the log says why instead of a bare
     assert(logs.some(l => /0\/5 paid stop\(s\) pinned with 0 request\(s\); 5 skipped: out of time/.test(l)), logs.join("\n"));
   } finally {
     console.log = realLog;
+    stub.restore();
+  }
+});
+
+Deno.test("a place looked up twice is paid for once, and one not found is free", async () => {
+  const stub = stubPlaces({ "Lisbon Airport": { lat: 38.77, lng: -9.13 } });
+  try {
+    let paid = 0;
+    const count = () => { paid++; };
+    const first = await locatePlace("Lisbon Airport", "k", count);
+    assertEquals(first, { lat: 38.77, lng: -9.13, placeId: "id:Lisbon Airport" });
+    assertEquals(await locatePlace("lisbon airport", "k", count), first);
+    assertEquals(await locatePlace("Nowhere At All", "k", count), null);
+    assertEquals(paid, 1);
+  } finally {
     stub.restore();
   }
 });

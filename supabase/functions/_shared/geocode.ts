@@ -10,8 +10,8 @@ import type { CityDining } from "./research.ts";
 //   1. Restaurants the Places dining backbone already returned. That search
 //      carries each place's location at no extra cost, so a meal assigned from
 //      it is pinned for free.
-//   2. One Places Text Search per remaining stop. An activity is searched by
-//      its `mapQuery` (the place it happens at; the prompt asks for one on
+//   2. One place lookup per remaining stop (see placesLocate). An activity is
+//      searched by its `mapQuery` (the place it happens at; the prompt asks for one on
 //      every activity, a wander getting its neighborhood), or by its own name
 //      when the model left that out. Only pinning activities with a mapQuery
 //      left half of real days off the map, which made the route useless.
@@ -49,35 +49,50 @@ export function knownPlaceCoords(dining: CityDining[] | undefined): Map<string, 
   return out;
 }
 
-async function placesLocate(query: string, apiKey: string, timeoutMs: number): Promise<Coords | null> {
+// Google prices a search by the fields it returns. Asked for the id alone it is
+// free, and the location then costs $5 per 1,000 by id, where one search
+// returning both costs $32. The place's own name would cost $17 more, so it is
+// left out: a stop's photo lookup reads it by id, only for the days opened.
+// Both calls share one timeout.
+async function placesLocate(
+  query: string,
+  apiKey: string,
+  timeoutMs: number,
+  // Called when the paid call is about to be made, to count its cost.
+  onPaid?: () => void,
+): Promise<Coords | null> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  const read = async (response: Response, step: string): Promise<Json | null> => {
+    if (response.ok) return await response.json();
+    const body = await response.text().catch(() => "");
+    console.error(`[geocode] ${step} ${response.status} for "${query}": ${body.slice(0, 200)}`);
+    return null;
+  };
   try {
-    const response = await fetch("https://places.googleapis.com/v1/places:searchText", {
+    const found = await read(await fetch("https://places.googleapis.com/v1/places:searchText", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "X-Goog-Api-Key": apiKey,
-        // The name is in the same price tier as the location.
-        "X-Goog-FieldMask": "places.id,places.location,places.displayName",
+        // Any other field here makes every search a paid one.
+        "X-Goog-FieldMask": "places.id",
       },
       body: JSON.stringify({ textQuery: query, pageSize: 1 }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!response.ok) {
-      const body = await response.text().catch(() => "");
-      console.error(`[geocode] ${response.status} for "${query}": ${body.slice(0, 200)}`);
-      return null;
-    }
-    const data = await response.json();
-    const place = Array.isArray(data.places) ? data.places[0] : null;
-    const lat = place?.location?.latitude;
-    const lng = place?.location?.longitude;
+      signal,
+    }), "search");
+    const placeId = Array.isArray(found?.places) ? found.places[0]?.id : null;
+    if (typeof placeId !== "string" || !placeId) return null;
+
+    onPaid?.();
+    const place = await read(await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}`, {
+      headers: { "X-Goog-Api-Key": apiKey, "X-Goog-FieldMask": "location" },
+      signal,
+    }), "location");
+    const at = place?.location as Json | undefined;
+    const lat = at?.latitude;
+    const lng = at?.longitude;
     if (typeof lat !== "number" || typeof lng !== "number") return null;
-    const placeName = place.displayName?.text;
-    return {
-      lat, lng,
-      ...(typeof place.id === "string" ? { placeId: place.id } : {}),
-      ...(typeof placeName === "string" && placeName ? { placeName } : {}),
-    };
+    return { lat, lng, placeId };
   } catch (error) {
     console.error(`[geocode] lookup failed for "${query}":`, error instanceof Error ? error.message : error);
     return null;
@@ -94,16 +109,15 @@ const PLACE_CACHE_MAX = 500;
 export function locatePlace(
   query: string,
   apiKey: string,
-  // Called for each lookup that is actually sent (not served from the cache), to count its cost.
-  onRequest?: () => void,
+  // Called for each paid call actually made (none when served from the cache), to count its cost.
+  onPaid?: () => void,
   timeoutMs = 4000,
 ): Promise<Coords | null> {
   const key = norm(query);
   if (!key) return Promise.resolve(null);
   const cached = placeCache.get(key);
   if (cached) return cached;
-  onRequest?.();
-  const lookup = placesLocate(query, apiKey, timeoutMs);
+  const lookup = placesLocate(query, apiKey, timeoutMs, onPaid);
   if (placeCache.size >= PLACE_CACHE_MAX) placeCache.delete(placeCache.keys().next().value!);
   placeCache.set(key, lookup);
   // A failed lookup is not remembered: the next request may find it.
@@ -195,6 +209,7 @@ export async function geocodeDays(days: Json[], opts: GeocodeOptions): Promise<v
     const deadline = opts.deadline ?? Date.now() + 10_000;
     const queue = [...paid];
     let requests = 0;
+    let located = 0;
     let skipped = 0;
     const worker = async () => {
       for (let t = queue.shift(); t; t = queue.shift()) {
@@ -208,7 +223,7 @@ export async function geocodeDays(days: Json[], opts: GeocodeOptions): Promise<v
         let pending = cache.get(key);
         if (!pending) {
           requests++;
-          pending = placesLocate(t.query, opts.apiKey!, Math.min(5_000, remaining));
+          pending = placesLocate(t.query, opts.apiKey!, Math.min(5_000, remaining), () => { located++; });
           cache.set(key, pending);
         }
         const found = await pending;
@@ -216,7 +231,7 @@ export async function geocodeDays(days: Json[], opts: GeocodeOptions): Promise<v
       }
     };
     await Promise.all(Array.from({ length: Math.min(opts.concurrency ?? 6, queue.length) }, worker));
-    if (requests > 0) opts.costs?.addGooglePlaces(opts.phase ?? "places_geocode", requests);
+    opts.costs?.addGooglePlaceLocations(opts.phase ?? "places_geocode", located);
     finish(days);
     const pinned = paid.filter(t => isCoords(t.holder.coords)).length;
     console.log(`[geocode] ${pinned}/${paid.length} paid stop(s) pinned with ${requests} request(s)` +
