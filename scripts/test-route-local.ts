@@ -9,6 +9,8 @@
 // PERPLEXITY_API_KEY is read too; without it a placeholder is sent, for
 // environments whose proxy adds the key. Google Places and live fares are
 // skipped. Each trip costs one real generation.
+import { checkTrip, report } from "./tripChecks.ts";
+
 const args = Deno.args.filter(a => !a.startsWith("--"));
 const outDir = Deno.args.find(a => a.startsWith("--out="))?.slice(6);
 
@@ -31,6 +33,13 @@ const TRIPS: Record<string, Record<string, unknown>> = {
   // Nothing to fix: the route should be left alone.
   lisbon: { ...base, cities: ["Lisbon, Portugal"], targetMonth: "May", durationFlexibility: "1-week", durationDays: 6,
     additionalNotes: "An easy city week with a day in Sintra." },
+};
+// What each traveler asked for, for the score. Other names after a slash.
+const ASKED: Record<string, string[]> = {
+  peru: ["Rainbow Mountain / Vinicunca", "Humantay Lake", "Machu Picchu", "Huacachina", "Amazon lodge / Tambopata / Puerto Maldonado / Iquitos / Manu"],
+  japan: ["Tokyo", "Kyoto", "Hiroshima", "Miyajima", "Japan Alps / Takayama / Shirakawa / Tsumago / Magome / Kiso"],
+  safari: ["Serengeti", "Ngorongoro", "Zanzibar"],
+  lisbon: ["Sintra"],
 };
 const names = args.length ? args : ["peru"];
 const unknown = names.filter(n => !TRIPS[n]);
@@ -82,7 +91,8 @@ for (const name of names) {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ preferences: TRIPS[name] }),
   });
   const stream = await res.text();
-  print(`\n════ ${name} ════ HTTP ${res.status}, ${((Date.now() - t0) / 1000).toFixed(1)}s (production stops at 150s)`);
+  const seconds = (Date.now() - t0) / 1000;
+  print(`\n════ ${name} ════ HTTP ${res.status}, ${seconds.toFixed(1)}s (production stops at 150s)`);
   if (outDir) {
     await Deno.mkdir(outDir, { recursive: true });
     await Deno.writeTextFile(`${outDir}/${name}.log`, logs.join("\n"));
@@ -101,7 +111,12 @@ for (const name of names) {
     }
     print("Sleeps: " + (trip.accommodation ?? []).map((a: { location: string; nights: number }) => `${a.location} ${a.nights}`).join(" > "));
     print("Notes:\n" + (trip.summary?.assumptions ?? []).map((n: string) => `- ${n}`).join("\n"));
-    if (outDir) await Deno.writeTextFile(`${outDir}/${name}.json`, JSON.stringify(trip, null, 2));
+    const meta = { asked: ASKED[name], seconds };
+    print("\n" + report(name, checkTrip(trip, meta)));
+    if (outDir) {
+      await Deno.writeTextFile(`${outDir}/${name}.json`, JSON.stringify(trip, null, 2));
+      await Deno.writeTextFile(`${outDir}/${name}.meta.json`, JSON.stringify(meta));
+    }
   } catch (err) {
     failed = true;
     print(`No readable itinerary: ${err}\n${stream.slice(0, 400)}\n${logs.slice(-8).join("\n")}`);

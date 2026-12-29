@@ -103,6 +103,21 @@ The itinerary JSON is the parsed generation output (the `ItineraryData` shape in
 row (concatenate the streamed deltas), or a local capture. Exit code is non-zero when
 any check fails, so the script can gate CI or a manual smoke test.
 
+## Is the trip complete?
+
+`scripts/check-trip.ts` scores a saved trip on what a traveler would trip over: a hotel
+in the right town every night, flights, summary and budget present, every place they asked
+for included or explained, no long road or boat before the flight home, the number of
+notes, and the time it took. It is free and offline. It does not judge whether the order
+is the best one: `LOOK` means a person should.
+
+```sh
+node scripts/check-trip.ts trip.json --asked="Huacachina, Amazon / Tambopata" --seconds=112
+```
+
+`scripts/test-route-local.ts` prints the same score after each trip it plans, and saves
+what the check needs next to the trip when given `--out=dir`.
+
 ## The live loop
 
 `scripts/generate-live.mjs` runs a real generation against the deployed function
