@@ -103,7 +103,7 @@ export function sonnetProfile(model: string): SonnetProfile {
   return {
     model, canForceTool: false, thinksOnEdit: true,
     writeFields: { thinking: { type: "between_tools" }, output_config: { effort: "high" }, fallbacks: "default" },
-    judgeFields: { thinking: { type: "adaptive" }, output_config: { effort: "medium" }, fallbacks: "default" },
+    judgeFields: { thinking: { type: "adaptive" }, output_config: { effort: "high" }, fallbacks: "default" },
     editFields: { thinking: { type: "adaptive" }, output_config: { effort: "low" }, fallbacks: "default" },
     headers: { "anthropic-beta": "server-side-fallback-2026-07-01" },
     tokenScale: 1.3,
