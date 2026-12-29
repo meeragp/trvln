@@ -4,7 +4,7 @@ import { mergeEditedItinerary, buildEditableItinerary } from "@/lib/itineraryEdi
 import {
   applyTripPictures, buildPicturesRequest, coverPhoto, dayPictureFor, momentsFor, momentTarget, needsPictures,
   photoSrc, readPicturesResponse, type PicturesResponse,
-  coverKey, coverOption, needsCover, tripMonth, variantCover, PICTURES_VERSION,
+  coverKey, coverOption, needsCover, tripMonth, variantCover, OLDEST_KEPT_VERSION, PICTURES_VERSION,
 } from "@/lib/tripPictures";
 import type { PlacePhoto } from "@/types/itinerary";
 
@@ -196,5 +196,30 @@ describe("pictures made the old way", () => {
     expect(momentsFor(old)).toBeNull();
     expect(coverPhoto(old)).toBeNull();
     expect(needsPictures(old)).toBe(true);
+  });
+
+  it("are kept, not paid for again, when only the photo picking has improved since", () => {
+    const fresh = withPictures();
+    const at = (version: number) => ({ ...fresh, pictures: { ...fresh.pictures!, version } });
+    expect(needsPictures(at(OLDEST_KEPT_VERSION))).toBe(false);
+    expect(momentsFor(at(OLDEST_KEPT_VERSION))).toHaveLength(3);
+    expect(coverPhoto(at(OLDEST_KEPT_VERSION))?.name).toBe("places/Parch/photos/arch");
+    expect(needsPictures(at(OLDEST_KEPT_VERSION - 1))).toBe(true);
+  });
+
+  it("are not asked for on every visit when a highlight or title is long, or the trip is", () => {
+    const data = makeItinerary();
+    data.summary.highlights = ["x".repeat(320), "Short one"];
+    data.days = Array.from({ length: 34 }, (_, i) => ({ ...data.days[0], dayNumber: i + 1, title: `${i} ${"y".repeat(220)}` }));
+    const request = buildPicturesRequest(data);
+    expect(request.highlights[0]).toHaveLength(300);
+    expect(request.days).toHaveLength(30);
+    const next = applyTripPictures(data, request, {
+      moments: [{ title: "Long", photo: photo("m") }],
+      days: [{ dayNumber: 1, photo: photo("d") }],
+    });
+    expect(needsPictures(next)).toBe(false);
+    expect(momentsFor(next)).toHaveLength(1);
+    expect(dayPictureFor(next, next.days[0])?.photo?.name).toBe("places/Pd/photos/d");
   });
 });

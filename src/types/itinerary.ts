@@ -231,7 +231,7 @@ export interface DayPicture {
 
 export interface TripPictures {
   // Which way of picking photos made these (see PICTURES_VERSION in
-  // lib/tripPictures.ts); older ones are looked up again.
+  // lib/tripPictures.ts); ones too old to show are looked up again.
   version?: number;
   // The highlights the moments were made from; an edit that changes them
   // makes the moments stale.
