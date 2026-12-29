@@ -566,7 +566,7 @@ ${TRAVELER_VOICE_RULE}
 - Anticipate. Where the research says something depends on weather, conditions, or a booking that may not come through, name the fallback in that day's transitNote instead of leaving the traveler to improvise.
 - Let the trip build. What the traveler will remember belongs where they are acclimatised enough to appreciate it, not on the morning they land jet-lagged.
 - Reason from the place, not from what fits the grid. Days are not blocks to slot wherever there is room. Before ordering anything, work out what this trip is really for and what each big thing in it needs to go well: a body that has adjusted, a dry morning, low tide, daylight on the drive, rested legs, a day in hand. Then build the days that lead up to it. Two stops that fit the same day on a map can still be the wrong day.
-- Compare whole routes before choosing one. The first order that works is rarely the best. On a trip with three or more places to sleep, set at least two genuinely different orders of the regions side by side, such as the remote one early or late, the loop run the other way, or flying into one city and home from another, and take the one that is best on all of: conditions building towards the hardest days, fewest hours lost to moving, a safe way home, slack behind whatever depends on weather, and how the trip ends.
+- Choose the best route, not the first that works. The first order that works is rarely the best. On a trip with three or more places to sleep, consider the remote region early as well as late, the loop run the other way, and flying into one city and home from another, and plan the one that is best on all of: conditions building towards the hardest days, fewest hours lost to moving, a safe way home, slack behind whatever depends on weather, and how the trip ends.
 - Protect the way home. Do not end in a remote place whose boat, small plane or single daily flight has to work for the traveler to catch a long flight home. Put that region earlier and end where departures are frequent (a rainforest lodge before the mountains rather than after them, when the flights allow it), or spend the last night in the gateway.
 - Travel first, then the thing with a clock on it, is a bad day. When something only runs in the morning, sleep beside it the night before: drive in the afternoon, take the boat the next morning.
 - Know what the traveler does not. They have often seen one beautiful clip of a place and nothing about what it takes to be there: how high it is, how early the bus leaves, that the boats stop at noon, that the road closes in the rains, that nobody should fly within a day of diving. Work those out and plan for them, rather than leaving the traveler to find out.
@@ -631,25 +631,15 @@ const TRIP_PLAN_TOOL = {
   input_schema: {
     type: "object",
     properties: {
-      // The one thing ahead of the roster, and kept short: what the order has
-      // to respect, settled before any day is filled. Without it days are
-      // placed where they fit and the conditions are noticed afterwards.
-      tripLogic: {
-        type: "string",
-        description: "Write this first, in at most 80 words: what the trip is building up to, and the facts about these places on these dates (altitude, weather, daylight, tides, when things run, how the legs connect) that decide which day comes before which.",
-      },
-      // Orders weighed against each other, because a roster written straight
-      // off settles on the first one that works. Short: names, not days.
-      routeOptions: {
+      // The only field ahead of the roster, and a short one: the order of the
+      // regions is decided here, before any day is filled. Every field is an
+      // answer. Never add one that asks the model to write out its thinking or
+      // the options it weighed: Anthropic declines the whole request
+      // (reasoning_extraction), no retry or fallback model helps, and a
+      // preview then gets no trip at all.
+      stays: {
         type: "array",
-        description: "Write this second, only when the trip sleeps in three or more places: 2 or 3 genuinely different orders of the regions, the chosen one first.",
-        items: {
-          type: "object",
-          properties: {
-            order: { type: "string", description: "The regions in order, e.g. 'Lima > coast > Lima > Amazon > Sacred Valley > Cusco'." },
-            verdict: { type: "string", description: "At most 25 words: what it does best and what it costs." },
-          },
-        },
+        description: "Where the traveler sleeps, in the best order for this trip (see the guidelines on routes), one entry per base in trip order: location, nights, area (the neighborhood to stay in, chosen to suit the days spent there), and fixedStay — the name of the hut, lodge, camp, boat or hotel — ONLY when the trip must sleep at one specific place (nothing else within reach, or meals included). Nights add up to the trip's nights.",
       },
       // Then dayPlan, deliberately ahead of everything else. A tool's input is generated in schema
       // order, and with the roster last the model was choosing every restaurant
@@ -661,15 +651,15 @@ const TRIP_PLAN_TOOL = {
       dayPlan: {
         type: "array",
         description:
-          "One entry per day of the trip, in the order of the first of routeOptions (or as tripLogic calls for, when there are none): dayNumber, title, location, area (the one neighborhood/zone the day clusters in), anchors (1-4 short named activities from the research that the traveler will do that day, never a backup, and no more than its hours hold, each with a word on where it sits), optional transitNote, hoursOut (hours from setting out to being done, travel and outings together), sleepAltitudeM and highestPointM (metres; only on days that sleep or go above 2,000 m), journeysBeforeFlightHome (last day only), and a dining object mapping Morning/Afternoon/Evening to the assigned restaurant names. Every restaurant name and every anchor across the whole array must be different, except a stay's own dining room.",
-      },
-      stays: {
-        type: "array",
-        description: "Where the traveler sleeps, one entry per base in trip order: location, nights, area (the neighborhood to stay in, chosen to suit the days spent there), and fixedStay — the name of the hut, lodge, camp, boat or hotel — ONLY when the trip must sleep at one specific place (nothing else within reach, or meals included). Nights add up to the trip's nights.",
+          "One entry per day of the trip, in the order of stays: dayNumber, title, location, area (the one neighborhood/zone the day clusters in), anchors (1-4 short named activities from the research that the traveler will do that day, never a backup, and no more than its hours hold, each with a word on where it sits), optional transitNote, hoursOut (hours from setting out to being done, travel and outings together), sleepAltitudeM and highestPointM (metres; only on days that sleep or go above 2,000 m), journeysBeforeFlightHome (last day only), and a dining object mapping Morning/Afternoon/Evening to the assigned restaurant names. Every restaurant name and every anchor across the whole array must be different, except a stay's own dining room.",
       },
       notes: {
         type: "array",
         description: "Optional. Short sentences the traveler must act on or accept that come from how the days were planned, each naming the day it applies to (e.g. \"Day 3 lunch: nothing is open along the trail, so carry food from the village.\"). Never a note about the research itself. They are added to summary.assumptions, following its rules.",
+      },
+      routeSummary: {
+        type: "string",
+        description: "One or two sentences for the traveler, 40 words at most: what the trip builds up to and what makes this order a good one.",
       },
       // Read by code, not by a later pass: live fares are searched to these
       // airports on the trip's dates (see _shared/flightFares.ts).
@@ -714,10 +704,6 @@ const ROUTE_TOOL = {
   input_schema: {
     type: "object",
     properties: {
-      tripLogic: {
-        type: "string",
-        description: "Write this first, in at most 80 words: what the trip is building up to, and the facts about these places on these dates that decide which day should come before which.",
-      },
       verdict: { type: "string", enum: ["ok", "change"], description: "ok when the route works as planned; leave the other fields out." },
       order: {
         type: "array",
@@ -745,8 +731,12 @@ const ROUTE_TOOL = {
           required: ["dayNumber"],
         },
       },
+      routeSummary: {
+        type: "string",
+        description: "Only with verdict change: one or two sentences for the traveler, 40 words at most, on what the trip builds up to and what makes the new order a good one.",
+      },
     },
-    required: ["tripLogic", "verdict"],
+    required: ["verdict"],
   },
 };
 
@@ -2178,8 +2168,9 @@ The itinerary is written in passes and this is pass 1: the day roster and where 
 Call the \`emit_trip_plan\` tool. Its input takes these fields — and **there is NO "days" key**: writing out the days here is the one thing this pass must not do.
 
 {
-  "tripLogic": "Builds to the crater-rim walk on São Miguel, which needs a clear morning, so it sits mid-trip with a spare day after it. ...",
-  "routeOptions": [{ "order": "...", "verdict": "..." }],
+  "stays": [
+    { "location": "Ponta Delgada", "nights": 5, "area": "old town near the marina" }
+  ],
   "dayPlan": [
     {
       "dayNumber": 1,
@@ -2196,10 +2187,8 @@ Call the \`emit_trip_plan\` tool. Its input takes these fields — and **there i
       }
     }
   ],
-  "stays": [
-    { "location": "Ponta Delgada", "nights": 5, "area": "old town near the marina" }
-  ],
-  "notes": [ ... ]
+  "notes": [ ... ],
+  "routeSummary": "The crater-rim walk needs a clear morning, so it sits mid-trip with a spare day after it."
 }
 
 **stays decides where the traveler sleeps; a later pass picks the hotels within it.** One entry per base, in trip order, nights adding up to the trip's nights, matching the days' locations. area is the safe, established neighborhood that suits the days spent there — never one the research calls unsafe. Set fixedStay (the establishment's name) only when the trip must sleep at one specific place — a hut, refuge, lodge, camp, boat, or a hotel where meals are included or nothing else is within reach — and use that same name wherever the dayPlan has the traveler eat there. notes is optional: short sentences the traveler must act on or accept that come from how you planned the days, following the summary.assumptions rules (name the day, say what to do, nothing about the research itself).${noFlight ? "" : `
@@ -2270,7 +2259,7 @@ Put this in the \`emit_trip_details\` tool call. Do not write it out as text.`;
     // The plan decides where the traveler sleeps; this writes the hotel and
     // rental options for those bases. Off the plan's critical path: it runs
     // alongside the review and the day writers.
-    const buildRouteInstruction = (plan: { dayPlan?: unknown[]; stays?: unknown; routeOptions?: unknown }, problems: string[], fixedDays: number[]) => `${userPrompt}
+    const buildRouteInstruction = (plan: { dayPlan?: unknown[]; stays?: unknown }, problems: string[], fixedDays: number[]) => `${userPrompt}
 
 ## THIS CALL: CHECK THE ROUTE
 
@@ -2286,11 +2275,7 @@ ${JSON.stringify((plan.dayPlan ?? []).map((d, i) => {
 <stays>
 ${JSON.stringify(plan.stays ?? [])}
 </stays>
-${Array.isArray(plan.routeOptions) && plan.routeOptions.length ? `
-<orders_already_weighed>
-${JSON.stringify(plan.routeOptions)}
-</orders_already_weighed>
-` : ""}${problems.length ? `
+${problems.length ? `
 **These problems were measured on the plan. Fix the cause if the route allows it** (the advice in them is for when it does not):
 ${problems.map(p => `- ${p}`).join("\n")}
 ` : ""}
@@ -2300,7 +2285,7 @@ Look for:
 3. **Timing** — something that does not run at the hour, on the weekday or in the season the day needs it: a boat that only goes out in the morning after a four-hour drive, a site closed that day, a connection that cannot be made.
 4. **Conditions** — anything else about these places on these dates that the order ignores: the big outdoor day with no spare day behind it in an unsettled season, a strenuous day in the worst heat or straight after a night flight, a mountain road driven after dark, a flight within a day of diving.
 5. **The way home** — a last day where a boat, a small plane or a single daily flight has to work before a long flight home. Move that whole region earlier so the trip ends where departures are frequent, or give up a lesser day for a last night in the gateway.
-6. **A better order of the regions** — step back from the days and set this order beside the best other one: a whole region moved earlier or later, or the loop run the other way. Moving a region is one change even when it renumbers most of the days: put its days together in "order" and rewrite the journeys in, out and home. Do it when the other order is clearly better on the points above, taken together, and the research or common knowledge says the flights or roads it needs exist.
+6. **A better order of the regions** — step back from the days and look for one that is clearly better: a whole region moved earlier or later, or the loop run the other way. Moving a region is one change even when it renumbers most of the days: put its days together in "order" and rewrite the journeys in, out and home. Do it when the other order is clearly better on the points above, taken together, and the research or common knowledge says the flights or roads it needs exist.
 
 These are where to look, not a checklist to satisfy: weigh how much each one matters here. If none is a real problem, answer with "verdict": "ok": that is the normal outcome. Never change a route for taste, or for a gain too small for the traveler to notice.
 
@@ -2856,7 +2841,6 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
 
         // Can the trip be done in this order? (See _shared/routeChecks.ts.)
         const routeProblems = checkRoute((skeleton.dayPlan ?? []) as RouteDay[]);
-        if (Array.isArray(skeleton.routeOptions)) console.log("[route] weighed: " + JSON.stringify(skeleton.routeOptions).slice(0, 900));
         if (routeProblems.length) console.log("[route] problems: " + JSON.stringify(routeProblems.map(p => p.finding)));
 
         // Pass 1b runs alongside everything below, and is only awaited when the
@@ -3168,7 +3152,7 @@ or
             ...skeleton,
             dayPlan: fixedRoute.days as DayPlanEntry[],
             stays: fixedRoute.stays,
-            tripLogic: fixedRoute.tripLogic,
+            routeSummary: fixedRoute.routeSummary,
             notes: renumberDays(planNotesOf(skeleton).filter(n => n !== altitudeNote((skeleton!.dayPlan ?? []) as RouteDay[])), fixedRoute),
             accommodation: undefined,
           };
@@ -3263,7 +3247,7 @@ or
         const sharedPlanJson = JSON.stringify({
           // Why the days run in this order, so each day's overview can say what
           // it leads up to or recovers from.
-          ...(typeof skeleton.tripLogic === "string" && skeleton.tripLogic ? { tripLogic: skeleton.tripLogic } : {}),
+          ...(typeof skeleton.routeSummary === "string" && skeleton.routeSummary ? { routeSummary: skeleton.routeSummary } : {}),
           stays: skeleton.stays,
           ...(Array.isArray(skeleton.notes) && skeleton.notes.length ? { notes: skeleton.notes } : {}),
         });

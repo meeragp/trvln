@@ -68,15 +68,15 @@ is a good day or a sick one. The order of the days has to respect:
 - **Hours**: travel plus outings fit the day, and very long days do not run together.
 - **The way home**: no lodge boat or single daily flight that has to work before a long
   flight home. A remote region goes earlier, or the last night is in the gateway.
-- **The order of the regions**: at least two different orders compared (`routeOptions`)
-  before days are filled, not the first one that works.
+- **The order of the regions**: the best one, not the first that works. `stays` is written
+  before the days, so the order is decided before any day is filled.
 - **When things run**: morning-only boats, weekday closures, seasonal roads.
 
 These are conditions to prepare for, not reasons to leave something out. The answer to
 altitude is to acclimatise: a trip that drops Rainbow Mountain because it is high fails C6
-just as one that climbs it on day 2 does. The planner first states what the trip builds up
-to and which facts decide its order (`tripLogic`), then fills the days, rather than
-slotting stops where they fit. A route fix that takes a high day out is turned down.
+just as one that climbs it on day 2 does. The planner settles where the traveler sleeps and in
+what order (`stays`), then fills the days, and closes with a short `routeSummary`. It is
+never asked to write out its thinking: Anthropic declines such requests. A route fix that takes a high day out is turned down.
 
 The planner records `sleepAltitudeM`, `highestPointM` and `hoursOut` on each day.
 `supabase/functions/_shared/routeChecks.ts` measures altitude, hours and the way
