@@ -33,6 +33,7 @@ Deno.test("Sonnet 4.6 sends exactly what it sent before: forced tool, no thinkin
   assertEquals(p.canForceTool, true);
   assertEquals(p.thinksOnEdit, false);
   assertEquals(p.writeFields, {});
+  assertEquals(p.judgeFields, {});
   assertEquals(p.editFields, {});
   assertEquals(p.headers, {});
   assertEquals(scaleTokens(p, 9000), 9000);
@@ -45,7 +46,8 @@ Deno.test("Sonnet 5.5 never forces a tool or sends disabled thinking or sampling
   // between_tools is a 400 above effort high.
   assertEquals((p.writeFields.output_config as { effort: string }).effort, "high");
   assertEquals(p.editFields.thinking, { type: "adaptive" });
-  for (const f of [p.writeFields, p.editFields]) {
+  assertEquals(p.judgeFields.thinking, { type: "adaptive" });
+  for (const f of [p.writeFields, p.judgeFields, p.editFields]) {
     for (const k of ["temperature", "top_p", "top_k"]) assertEquals(k in f, false);
   }
   assertEquals(p.headers["anthropic-beta"], "server-side-fallback-2026-07-01");

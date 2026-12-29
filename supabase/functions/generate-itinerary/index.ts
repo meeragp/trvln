@@ -561,7 +561,7 @@ ${TRAVELER_VOICE_RULE}
 ## Guidelines
 
 **Composition — what separates a planned trip from a list of good things. These decide the day roster, so they apply when assigning what happens on which day:**
-- Give the trip a shape. The arrival day and the last day are lighter than the middle. No two consecutive days should have the same rhythm — a full day out is followed by one that stays close to home. Something the traveler explicitly said they came for should land early enough that one bad-weather day later does not cost them the trip.
+- Give the trip a shape. The arrival day and the last day are lighter than the middle. Vary the rhythm to suit this trip and these travelers: usually a full day out is followed by an easier one, but a trek, a short weather window or people who came to go hard are good reasons for big days back to back. Something the traveler explicitly said they came for should land early enough that one bad-weather day later does not cost them the trip.
 - Sequence geographically, at both scales. Across the trip: consecutive days cover adjacent ground, and once the trip leaves an area it does not double back, with two exceptions: the gateway to depart, and a hub city that the flights, trains or roads to the next region really run through (Lima between the coast and the Andes). Pass through a hub once between regions, and use the stop: a rest, a good dinner, the sights kept for that visit. Within a day: cluster in one area and route it without backtracking — a day should not cross the city twice, and its meals sit along the route, not across town. Where two stops are a short walk apart, say so; where a move is the point of the day, let it be the day.
 - Anticipate. Where the research says something depends on weather, conditions, or a booking that may not come through, name the fallback in that day's transitNote instead of leaving the traveler to improvise.
 - Let the trip build. What the traveler will remember belongs where they are acclimatised enough to appreciate it, not on the morning they land jet-lagged.
@@ -788,7 +788,7 @@ const REVIEW_BUDGET_CUTOFF_MS = 108_000;
 // at 77s, then hotels, days and all the details done 17s later.
 const ROUTE_START_CUTOFF_MS = 100_000;
 const ROUTE_ANSWER_BY_MS = 115_000;
-const ROUTE_MAX_WAIT_MS = 20_000;
+const ROUTE_MAX_WAIT_MS = 25_000;
 // Map pin lookups run as each day slice lands, which on a normal request is
 // past 135s (production logs: every slice of every trip): the days are
 // written last and in parallel, so they all land late. A budget counted back from the start of the request (the first
@@ -837,8 +837,11 @@ async function callAnthropicJson(params: {
   maxTokens: number;
   label: string;
   stream?: boolean;
+  /** Let the model think before it answers. Slower, and it cannot read the
+   *  research from the other calls' cache, so only where it changes the trip. */
+  think?: boolean;
 }): Promise<AnthropicJsonResult> {
-  const { apiKey, system, userContent, toolName, maxTokens, label, stream = false } = params;
+  const { apiKey, system, userContent, toolName, maxTokens, label, stream = false, think = false } = params;
   // Two attempts. Splitting one call into N multiplies the failure surface, and
   // several slices firing at once is exactly what provokes a 429.
   const maxAttempts = 2;
@@ -876,7 +879,7 @@ async function callAnthropicJson(params: {
           tools: ITINERARY_TOOLS,
           tool_choice: SONNET.canForceTool ? { type: "tool", name: toolName } : { type: "auto" },
           max_tokens: scaleTokens(SONNET, maxTokens),
-          ...SONNET.writeFields,
+          ...(think ? SONNET.judgeFields : SONNET.writeFields),
           ...(stream ? { stream: true } : {}),
         }),
       });
@@ -2200,7 +2203,7 @@ Call the \`emit_trip_plan\` tool. Its input takes these fields — and **there i
 - **Each day falls on the date in the TRIP CALENDAR above.**${commitments.length ? " Before choosing anything else, put every FIXED event on the day of its date — on each of its days if it spans several — as that day's first anchor, and name it in the day's title. Then plan the free days around them." : ""}` : ""}
 - dayNumber, title, location and transitNote are the same fields as in the days[] schema. Omit transitNote on days with no travel and no backup to name.
 - **area is the one neighborhood, zone or valley the day clusters in** — a few words. A day lives in its area. Sequence the days so the trip flows through the destination: consecutive days sit in adjacent areas or along the route, and once the trip leaves an area it does not double back. The exceptions are the gateway for departure, and a hub city the way to the next region really runs through: go back through it once, on purpose. This ordering cannot be fixed later — the day passes write days independently and cannot move them.
-- **CHECK THAT EACH DAY CAN BE DONE, in this order, by this traveler.** hoursOut is the honest count from setting out to being done: door to door travel, waiting, and every anchor. Above 12 is rare and never two days running. sleepAltitudeM and highestPointM are where the day sleeps and the highest point it reaches, in metres, from the research or the place's known altitude; write them on every day that sleeps or goes above 2,000 m (a pass on a drive counts) and leave them out below that. On the last day of a trip that flies home, journeysBeforeFlightHome is how many separate journeys have to work before the long flight home leaves (a lodge boat and then a domestic flight is 2; one domestic flight is 1; a taxi to the airport is 0). Two or more means the order, or the last night, is wrong. Then read the altitudes down the days against the altitude rule in the guidelines, and reorder if they break it. The fix for a day that comes too high too soon is more acclimatising before it, never dropping it. Check too that things run when the day needs them: boats that only go out in the morning, a market on one weekday, a last train.
+- **CHECK THAT EACH DAY CAN BE DONE, in this order, by this traveler.** hoursOut is the honest count from setting out to being done: door to door travel, waiting, and every anchor. Above 12 is for a day that is worth it. Whether another can follow depends on the place and on who is going. sleepAltitudeM and highestPointM are where the day sleeps and the highest point it reaches, in metres, from the research or the place's known altitude; write them on every day that sleeps or goes above 2,000 m (a pass on a drive counts) and leave them out below that. On the last day of a trip that flies home, journeysBeforeFlightHome is how many separate journeys have to work before the long flight home leaves (a lodge boat and then a domestic flight is 2; one domestic flight is 1; a taxi to the airport is 0). Two or more usually means the order, or the last night, could be better. The flight home leaves on the last day: no title or note speaks of a day after it. Then read the altitudes down the days against the altitude rule in the guidelines, and reorder if they break it. The fix for a day that comes too high too soon is more acclimatising before it, never dropping it. Check too that things run when the day needs them: boats that only go out in the morning, a market on one weekday, a last train.
 - **anchors are the 1-4 activities that define the day** — short names copied from the research, each with a word on where it sits (e.g. "Jerónimos cloisters, Belém"). THIS IS ALSO WHERE ACTIVITY UNIQUENESS IS DECIDED: the day passes cannot see each other's days, so an activity that anchors two days will be written twice. Before finishing, read back over the whole array exactly as with restaurants — no anchor may repeat across days, and every anchor must sit in or near its day's area. Every anchor gets scheduled, so together they must fit the day's hours: an outing of 5 hours or more is that day's only big anchor, and often its only one. A bad-weather backup is never an anchor; name it in the transitNote.
 - **dining holds the ASSIGNED RESTAURANT NAMES for that day's three periods — names only.** No descriptions, no prices, no URLs; pass 2 writes those from the research.
 - **EVERY ENTRY MUST BE A REAL ESTABLISHMENT'S PROPER NAME, copied from the research.** "Ristorante Il Cavatappi", "Osteria del Beccaccino", "Bar Il Molo" are names. "Trattoria in Varenna village", "Dinner at a lakeside ristorante", "a family-run osteria", "Lakefront café" are CATEGORY DESCRIPTIONS, not names. A category description is never acceptable — not as a top pick, not as a second option, not to complete a day. It is the same failure as inventing a restaurant, and it is worse than leaving the slot empty, because the traveler is handed a search box instead of a table.
@@ -2287,10 +2290,12 @@ Look for:
 5. **The way home** — a last day where a boat, a small plane or a single daily flight has to work before a long flight home. Move that whole region earlier so the trip ends where departures are frequent, or give up a lesser day for a last night in the gateway.
 6. **A better order of the regions** — step back from the days and look for one that is clearly better: a whole region moved earlier or later, or the loop run the other way. Moving a region is one change even when it renumbers most of the days: put its days together in "order" and rewrite the journeys in, out and home. Do it when the other order is clearly better on the points above, taken together, and the research or common knowledge says the flights or roads it needs exist.
 
-These are where to look, not a checklist to satisfy: weigh how much each one matters here. If none is a real problem, answer with "verdict": "ok": that is the normal outcome. Never change a route for taste, or for a gain too small for the traveler to notice.
+**Fit the route to this place and these travelers, not to a template.** The numbers in the guidelines are where to start, and what this trip is decides: how fit and how used to height they are, the pace they asked for, what the days in between are like, how reliable the weather and the transport are, how many days there are. Two hard days in a row can be the best plan (a trek, a clear spell, fit people already acclimatised, no spare day without losing something they came for) or a poor one (tired legs, a first time at height, an easy day already in the plan that could sit between them). The one thing never traded away is safety: no order may bring a high night or a high climb sooner than a body can take.
+
+The points above are where to look, not a checklist to satisfy: weigh how much each one matters here. If none is a real problem, answer with "verdict": "ok": that is the normal outcome. Never change a route for taste, or for a gain too small for the traveler to notice.
 
 Otherwise answer with "verdict": "change" and the smallest change that really fixes it (a whole region moved is fine when that is the fix; patching around a wrong order is not):
-- "order": every current day number once, in the new order, when days move. Days 1 and ${plan.dayPlan?.length ?? 0} stay where they are${fixedDays.length ? `, and so ${fixedDays.length > 1 ? "do days" : "does day"} ${fixedDays.join(", ")}, which hold${fixedDays.length > 1 ? "" : "s"} a fixed event and cannot be changed at all` : ""}. The number of days and the airports the trip starts and ends at cannot change.
+- "order": every current day number once, in the new order, when days move. Days 1 and ${plan.dayPlan?.length ?? 0} stay where they are${fixedDays.length ? `, and so ${fixedDays.length > 1 ? "do days" : "does day"} ${fixedDays.join(", ")}, which hold${fixedDays.length > 1 ? "" : "s"} a fixed event and cannot be changed at all` : ""}. The number of days and the airports the trip starts and ends at cannot change: the flight home leaves on day ${plan.dayPlan?.length ?? 0}, and nothing comes after it.
 - "days": the days whose content changes, by their NEW dayNumber, with only the fields that change. Moving a day changes how the traveler reaches it and the day after it: rewrite the transitNote (and the title or anchors, if they mention the old journey) of every day whose previous day is now a different one, and of the last day, with its journeysBeforeFlightHome, when the trip now ends from somewhere else. When a day's location changes, give its title, area, anchors, sleepAltitudeM and highestPointM too (0 when low), and sleepsAt when the night moves.
 - Keep everything the traveler asked for, and any order they asked for. Every new anchor comes from the research. The titles and notes are read by the traveler: write about the trip, never about the change.`;
 
@@ -3106,13 +3111,17 @@ or
             return null;
           }
           const fixedDays = [...placeCommitments(commitments, calendar).byDay.keys()].filter(d => d <= days.length);
+          const bases = Array.isArray(current.stays) ? current.stays.length : 0;
           const call = callAnthropicJson({
             apiKey: ANTHROPIC_API_KEY,
             system: systemBlocks,
             userContent: [...researchBlocks, { type: "text", text: buildRouteInstruction(current, problems, fixedDays) }],
             toolName: ROUTE_TOOL.name,
-            maxTokens: 2500,
+            // Thinking counts towards the limit.
+            maxTokens: bases >= 3 ? 7000 : 2500,
             label: "route_fix",
+            // Three or more places to sleep is where the order is a real choice.
+            think: bases >= 3,
           }).then(result => {
             costs.addAnthropic("route_fix", result.model, result.usage);
             return result.data;

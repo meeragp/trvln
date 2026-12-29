@@ -60,6 +60,10 @@ export type SonnetProfile = {
   /** Extra body fields for the generation calls (thinking off) and for the
    *  edit pass. */
   writeFields: Record<string, unknown>;
+  /** For the one generation call that weighs a decision (the route pass):
+   *  the model thinks privately first, where it can. Asking for that thinking
+   *  in the answer instead gets the request declined. */
+  judgeFields: Record<string, unknown>;
   editFields: Record<string, unknown>;
   headers: Record<string, string>;
   /** Sonnet 5 and later count ~30% more tokens for the same text: every
@@ -72,13 +76,15 @@ export function sonnetProfile(model: string): SonnetProfile {
     // Exactly what production sent before the move: no thinking, forced tool.
     return {
       model, canForceTool: true, thinksOnEdit: false,
-      writeFields: {}, editFields: {}, headers: {}, tokenScale: 1,
+      writeFields: {}, judgeFields: {}, editFields: {}, headers: {}, tokenScale: 1,
     };
   }
   if (model === "claude-sonnet-5" || /^claude-sonnet-5-\d{8}/.test(model)) {
     return {
       model, canForceTool: true, thinksOnEdit: true,
       writeFields: { thinking: { type: "disabled" }, output_config: { effort: "high" } },
+      // A forced tool call has no thinking, so nothing is gained by asking.
+      judgeFields: { thinking: { type: "disabled" }, output_config: { effort: "high" } },
       editFields: { thinking: { type: "adaptive" }, output_config: { effort: "low" } },
       headers: {}, tokenScale: 1.3,
     };
@@ -97,6 +103,7 @@ export function sonnetProfile(model: string): SonnetProfile {
   return {
     model, canForceTool: false, thinksOnEdit: true,
     writeFields: { thinking: { type: "between_tools" }, output_config: { effort: "high" }, fallbacks: "default" },
+    judgeFields: { thinking: { type: "adaptive" }, output_config: { effort: "medium" }, fallbacks: "default" },
     editFields: { thinking: { type: "adaptive" }, output_config: { effort: "low" }, fallbacks: "default" },
     headers: { "anthropic-beta": "server-side-fallback-2026-07-01" },
     tokenScale: 1.3,
