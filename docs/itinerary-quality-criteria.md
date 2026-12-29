@@ -71,6 +71,8 @@ is a good day or a sick one. The order of the days has to respect:
   flight home. A remote region goes earlier, or the last night is in the gateway.
 - **The order of the regions**: the best one, not the first that works. `stays` is written
   before the days, so the order is decided before any day is filled.
+- **What they asked for**: every place the traveler named is in the plan, or the trip says
+  why it is not and what including it would take (`asked`, `_shared/askedPlaces.ts`).
 - **When things run**: morning-only boats, weekday closures, seasonal roads.
 
 These are conditions to prepare for, not reasons to leave something out. The answer to
