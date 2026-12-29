@@ -394,7 +394,7 @@ ${isStructured ? 'Answer with the JSON object only.' : 'Provide the updated item
     if (isStructured) {
       const placesKey = Deno.env.get('GOOGLE_PLACES_API_KEY')?.trim();
       if (!near.length && area && placesKey) {
-        const center = await locatePlace(area, placesKey, () => costs.addGooglePlaces('places_area_swap', 1), 3_000);
+        const center = await locatePlace(area, placesKey, () => costs.addGooglePlaceLocations('places_area_swap', 1), 3_000);
         if (center) near = [center];
       }
       const check = async (r: typeof replacement) => {
