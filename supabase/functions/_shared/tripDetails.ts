@@ -2,6 +2,8 @@
 // flights, booking checklist and alternatives, written off the critical path
 // while the days are being written.
 
+import { tidyNotes } from "./tripNotes.ts";
+
 export type Settled<T> =
   | { ok: true; value: T }
   | { ok: false; timedOut: boolean; error?: unknown };
@@ -87,7 +89,7 @@ export function completeTripDetails(
   }
   summary.highlights = strings(summary.highlights);
   summary.assumptions = uniqueNotes([
-    ...strings(summary.assumptions),
+    ...tidyNotes(strings(summary.assumptions)),
     ...(missing.length
       ? [`The ${missing.length > 1 ? `${missing.slice(0, -1).join(", ")} and ${missing[missing.length - 1]}` : missing[0]} could not be prepared in time — regenerate this version to fill ${missing.length > 1 ? "them" : "it"} in.`]
       : []),

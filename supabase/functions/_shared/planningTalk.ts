@@ -9,7 +9,7 @@
 // src/lib/planningTalk.ts — keep the two in step (a test compares them).
 
 export const TRAVELER_VOICE_RULE =
-  `- SPEAK TO THE TRAVELER ABOUT THE TRIP, NEVER ABOUT THE PLANNING. Every name, description, overview, note and reason is read by someone on the trip, not someone reviewing how it was put together. Never say what was trimmed, cut, kept, moved, swapped or chosen over what; never call something the trip's only, single or one anything; never write "we", "our", "us", "the plan" or "this itinerary". Bad: "the bagel crawl is trimmed to a single stop", "the single bagel stop of this trip", "we've kept the afternoon free". Good: "Grab a warm sesame bagel straight from the oven.", "The afternoon is free for the Old Port."`;
+  `- SPEAK TO THE TRAVELER ABOUT THE TRIP, NEVER ABOUT THE PLANNING. Every name, description, overview, note and reason is read by someone on the trip, not someone reviewing how it was put together. Never say what was trimmed, cut, kept, moved, swapped or chosen over what; never call something the trip's only, single or one anything; never mention a place or activity only to say it is not included, not needed or does not suit the day; never write "we", "our", "us", "the plan" or "this itinerary". Bad: "the bagel crawl is trimmed to a single stop", "the single bagel stop of this trip", "we've kept the afternoon free". Good: "Grab a warm sesame bagel straight from the oven.", "The afternoon is free for the Old Port."`;
 
 export interface PlanningTalkPattern {
   label: string;

@@ -28,6 +28,7 @@ import { completeTripDetails, settleBy } from "../_shared/tripDetails.ts";
 import { applyLiveFares, fareProviderFromEnv, faresForPrompt, fareWindow, type LiveFares, liveFares } from "../_shared/flightFares.ts";
 import { activityPlanRule, activityReviewCheck } from "../_shared/activityLevel.ts";
 import { dedupeAnchors, dropOutingParts, reconcileStayNights, type PlanStay } from "../_shared/planChecks.ts";
+import { withoutEmptyParts } from "../_shared/tripNotes.ts";
 import { altitudeNote, applyRouteFix, checkRoute, renumberDays, type RouteDay } from "../_shared/routeChecks.ts";
 import { calendarBlock, commitmentKeeper, pinCommitments, placeCommitments, tripCalendar, tripDayCount } from "../_shared/commitments.ts";
 import { readAnthropicStream } from "../_shared/anthropicStream.ts";
@@ -258,11 +259,13 @@ function redactChecklist(items: unknown, tier: Tier): {
 // it also hides notes about the research itself, so those are not written.
 const ASSUMPTION_RULES = `Each entry is one sentence the traveler can act on or has to accept, said once:
 - Say where it applies. A note about one stop or meal names the day ("Day 4") and the stop or restaurant exactly as the itinerary names it, so it can be shown beside that stop. A note about the whole trip (smoke, storms, prices across the trip) names no day.
-- Say what to do, not how the plan was researched. Never list places that were left out or why ("X showed conflicting hours and was excluded"), and never report that the research was thin. Say what the traveler should do instead: "Day 7 dinner is left open: eat at the airport or pack food for the drive."
+- Say what to do, not how the plan was researched. Never list places that were left out or why ("X showed conflicting hours and was excluded"), and never report that the research was thin. Say what the traveler should do instead: "Day 7 lunch: nothing is open on this road, so pack food for the drive."
 - Never tell the traveler to reserve, book, buy or rent anything. Every flight, stay, car, ticket, permit and reservation belongs in bookingChecklist, which another call writes; a note that repeats one is removed.
 - Never restate the itinerary: not the flight, the rental car, or what an activity is. A note adds a condition the plan does not state, such as "the D.L. Bliss lot fills by 9 a.m.".
 - One entry per caveat. Never restate the same parking limit, opening date or permit in other words.
-- Keep it to what changes what the traveler does: usually three to six entries, never a list of everything that could go wrong.`;
+- Keep it to what changes what the traveler does: three to five entries, the most important first, never a list of everything that could go wrong. Before writing one, ask what the traveler would do differently for having read it; if nothing, leave it out.
+- Health, safety and entry notes only where they take action beyond ordinary travel sense: a vaccine or tablets this place calls for, a visa or form, an area on the route to avoid. Never routine vaccines, an ordinary "normal precautions" rating, a generic pickpocket warning, or that something is not needed.
+- Never mention a place the trip does not visit.`;
 
 const ITINERARY_SYSTEM_CORE = `You are an expert travel planning AI assistant. Your task is to create comprehensive, well-researched travel itineraries with cited sources for every recommendation.
 
@@ -666,7 +669,7 @@ const TRIP_PLAN_TOOL = {
       },
       notes: {
         type: "array",
-        description: "Optional. Short sentences the traveler must act on or accept that come from how the days were planned, each naming the day it applies to (e.g. \"Day 7 dinner is left open: eat at the airport before the flight.\"). Never a note about the research itself. They are added to summary.assumptions, following its rules.",
+        description: "Optional. Short sentences the traveler must act on or accept that come from how the days were planned, each naming the day it applies to (e.g. \"Day 3 lunch: nothing is open along the trail, so carry food from the village.\"). Never a note about the research itself. They are added to summary.assumptions, following its rules.",
       },
       // Read by code, not by a later pass: live fares are searched to these
       // airports on the trip's dates (see _shared/flightFares.ts).
@@ -1188,7 +1191,7 @@ const DAY_CALL_CONCURRENCY = 10;
 // The planner's notes that join summary.assumptions: at most four.
 function planNotesOf(plan: { notes?: unknown }): string[] {
   return Array.isArray(plan.notes)
-    ? plan.notes.filter((n): n is string => typeof n === "string" && n.trim().length > 0).slice(0, 4)
+    ? plan.notes.filter((n): n is string => typeof n === "string").map(withoutEmptyParts).filter(Boolean).slice(0, 4)
     : [];
 }
 
@@ -2212,7 +2215,7 @@ Call the \`emit_trip_plan\` tool. Its input takes these fields — and **there i
 - **anchors are the 1-4 activities that define the day** — short names copied from the research, each with a word on where it sits (e.g. "Jerónimos cloisters, Belém"). THIS IS ALSO WHERE ACTIVITY UNIQUENESS IS DECIDED: the day passes cannot see each other's days, so an activity that anchors two days will be written twice. Before finishing, read back over the whole array exactly as with restaurants — no anchor may repeat across days, and every anchor must sit in or near its day's area. Every anchor gets scheduled, so together they must fit the day's hours: an outing of 5 hours or more is that day's only big anchor, and often its only one. A bad-weather backup is never an anchor; name it in the transitNote.
 - **dining holds the ASSIGNED RESTAURANT NAMES for that day's three periods — names only.** No descriptions, no prices, no URLs; pass 2 writes those from the research.
 - **EVERY ENTRY MUST BE A REAL ESTABLISHMENT'S PROPER NAME, copied from the research.** "Ristorante Il Cavatappi", "Osteria del Beccaccino", "Bar Il Molo" are names. "Trattoria in Varenna village", "Dinner at a lakeside ristorante", "a family-run osteria", "Lakefront café" are CATEGORY DESCRIPTIONS, not names. A category description is never acceptable — not as a top pick, not as a second option, not to complete a day. It is the same failure as inventing a restaurant, and it is worse than leaving the slot empty, because the traveler is handed a search box instead of a table.
-- **RUNNING OUT OF NAMES IS AN ACCEPTABLE OUTCOME. PADDING IS NOT.** If the research does not contain enough named establishments to fill every period, leave the extra periods out — give an empty array, or omit the period key. A trip with nine real named restaurants and twelve empty slots is correct. A trip with twenty-one filled slots where half are categories is a failure. For each meal left empty, add a note naming the day and what the traveler can do instead (eat at the stay, pack a picnic, eat near the next stop); do not say the research ran short.
+- **RUNNING OUT OF NAMES IS AN ACCEPTABLE OUTCOME. PADDING IS NOT.** If the research does not contain enough named establishments to fill every period, leave the extra periods out — give an empty array, or omit the period key. A trip with nine real named restaurants and twelve empty slots is correct. A trip with twenty-one filled slots where half are categories is a failure. Where a meal left empty would catch the traveler out (nothing open for hours, food to be carried), add a note naming the day and what to do instead; breakfast at the stay, a meal on a flight or a town full of places to eat needs no note. Do not say the research ran short.
 ${hasPlacesDining ? `- **THE RESEARCH INCLUDES A "DINING FROM GOOGLE MAPS" SECTION** with confirmed-operating places grouped by city and meal period. Draw on it directly — its Breakfast lists exist precisely because web articles skip breakfast. For any day spent in a city that section covers, fill every period with a real name from it or from the web research; an empty period there is a shortfall, not caution. Leave a period empty only where the traveler is genuinely out of reach of restaurants — a hut, a boat, a remote trail — or the lists for that place are exhausted.
 - **CHOOSE DINING FOR FIT, NOT FAME.** Each Maps list labels its entries well-known or quieter find. Do not default to the most-reviewed name: match the traveler's food & drink preferences and the trip's character, and where a quieter find or a place from the web research fits as well as the obvious pick, take it — the traveler could have found the famous one in a two-second Maps search; the quieter one is the recommendation they came for. Use the well-known names where reliability is what the day needs: the first meal after landing, a night when everything else is closed, a group that wants safe.` : ''}
 - Give 1 or 2 names per period. The first is the top pick. Add a second ONLY when a real, separate alternative exists within reach of where the traveler actually is at that hour — one real option beats two where the second is filler.
@@ -2235,7 +2238,7 @@ Put all of this in the \`emit_trip_plan\` tool call. Do not write the itinerary 
     const DETAILS_PARTS: DetailsPart[] = ["overview", "costs", "bookings"];
     const detailsFields = (part: DetailsPart, plan: { dayCount: number; notes: string[] }) => {
       const nights = "for the nights the roster spends in each place";
-      if (part === "overview") return `- **summary** — duration is ${plan.dayCount} day${plan.dayCount === 1 ? "" : "s"}. highlights are the trip's top experiences, each one an anchor (or a fixed event) that the roster above puts on a day, named as the roster names it — never a place or activity that no day in the roster includes, however well it suits the destination. weather is what to expect on the trip's dates, from the seasonal research, following the summary.weather rule. assumptions holds the constraints the traveler must accept from the research (conditions, access, conflicts the research reported), following the summary.assumptions rules; reservations and permits go in the booking checklist, which another call writes. Include what a first-time visitor would not think to ask about, when the research says it applies here: vaccines or malaria tablets to see a clinic about, a visa or entry form, a government warning about a place on the route.${plan.notes.length ? ` These planner's notes are already added to assumptions, so do not restate them in any wording: ${JSON.stringify(plan.notes)}.` : ""} Leave totalBudget out: it is filled in from the budget.
+      if (part === "overview") return `- **summary** — duration is ${plan.dayCount} day${plan.dayCount === 1 ? "" : "s"}. highlights are the trip's top experiences, each one an anchor (or a fixed event) that the roster above puts on a day, named as the roster names it — never a place or activity that no day in the roster includes, however well it suits the destination. weather is what to expect on the trip's dates, from the seasonal research, following the summary.weather rule. assumptions holds the constraints the traveler must accept from the research (conditions, access, conflicts the research reported), following the summary.assumptions rules; reservations and permits go in the booking checklist, which another call writes. If this destination calls for special vaccines or malaria tablets, a visa or entry form, or has a government warning about a place on this route, that is one of the entries, in one sentence; otherwise say nothing about health or entry at all.${plan.notes.length ? ` These planner's notes are already added to assumptions, so do not restate them in any wording: ${JSON.stringify(plan.notes)}.` : ""} Leave totalBudget out: it is filled in from the budget.
 - **alternatives** — additions that fit around this plan without replacing a day.
 - **flights** — ${noFlight ? "no flight is needed: set skip to true and options to []." : "routed to where day 1 begins and home from where the last day ends."}`;
       if (part === "costs") return `- **budget** — price the Accommodation line from the stays above ${nights}, Activities from what the roster actually does, and Flights from the flight research and the traveler's flight budget. Every line's range and the total are PER PERSON: what one traveler pays${travelersLabel === "Not specified" || travelersLabel === "Solo traveler" ? "" : ` (${travelersLabel})`}, with shared costs such as rooms, rental cars and private guides split evenly across everyone going. The page labels them per person and works out the total for the whole party itself, so never give group totals in the ranges. Every amount is in US dollars, written "$1,234": convert local prices (C$, €, £, ¥ and the like) to US dollars and never mix two currencies. The total is one range that adds up every line, flights included, never "X plus Y flights".${stayBudgetSet && (noFlight || flightBudgetSet) ? "" : ` ${NO_BUDGET_RULE}`}`;
@@ -3192,7 +3195,7 @@ or
           anchors: Array.isArray(entry.anchors)
             ? entry.anchors.filter((a): a is string => typeof a === "string" && a.trim().length > 0).slice(0, 6)
             : undefined,
-          transitNote: typeof entry.transitNote === "string" ? entry.transitNote : undefined,
+          transitNote: typeof entry.transitNote === "string" ? withoutEmptyParts(entry.transitNote) || undefined : undefined,
           sleepAltitudeM: (entry as RouteDay).sleepAltitudeM,
           highestPointM: (entry as RouteDay).highestPointM,
           dining: entry.dining && typeof entry.dining === "object" ? entry.dining : {},
