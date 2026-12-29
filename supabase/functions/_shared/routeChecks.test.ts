@@ -54,8 +54,14 @@ Deno.test("trips without altitudes, and heights given as text, are read safely",
   strictEqual(checkRoute([{ sleepAltitudeM: "3,400 m" as unknown as number }, {}]).length, 1);
 });
 
-Deno.test("days too long, or very long twice running, are caught", () => {
-  assertEquals(checkRoute([{ hoursOut: 15 }, { hoursOut: 6 }, { hoursOut: 12 }, { hoursOut: 13 }]).map(p => p.dayNumber), [1, 4]);
+Deno.test("a day too long is caught; hard days back to back are the planner's call", () => {
+  assertEquals(checkRoute([{ hoursOut: 15 }, { hoursOut: 6 }, { hoursOut: 12 }, { hoursOut: 13 }]).map(p => p.dayNumber), [1]);
+});
+
+Deno.test("only health vetoes a new order: a longer day is a trade the route pass may make", () => {
+  const fixed = applied(applyRouteFix(goodPeru(), peruStays(), { days: [{ dayNumber: 9, hoursOut: 15 }] }));
+  strictEqual(fixed.days[8].hoursOut, 15);
+  assertEquals(checkRoute(fixed.days).map(p => [p.dayNumber, p.health]), [[9, false]]);
 });
 
 Deno.test("a reordering carries nights, high points and the hotel's area with it", () => {
