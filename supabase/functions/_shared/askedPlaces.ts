@@ -51,8 +51,14 @@ const missing = (asked: AskedPlace[], days: Day[]) => asked.filter(a => !isPlann
 export function askedProblems(asked: AskedPlace[], days: Day[]): string[] {
   return missing(asked, days).map(a => a.inTrip
     ? `${a.place}: the traveler asked for it and no day seems to have it. If it is there under another name, leave it; otherwise put it in.`
-    : `${a.place}: the traveler asked for it and it was left out${a.leftOut ? ` (${a.leftOut})` : ""}. Put it in if any preparation, or a gentler way of doing it, makes it work for them.`);
+    : `${a.place}: the traveler asked for it and it was left out${a.leftOut ? ` (${a.leftOut})` : ""}. Put it in if any preparation, or a gentler way of doing it, makes it work for them: a second free day, or a day for something they never asked for, is the one to give up.`);
 }
+
+/** Places asked for that the first plan has and the second has lost: a new
+ *  route that takes one out would do it without a word, since the plan's own
+ *  account of what is in the trip was written before. */
+export const placesLost = (asked: AskedPlace[], before: Day[], after: Day[]): string[] =>
+  asked.filter(a => isPlanned(a.place, before) && !isPlanned(a.place, after)).map(a => a.place);
 
 /** What the traveler reads about anything they asked for that is not in the
  *  trip. Silent about a place the plan says it has: names differ, and a note

@@ -2,7 +2,7 @@
 // flights, booking checklist and alternatives, written off the critical path
 // while the days are being written.
 
-import { tidyNotes } from "./tripNotes.ts";
+import { mergeNotes } from "./tripNotes.ts";
 
 export type Settled<T> =
   | { ok: true; value: T }
@@ -44,19 +44,6 @@ const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !
 const strings = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((s): s is string => typeof s === "string" && s.trim().length > 0) : [];
 
-// The overview pass is shown the planner's notes so it does not restate
-// them, but it sometimes copies them in word for word; the notes are then
-// appended again. Keep the first of each, ignoring case and spacing.
-const uniqueNotes = (list: string[]): string[] => {
-  const seen = new Set<string>();
-  return list.filter(s => {
-    const key = s.trim().replace(/\s+/g, " ").toLowerCase();
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-};
-
 /** Of `fields`, the ones an answer left out or wrote in a shape the page
  *  cannot use. A details call sometimes answers with only part of what it was
  *  asked for, and the traveler was then told their flights could not be
@@ -77,12 +64,14 @@ export interface TripDetailsFallback {
 /** Shape the details pass's output so the client can always render it — it
  *  maps over these collections without guards (see isRenderableItinerary) —
  *  filling anything missing from `fallback`. `raw` is null when the pass
- *  failed or ran out of time. `extraAssumptions` are appended to
- *  summary.assumptions (planning notes, stay-safety changes, failed days). */
+ *  failed or ran out of time. summary.assumptions is one list from three
+ *  sources (see mergeNotes): `mustSay` always ships (a place left out, a stay
+ *  changed for safety, a failed day), then `plannerNotes`, then the pass's own. */
 export function completeTripDetails(
   raw: Obj | null,
   fallback: TripDetailsFallback,
-  extraAssumptions: string[] = [],
+  mustSay: string[] = [],
+  plannerNotes: string[] = [],
 ): Obj {
   const src = raw ?? {};
   // Parts of the details pass that did not arrive (failed, or not ready in
@@ -99,13 +88,12 @@ export function completeTripDetails(
     summary.duration = `${fallback.dayCount} day${fallback.dayCount === 1 ? "" : "s"}`;
   }
   summary.highlights = strings(summary.highlights);
-  summary.assumptions = uniqueNotes([
-    ...tidyNotes(strings(summary.assumptions)),
+  summary.assumptions = mergeNotes([
     ...(missing.length
       ? [`The ${missing.length > 1 ? `${missing.slice(0, -1).join(", ")} and ${missing[missing.length - 1]}` : missing[0]} could not be prepared in time — regenerate this version to fill ${missing.length > 1 ? "them" : "it"} in.`]
       : []),
-    ...extraAssumptions,
-  ]);
+    ...mustSay,
+  ], plannerNotes, strings(summary.assumptions));
 
   const budget: Obj = isObj(src.budget) ? { ...src.budget } : {};
   budget.items = Array.isArray(budget.items) ? budget.items.filter(isObj) : [];

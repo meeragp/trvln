@@ -67,8 +67,8 @@ is a good day or a sick one. The order of the days has to respect:
   above 4,000 m after two nights at altitude and near 5,000 m after three.
 - **Hours**: travel plus outings fit the day. Whether hard days can run together depends on
   the place and the traveler; there is no rule against it.
-- **The way home**: no lodge boat or single daily flight that has to work before a long
-  flight home. A remote region goes earlier, or the last night is in the gateway.
+- **The way home**: no lodge boat, single daily flight or drive of several hours that has to
+  work before a long flight home. A remote region goes earlier, or the last night is in the gateway.
 - **The order of the regions**: the best one, not the first that works. `stays` is written
   before the days, so the order is decided before any day is filled.
 - **What they asked for**: every place the traveler named is in the plan, or the trip says
@@ -79,11 +79,11 @@ These are conditions to prepare for, not reasons to leave something out. The ans
 altitude is to acclimatise: a trip that drops Rainbow Mountain because it is high fails C6
 just as one that climbs it on day 2 does. The planner settles where the traveler sleeps and in
 what order (`stays`), then fills the days, and closes with a short `routeSummary`. It is
-never asked to write out its thinking: Anthropic declines such requests. A route fix that takes a high day out is turned down.
+never asked to write out its thinking: Anthropic declines such requests. A route fix that takes out a high day, or any place the traveler asked for, is turned down.
 
 The planner records `sleepAltitudeM`, `highestPointM` and `hoursOut` on each day.
 `supabase/functions/_shared/routeChecks.ts` measures altitude, hours and the way
-home (`journeysBeforeFlightHome`); the route pass (`emit_route_fix`) can move days or whole
+home (`journeysBeforeFlightHome`, `hoursToFlightHome`); the route pass (`emit_route_fix`) can move days or whole
 regions and covers the rest. On trips with three or more bases it thinks before it answers.
 Only health can veto its answer; everything else is its judgement of this trip. What cannot be fixed reaches the day's
 writer, and a trip that goes high always carries a note saying how high.
@@ -102,6 +102,14 @@ The itinerary JSON is the parsed generation output (the `ItineraryData` shape in
 `src/types/itinerary.ts`). Sources: a saved trip's content, an `itinerary_jobs.content`
 row (concatenate the streamed deltas), or a local capture. Exit code is non-zero when
 any check fails, so the script can gate CI or a manual smoke test.
+
+To try a change on real trips without deploying, generate them with this checkout and
+score them (day order, hotels, places asked for, the way home, notes, time):
+
+```sh
+npx -y deno run -A --no-lock --no-check --node-modules-dir=none scripts/test-route-local.ts peru japan safari lisbon --out=/tmp/trvln-trips
+npx -y deno run -A --no-lock --no-check --node-modules-dir=none scripts/score-trips.ts /tmp/trvln-trips
+```
 
 ## The live loop
 

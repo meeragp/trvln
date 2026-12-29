@@ -1,5 +1,5 @@
 import { deepStrictEqual as assertEquals, ok, strictEqual } from "node:assert/strict";
-import { tidyNotes, withoutEmptyParts } from "./tripNotes.ts";
+import { mergeNotes, sameNote, withoutEmptyParts } from "./tripNotes.ts";
 
 Deno.test("health and entry notes that ask nothing are dropped, real ones kept", () => {
   strictEqual(withoutEmptyParts("Trip-wide: The CDC advises routine vaccines (including MMR) before travel to Portugal. Malaria tablets are not recommended."), "");
@@ -36,11 +36,31 @@ Deno.test("ordinary advice is left word for word", () => {
 
 Deno.test("too many notes are cut, never the ones to deal with before leaving", () => {
   const notes = ["Day 1: a.", "Day 2: b.", "Day 3: c.", "Day 4: d.", "Day 5: e.", "Day 6: f.", "See a clinic about yellow fever vaccine."];
-  const out = tidyNotes(notes);
+  const out = mergeNotes([], [], notes);
   strictEqual(out.length, 5);
   ok(out.includes(notes[6]));
   assertEquals(out.slice(0, 4), notes.slice(0, 4));
-  assertEquals(tidyNotes(notes.slice(0, 3)), notes.slice(0, 3));
+  assertEquals(mergeNotes([], [], notes.slice(0, 3)), notes.slice(0, 3));
+});
+
+Deno.test("notes from every pass share one limit, and what must be said is never cut", () => {
+  const must = ["Huacachina: it needs two more days.", "The hotel in Lima was changed for a safer area."];
+  const planner = ["Day 3 lunch: nothing is open along the trail, so carry food.", "Day 9: the last colectivo leaves at five."];
+  const overview = ["Day 1: shops shut early.", "Day 2: sandstorms close the dunes.", "Day 6: rain makes the steps slick."];
+  assertEquals(mergeNotes(must, planner, overview), [...must, ...planner, overview[0]]);
+  const many = ["One.", "Two.", "Three.", "Four.", "Five.", "Six."];
+  assertEquals(mergeNotes(many, planner, overview), many);
+});
+
+Deno.test("the same thing said twice is kept once, but the same advice for two days is not a repeat", () => {
+  const altitude = "The trip sleeps as high as 3,400 m (11,200 ft): ask a doctor about altitude medicine before you leave.";
+  assertEquals(mergeNotes([], [altitude], ["Altitude sickness is common in Cusco, so acclimatize slowly and drink water.", "Carry small soles notes for market stalls."]),
+    [altitude, "Carry small soles notes for market stalls."]);
+  const clinic = "See a clinic about malaria tablets and altitude medicine.";
+  assertEquals(mergeNotes([], [altitude], [clinic]), [altitude, clinic]);
+  ok(sameNote("Day 4: the lake trail turns icy, so bring grippy shoes.", "The lake trail turns icy in September; bring grippy shoes."));
+  ok(!sameNote("Day 4: the trailhead lot fills by 9 a.m.", "Day 6: the trailhead lot fills by 9 a.m."));
+  ok(!sameNote("Day 4: the trailhead lot fills by 9 a.m.", "Smoke can close trails in September."));
 });
 
 Deno.test("a meal left open is noted only when the traveler would be caught out", () => {

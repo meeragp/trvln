@@ -205,3 +205,21 @@ Deno.test("an easier way home is not worth a day climbed too soon", () => {
   });
   ok("rejected" in r && /worse/.test(r.rejected), JSON.stringify(r));
 });
+
+Deno.test("waking a long drive from the flight home is raised, and a night moved earlier settles it", () => {
+  // One journey by the count, and 4-5 hours of coast road.
+  const days: RouteDay[] = [
+    { location: "Lima" }, { location: "Cusco", sleepAltitudeM: 2900, highestPointM: 2900 }, { location: "Lima" }, { location: "Huacachina" },
+    { location: "Lima", journeysBeforeFlightHome: 1, hoursToFlightHome: 4.5 },
+  ];
+  const stays = ["Lima", "Cusco", "Lima", "Huacachina"].map(location => ({ location, nights: 1 }));
+  assertEquals(checkRoute(days).map(p => [p.dayNumber, p.health]), [[5, false]]);
+  const fixed = applied(applyRouteFix(days, stays, {
+    order: [1, 4, 3, 2, 5],
+    days: [{ dayNumber: 5, transitNote: "Fly from Cusco to Lima", hoursToFlightHome: 0 }],
+  }));
+  assertEquals(checkRoute(fixed.days), []);
+  assertEquals(fixed.stays.map(st => st.location), ["Lima", "Huacachina", "Lima", "Cusco"]);
+  // An ordinary ride to the airport is nothing to raise.
+  assertEquals(checkRoute([{ location: "Lisbon" }, { location: "Lisbon", hoursToFlightHome: 0.7 }]), []);
+});

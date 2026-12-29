@@ -27,6 +27,9 @@ export interface RouteDay extends PlanDay {
   hoursOut?: number;
   /** On the last day: separate journeys that must work before the flight home. */
   journeysBeforeFlightHome?: number;
+  /** On the last day: hours by road, rail or water from that morning's bed to
+   *  the airport the flight home leaves from. */
+  hoursToFlightHome?: number;
   dining?: Record<string, unknown>;
   [key: string]: unknown;
 }
@@ -45,6 +48,9 @@ const LOOKBACK_NIGHTS = 7;
 // How many such nights a day this high should come after.
 const HIGH_DAYS = [{ above: 4800, nights: 3 }, { above: 4000, nights: 2 }];
 const TOO_LONG_H = 14;
+// From here on, one hold-up on the way can cost the flight home. A place to
+// start looking, not a limit: the route pass weighs it for this trip.
+const LONG_WAY_TO_FLIGHT_H = 3;
 
 export interface RouteProblem {
   dayNumber: number;
@@ -122,6 +128,17 @@ export function checkRoute(days: RouteDay[]): RouteProblem[] {
       health: false,
       finding: `Day ${days.length}: ${journeys} separate journeys have to work before the flight home. ` +
         `Plan nothing else, take the earliest of each, and say in the overview to fly home as late as possible, on one ticket where it can be.`,
+    });
+  }
+  // One long drive is a single journey, so the count above says nothing of it
+  // (live trips woke in Huacachina, 4-5 hours by road from the flight home).
+  const toFlight = num(days[days.length - 1]?.hoursToFlightHome);
+  if (days.length > 1 && toFlight >= LONG_WAY_TO_FLIGHT_H) {
+    problems.push({
+      dayNumber: days.length,
+      health: false,
+      finding: `Day ${days.length}: it wakes about ${Math.round(toFlight)} hours by land or water from the flight home. ` +
+        `Plan nothing else, set out early with hours to spare, and say in the overview to take a flight late in the day.`,
     });
   }
   return problems;
@@ -205,7 +222,7 @@ export function applyRouteFix(
     const anchors = Array.isArray(patch.anchors)
       ? patch.anchors.filter((a): a is string => typeof a === "string" && a.trim().length > 0) : [];
     if (anchors.length) day.anchors = anchors.slice(0, 4);
-    for (const key of ["sleepAltitudeM", "highestPointM", "hoursOut", "journeysBeforeFlightHome"] as const) {
+    for (const key of ["sleepAltitudeM", "highestPointM", "hoursOut", "journeysBeforeFlightHome", "hoursToFlightHome"] as const) {
       if (patch[key] !== undefined) day[key] = num(patch[key]) || undefined;
     }
     if (!day.location) return { rejected: "it leaves a day without a place" };

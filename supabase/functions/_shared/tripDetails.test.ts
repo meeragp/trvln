@@ -31,7 +31,7 @@ Deno.test("settleBy past the deadline still takes work that already finished", a
   strictEqual(!r.ok && r.timedOut, true);
 });
 
-Deno.test("completeTripDetails keeps a good answer and appends extra assumptions", () => {
+Deno.test("completeTripDetails keeps a good answer and puts what must be said first", () => {
   const out = completeTripDetails({
     summary: { destination: "Nosara", duration: "7 days", highlights: ["Surf"], assumptions: ["Rental car"] },
     budget: { items: [{ category: "Flights", range: "$500" }], total: "$2,000" },
@@ -39,7 +39,7 @@ Deno.test("completeTripDetails keeps a good answer and appends extra assumptions
     bookingChecklist: [{ item: "Flights", priority: "high" }],
     alternatives: [{ title: "Add Monteverde" }],
   }, FALLBACK, ["Day 4 could not be generated"]);
-  assertEquals((out.summary as Record<string, unknown>).assumptions, ["Rental car", "Day 4 could not be generated"]);
+  assertEquals((out.summary as Record<string, unknown>).assumptions, ["Day 4 could not be generated", "Rental car"]);
   assertEquals((out.budget as Record<string, unknown>).total, "$2,000");
   assertEquals((out.flights as Record<string, unknown>).options, [{ airline: "Avianca" }]);
   assertEquals(out.alternatives, [{ title: "Add Monteverde" }]);
@@ -104,9 +104,10 @@ Deno.test("completeTripDetails drops a planner note the overview copied word for
       bookingChecklist: [],
     },
     FALLBACK,
-    [`  ${note.replace("Riva", "riva")} `, "Day 3 could not be generated"],
+    ["Day 3 could not be generated"],
+    [`  ${note.replace("Riva", "riva")} `],
   );
-  assertEquals((out.summary as Record<string, unknown>).assumptions, [note, "Smoke can close trails.", "Day 3 could not be generated"]);
+  assertEquals((out.summary as Record<string, unknown>).assumptions, ["Day 3 could not be generated", note.replace("Riva", "riva"), "Smoke can close trails."]);
 });
 
 Deno.test("missingFields names what an answer left out or wrote in the wrong shape", () => {
