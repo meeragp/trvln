@@ -1,5 +1,5 @@
 import { deepStrictEqual as assertEquals, ok, strictEqual } from "node:assert/strict";
-import { askedOf, askedProblems, isPlanned, leftOutNotes } from "./askedPlaces.ts";
+import { askedOf, askedProblems, isPlanned, leftOutNotes, withoutLeftOutRepeats } from "./askedPlaces.ts";
 
 const days = [
   { title: "Bus to the dunes", location: "Huacachina", anchors: ["Sunset buggy, Huacachina"] },
@@ -37,4 +37,11 @@ Deno.test("a place the plan says it has is queried, never announced as missing",
   strictEqual(askedProblems(asked, days).length, 1);
   assertEquals(leftOutNotes(asked, days), []);
   assertEquals(askedOf(undefined), []);
+});
+
+Deno.test("the reason a place is out is said once", () => {
+  const asked = askedOf([{ place: "Rainbow Mountain", inTrip: false, leftOut: "Rainbow Mountain is at 5,036 m." }]);
+  const notes = ["Rainbow Mountain (about 5,000 m) is too steep here.", "Day 7: Rainbow Mountain is visible from the road.", "Carry soles."];
+  assertEquals(withoutLeftOutRepeats(notes, asked, days), notes.slice(1));
+  assertEquals(withoutLeftOutRepeats(notes, asked, [{ title: "Rainbow Mountain" }]), notes);
 });

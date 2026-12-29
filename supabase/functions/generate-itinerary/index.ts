@@ -29,7 +29,7 @@ import { applyLiveFares, fareProviderFromEnv, faresForPrompt, fareWindow, type L
 import { activityPlanRule, activityReviewCheck } from "../_shared/activityLevel.ts";
 import { dedupeAnchors, dropOutingParts, reconcileStayNights, type PlanStay } from "../_shared/planChecks.ts";
 import { withoutEmptyParts } from "../_shared/tripNotes.ts";
-import { askedOf, askedProblems, leftOutNotes } from "../_shared/askedPlaces.ts";
+import { askedOf, askedProblems, leftOutNotes, withoutLeftOutRepeats } from "../_shared/askedPlaces.ts";
 import { altitudeNote, applyRouteFix, checkRoute, renumberDays, type RouteDay } from "../_shared/routeChecks.ts";
 import { calendarBlock, commitmentKeeper, pinCommitments, placeCommitments, tripCalendar, tripDayCount } from "../_shared/commitments.ts";
 import { readAnthropicStream } from "../_shared/anthropicStream.ts";
@@ -2218,7 +2218,7 @@ Call the \`emit_trip_plan\` tool. Its input takes these fields — and **there i
 
 **gateways names the airports, for the live fare search.** arrive: the IATA code(s) of the airport(s) the traveler flies into for day 1, as the flight research names them for where day 1 begins. leave: the code(s) they fly home from after the last day — the same as arrive unless the trip ends somewhere else. ${dateFlexibility === "strict" ? "" : "month: the month and year this plan is for (e.g. \"March 2027\"), within any month or season the traveler asked for. "}Example: { "arrive": ["PDL"], "leave": ["PDL"]${dateFlexibility === "strict" ? "" : `, "month": "March 2027"`} }`}
 
-**asked accounts for every place and activity the traveler named.** Go through their notes and list each one. Leaving one out is a last resort: plan what it needs first. When one really cannot be done well on this trip, set inTrip to false and tell them why in leftOut; that sentence is shown to them.
+**asked accounts for every place and activity the traveler named.** Go through their notes and list each one. Leaving one out is a last resort: plan what it needs first. If any day is spare (a second free day somewhere they did not ask for), it goes to a place they did ask for, or to one more night of acclimatising before the hardest day. A long transfer is a reason to stay the night, not to skip the place; when one way of doing it is too rough for them (a dune buggy), go and do the gentle version. When one really cannot be done well on this trip, set inTrip to false and tell them why in leftOut; that sentence is shown to them.
 
 **dayPlan replaces the "days" array for this pass:**
 - One entry per day of the trip. The number of entries IS the trip length — decide it from the duration constraints above.${calendar.length ? `
@@ -2314,7 +2314,7 @@ Look for:
 
 **Fit the route to this place and these travelers, not to a template.** The numbers in the guidelines are where to start, and what this trip is decides: how fit and how used to height they are, the pace they asked for, what the days in between are like, how reliable the weather and the transport are, how many days there are. Two hard days in a row can be the best plan (a trek, a clear spell, fit people already acclimatised, no spare day without losing something they came for) or a poor one (tired legs, a first time at height, an easy day already in the plan that could sit between them). The one thing never traded away is safety: no order may bring a high night or a high climb sooner than a body can take.
 
-The points above are where to look, not a checklist to satisfy: weigh how much each one matters here. If none is a real problem, answer with "verdict": "ok": that is the normal outcome. Never change a route for taste, or for a gain too small for the traveler to notice.
+The points above are where to look, not a checklist to satisfy: weigh how much each one matters here. Think it through before you answer. If none is a real problem, answer with "verdict": "ok": that is the normal outcome. Never change a route for taste, or for a gain too small for the traveler to notice.
 
 Otherwise answer with "verdict": "change" and the smallest change that really fixes it (a whole region moved is fine when that is the fix; patching around a wrong order is not):
 - "order": every current day number once, in the new order, when days move. Days 1 and ${plan.dayPlan?.length ?? 0} stay where they are${fixedDays.length ? `, and so ${fixedDays.length > 1 ? "do days" : "does day"} ${fixedDays.join(", ")}, which hold${fixedDays.length > 1 ? "" : "s"} a fixed event and cannot be changed at all` : ""}. The number of days and the airports the trip starts and ends at cannot change: the flight home leaves on day ${plan.dayPlan?.length ?? 0}, and nothing comes after it.
@@ -2695,7 +2695,13 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
         }
         const parts = settled.map(r => r.ok ? r.value : null);
         const merged = parts.some(Boolean) ? Object.assign({}, ...parts.filter(Boolean)) as Record<string, unknown> : null;
-        const planNotes = planNotesOf(current);
+        const asked = askedOf(current.asked);
+        const finalDays = (current.dayPlan ?? []) as RouteDay[];
+        const planNotes = withoutLeftOutRepeats(planNotesOf(current), asked, finalDays);
+        const written = (merged?.summary ?? null) as { assumptions?: unknown } | null;
+        if (Array.isArray(written?.assumptions)) {
+          written!.assumptions = withoutLeftOutRepeats(written!.assumptions.filter((n): n is string => typeof n === "string"), asked, finalDays);
+        }
         const details = completeTripDetails(
           merged,
           {
@@ -2703,7 +2709,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
             dayCount: dayCountForFallback,
             noFlight: !!noFlight,
           },
-          [...leftOutNotes(askedOf(current.asked), (current.dayPlan ?? []) as RouteDay[]), ...planNotes, ...stayNotes, ...extraNotes],
+          [...leftOutNotes(asked, finalDays), ...planNotes, ...stayNotes, ...extraNotes],
         );
         // The checklist was written before the safety check finished; never
         // send the traveler to book a stay it removed.
