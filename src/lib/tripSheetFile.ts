@@ -6,7 +6,7 @@
 
 import writeExcelFile, { type Feature, type FileContent } from "write-excel-file/browser";
 import { insertElementMarkupAccordingToOrderOfSiblings, sanitizeAttributeValue, sanitizeTextContent } from "write-excel-file/utility";
-import { BOOKED, type SheetTab, type TripWorkbook } from "./tripSheet";
+import { BOOKED, LINK, LINK_MARK, type SheetTab, type TripWorkbook } from "./tripSheet";
 
 /** Lists of answers to pick from, which the library has no option for. */
 const dropdowns = (tabs: SheetTab[]): Feature<FileContent> => ({
@@ -28,6 +28,19 @@ const dropdowns = (tabs: SheetTab[]): Feature<FileContent> => ({
   },
 });
 
+const run = (text: string, color?: string) => text &&
+  `<r><rPr>${color ? "<b/>" : ""}<u val="none"/><sz val="10"/>${color ? `<color rgb="FF${color.slice(1)}"/>` : ""}<rFont val="Arial"/></rPr>` +
+  `<t xml:space="preserve">${sanitizeTextContent(text)}</t></r>`;
+
+/** Plain text with its link mark in the link colour. A file can only link a
+ *  whole cell, so the mark is what says the cell opens something. */
+const markedText = (text: string) => {
+  const at = text.indexOf(LINK_MARK);
+  if (at < 0) return run(text);
+  const end = at + LINK_MARK.length;
+  return run(text.slice(0, at)) + run(text.slice(at, end), LINK) + run(text.slice(end));
+};
+
 /** Links on ordinary cells. The library only links through formulas. */
 const cellLinks = (tabs: SheetTab[]): Feature<FileContent> => ({
   files: {
@@ -37,8 +50,14 @@ const cellLinks = (tabs: SheetTab[]): Feature<FileContent> => ({
           const links = tabs[sheetIndex]?.links ?? [];
           if (!links.length) return xml;
           const markup = links.map(({ cell }, i) => `<hyperlink ref="${cell}" r:id="rId-link-${i + 1}"/>`).join("");
+          let marked = xml;
+          for (const { cell, text } of links) {
+            marked = marked.replace(new RegExp(`<c r="${cell}"([^>]*?) t="s"([^>]*)><v>\\d+</v></c>`),
+              (_whole, before: string, after: string) =>
+                `<c r="${cell}"${before} t="inlineStr"${after}><is>${markedText(text)}</is></c>`);
+          }
           return insertElementMarkupAccordingToOrderOfSiblings(
-            xml, "xl/worksheets/sheet{id}.xml", "worksheet", `<hyperlinks>${markup}</hyperlinks>`,
+            marked, "xl/worksheets/sheet{id}.xml", "worksheet", `<hyperlinks>${markup}</hyperlinks>`,
           );
         },
       },

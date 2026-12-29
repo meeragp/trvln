@@ -1,6 +1,6 @@
 import { DEFAULT_ACTIVITY_LEVEL } from "@/lib/activityLevel";
 import { useState, useCallback, useEffect, useMemo, useRef, type CSSProperties } from "react";
-import { ChevronLeft, Plus, Bookmark, BookmarkCheck, Loader2 as BookmarkLoader, RefreshCw, Share2, Users } from "lucide-react";
+import { ChevronLeft, Plus, Bookmark, BookmarkCheck, Loader2 as BookmarkLoader, RefreshCw, Share2, Sheet, Users } from "lucide-react";
 import { TripInputForm, TripPreferences } from "@/components/TripInputForm";
 import { currentAirportValue, isKnownAirport } from "@/components/AirportSelector";
 import type { MediaSource } from "@/components/MediaDropZone";
@@ -18,6 +18,7 @@ import { UserMenu } from "@/components/UserMenu";
 import { HomeLink } from "@/components/HomeLink";
 import { SavedTripsList } from "@/components/SavedTripsList";
 import { ShareDialog, type ShareScope } from "@/components/ShareDialog";
+import { ExportDialog } from "@/components/ExportDialog";
 import { shareableVariants } from "@/lib/share";
 import { recordTripRow, saveTripRow, setTripSaved, syncTripRow } from "@/lib/tripRows";
 import { crewFeedback, feedbackUrlFor, shareTheme, shareWholeTrip, unshareTheme, unshareWholeTrip } from "@/lib/groupFeedback";
@@ -1687,6 +1688,7 @@ const Index = () => {
   // 404, which just means no button.
   const [crew, setCrew] = useState<{ tripId: string; variantId: string; weighedIn: number; joined: number } | null>(null);
   const [showCrew, setShowCrew] = useState(false);
+  const [showExport, setShowExport] = useState(false);
   const crewVariantId = shareCandidate?.id;
   useEffect(() => {
     const tripId = tripRowId;
@@ -2323,6 +2325,18 @@ const Index = () => {
           <Bookmark className="w-4 h-4" />
         )}
       </button>
+      {/* A sheet holds one plan, so it waits until one is open. */}
+      {!(comparing && itineraries.length > 1) && (
+        <button
+          onClick={() => setShowExport(true)}
+          disabled={!themeReady}
+          aria-label="Export to a spreadsheet"
+          title="Export to a spreadsheet"
+          className="flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground hover:text-foreground transition-colors disabled:opacity-40"
+        >
+          <Sheet className="w-4 h-4" />
+        </button>
+      )}
       <button
         onClick={handleShareTrip}
         disabled={isSaving || !canShare}
@@ -2556,6 +2570,16 @@ const Index = () => {
             : !!shareCandidate?.structuredData?.access}
           onStopSharing={handleStopSharing}
         />
+        {shareCandidate?.structuredData && (
+          <ExportDialog
+            open={showExport}
+            onOpenChange={setShowExport}
+            data={shareCandidate.structuredData}
+            preferences={preferences}
+            themeName={shareCandidate.name}
+            hasLockedContent={!!shareCandidate.structuredData.access}
+          />
+        )}
         <UnlockDialog
           open={showUnlockDialog}
           onOpenChange={setShowUnlockDialog}

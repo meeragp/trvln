@@ -48,7 +48,7 @@ export interface SheetTab {
   dropdowns?: Dropdown[];
   /** Cells that open a web page, by address ("B7"). Links on ordinary text,
    *  not formulas, so the cell can still be typed over or dragged. */
-  links?: { cell: string; url: string }[];
+  links?: { cell: string; url: string; text: string }[];
   /** Rows whose first cell says "Booked" turn green, 1-based. */
   bookedRows?: { from: number; to: number; columns: number };
 }
@@ -68,7 +68,10 @@ const INK = "#2A2420";
 const MUTED = "#75695F";
 const PAPER = "#FBF6EE";
 const RULE = "#DDD3C5";
-const LINK = "#0E7490";
+export const LINK = "#0E7490";
+/** Follows the name of a stop that opens a page. The name itself stays plain:
+ *  a grid of underlined blue is hard to read. */
+export const LINK_MARK = " ↗";
 const MEAL = "#FDF1D6";
 /** One per place the trip sleeps, so the grid shows at a glance where you are. */
 const PLACE_TINTS = ["#D5E9EC", "#F8DFC4", "#DDE8D3", "#E8DDEC", "#F6E3A9", "#DCE3EF"];
@@ -274,8 +277,7 @@ function scheduleTab(data: ItineraryData, trip: Trip): SheetTab {
 
   const urls = new Map<unknown, string>();
   const stopCell = (stop: Stop | undefined, style: Style = body): CellObject => {
-    const cell = text(stop && lines(stop.name, details(stop.duration, stop.cost)),
-      stop?.url ? { ...style, textColor: LINK, textDecoration: { underline: true } } : style);
+    const cell = text(stop && lines(stop.url ? `${stop.name}${LINK_MARK}` : stop.name, details(stop.duration, stop.cost)), style);
     if (stop?.url) urls.set(cell, stop.url);
     return cell;
   };
@@ -347,7 +349,7 @@ function scheduleTab(data: ItineraryData, trip: Trip): SheetTab {
     frozenColumns: 1,
     links: rows.flatMap((row, r) => row.flatMap((cell, c) => {
       const url = urls.get(cell);
-      return url ? [{ cell: `${columnLetter(c)}${r + 1}`, url }] : [];
+      return url ? [{ cell: `${columnLetter(c)}${r + 1}`, url, text: String((cell as CellObject).value) }] : [];
     })),
   };
 }

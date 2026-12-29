@@ -64,6 +64,9 @@ describe("trip workbook", () => {
     const files = unzipSync(await bytes(blob));
     const read = (path: string) => strFromU8(files[path]);
     expect(read("xl/worksheets/sheet1.xml")).toContain("<hyperlinks>");
+    // The mark is its own coloured piece of text; the name before it is plain.
+    expect(read("xl/worksheets/sheet1.xml").match(/t="inlineStr"/g)).toHaveLength(build().tabs[0].links!.length);
+    expect(read("xl/worksheets/sheet1.xml")).toMatch(/FF0E7490"\/><rFont val="Arial"\/><\/rPr><t xml:space="preserve"> ↗<\/t>/);
     expect(read("xl/worksheets/_rels/sheet1.xml.rels")).toContain("api=1&amp;query=");
     expect(read("xl/worksheets/sheet3.xml")).toContain("To book,Booked,Skip");
   });
