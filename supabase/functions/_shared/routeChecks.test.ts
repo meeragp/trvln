@@ -151,7 +151,7 @@ Deno.test("a fix that drops the high day instead of preparing for it is turned d
 
 Deno.test("a lesser day turned into an acclimatising one is taken, and the high day kept", () => {
   const fixed = applied(applyRouteFix(eager(), eagerStays(), {
-    tripLogic: "Builds up to Rainbow Mountain.",
+    routeSummary: "Builds up to Rainbow Mountain.",
     order: [1, 4, 5, 2, 3, 6],
     days: [
       { dayNumber: 4, title: "Slow day above Cusco", anchors: ["Sacsayhuamán walk"] },
@@ -159,7 +159,7 @@ Deno.test("a lesser day turned into an acclimatising one is taken, and the high 
     ],
   }));
   assertEquals(checkRoute(fixed.days), []);
-  strictEqual(fixed.tripLogic, "Builds up to Rainbow Mountain.");
+  strictEqual(fixed.routeSummary, "Builds up to Rainbow Mountain.");
 });
 
 Deno.test("what a high day's writer is told keeps it in the trip", () => {

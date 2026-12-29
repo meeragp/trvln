@@ -152,7 +152,7 @@ export interface RouteFix {
   /** Today's day numbers in their new order. */
   order?: unknown;
   /** What decides the order, for the days' writers. */
-  tripLogic?: unknown;
+  routeSummary?: unknown;
   /** Days whose content changes, keyed by their NEW dayNumber. */
   days?: unknown;
 }
@@ -164,7 +164,7 @@ export interface FixedRoute {
   order: number[];
   /** New day numbers whose content was rewritten. */
   patched: Set<number>;
-  tripLogic?: string;
+  routeSummary?: string;
 }
 
 const PATCH_TEXT = ["title", "location", "area", "transitNote"] as const;
@@ -265,7 +265,7 @@ export function applyRouteFix(
   if (after > before) return { rejected: `it leaves worse problems than it found (${before} to ${after})` };
 
   return { days: out, stays: staysFromNights(outNights), order, patched,
-    ...(typeof fix.tripLogic === "string" && fix.tripLogic.trim() ? { tripLogic: fix.tripLogic.trim() } : {}) };
+    ...(typeof fix.routeSummary === "string" && fix.routeSummary.trim() ? { routeSummary: fix.routeSummary.trim() } : {}) };
 }
 
 /** Notes and findings written about the old order, renumbered for the new
