@@ -26,14 +26,14 @@ const STOPWORDS = new Set([
 
 // An anchor reads "Name, where it sits" — compare the name, not the location
 // word, or two different things in the same town would look alike.
-const anchorTokens = (anchor: string) =>
+export const anchorTokens = (anchor: string) =>
   new Set(
     anchor.split(",")[0].toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")
       .replace(/[^a-z0-9\s]/g, " ").split(/\s+/)
       .filter(w => w.length > 2 && !STOPWORDS.has(w)),
   );
 
-const sameActivity = (a: Set<string>, b: Set<string>) => {
+export const sameActivity = (a: Set<string>, b: Set<string>) => {
   if (a.size === 0 || b.size === 0) return false;
   let shared = 0;
   for (const t of a) if (b.has(t)) shared++;
@@ -95,9 +95,9 @@ export function dropOutingParts(days: unknown): unknown[] {
   return days;
 }
 
-const placeKey = (s: unknown) =>
+export const placeKey = (s: unknown) =>
   String(s ?? "").split(",")[0].toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
-const samePlace = (a: string, b: string) => !!a && !!b && (a === b || a.includes(b) || b.includes(a));
+export const samePlace = (a: string, b: string) => !!a && !!b && (a === b || a.includes(b) || b.includes(a));
 
 const DEPARTURE = /\b(depart|departs|departure|fly home|flight home|head home|homeward)\b/i;
 
@@ -158,4 +158,19 @@ export function reconcileStayNights(days: PlanDay[], stays: PlanStay[]): PlanSta
     };
   });
   return rebuilt;
+}
+
+/** The stays for a trip given night by night: consecutive nights in one place
+ *  become one base, keeping its area and any fixed stay. A null night (the
+ *  last day goes home) is skipped. */
+export function staysFromNights(nights: (PlanStay | null)[]): PlanStay[] {
+  const out: PlanStay[] = [];
+  for (const night of nights) {
+    if (!night) continue;
+    const last = out[out.length - 1];
+    if (last && samePlace(placeKey(last.location), placeKey(night.location)) && last.fixedStay === night.fixedStay) {
+      last.nights = (last.nights ?? 0) + 1;
+    } else out.push({ ...night, nights: 1 });
+  }
+  return out;
 }

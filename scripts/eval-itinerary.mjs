@@ -7,6 +7,7 @@
 //   C3  within-day proximity (stops scattered beyond the day's area)
 //   C4  flat descriptions (generic labels, no why-this-why-now)
 //   C5  planning talk (copy about how the plan was made, not about the trip)
+//   C6  a trip that cannot be done as ordered (altitude, hours; --judge only)
 //
 // Structural checks run offline on the itinerary JSON alone. C3 and the softer
 // halves of C2/C4 need judgment, so `--judge` adds an LLM pass when
@@ -111,7 +112,11 @@ const activitiesOf = day =>
       // Returned to a location after having left it. The final day returning to
       // the first location (gateway city, for departure) is legitimate.
       const isFinalReturn = i === locs.length - 1 && loc === locs[0];
-      if (!isFinalReturn) revisits.push(`day ${days[i].dayNumber} returns to "${days[i].location}"`);
+      // So is passing back through a hub on the way to somewhere new (Lima
+      // between the coast and the Andes): the next place is one not seen yet.
+      const next = locs.slice(i).find(l => l !== loc);
+      const isHub = next !== undefined && !seen.has(next);
+      if (!isFinalReturn && !isHub) revisits.push(`day ${days[i].dayNumber} returns to "${days[i].location}"`);
     }
     seen.set(loc, i);
   });
@@ -220,23 +225,25 @@ async function judge() {
     day: d.dayNumber,
     title: d.title,
     location: d.location,
+    transitNote: d.transitNote,
     periods: (d.periods ?? []).map(p => ({
       label: p.label,
       activities: (p.activities ?? []).map(a => ({ name: a.name, description: a.description })),
       dining: (p.dining ?? []).map(x => x.name),
     })),
   }));
-  const prompt = `You are auditing a travel itinerary against four quality criteria. Judge harshly, the way a local would.
+  const prompt = `You are auditing a travel itinerary against five quality criteria. Judge harshly, the way a local would.
 
 C1 Repetition: do any two days feel like variations of each other, in content or rhythm?
-C2 Continuity: do consecutive days relate geographically, or does the trip ping-pong between areas?
+C2 Continuity: do consecutive days relate geographically, or does the trip ping-pong between areas? Going back through a hub city because the way to the next region runs through it is right, not a fault.
 C3 Proximity: within each day, are the activities and the assigned restaurants plausibly near each other and ordered without backtracking? Name any day whose stops are scattered.
 C4 Excitement and clarity: do descriptions say plainly WHAT each activity is — could a reader who has never heard of the sport, operator, or abbreviation follow it, the way an old-school travel agent would prescribe it? — and why each pick is right for this trip at that hour, rather than generic labels that would survive being moved to another city?
+C6 Feasibility: can this traveler really do it, in this order? Altitude (the first high night low enough, days above 4,000 m only after two nights at altitude and near 5,000 m after three, the highest outing late), days whose travel and outings fit their hours, and things that only run at certain hours, on certain days or in certain seasons. Is there a clearly better order of the regions, and does the last day depend on a boat or small plane before a long flight home? Conditions should be prepared for, not avoided: leaving out a highlight because it is high or hard, when acclimatising or reordering would make it work, is a failure too. Is the traveler told what they would not know to ask? Name the day.
 
 The itinerary:
 ${JSON.stringify(compact)}
 
-Respond with ONLY JSON: {"scores": {"C1": 1-5, "C2": 1-5, "C3": 1-5, "C4": 1-5}, "failures": ["specific problem naming the day", ...]}. 5 = a knowledgeable local planned it; 3 = acceptable; 1 = clearly generated. An empty failures array is a normal outcome.`;
+Respond with ONLY JSON: {"scores": {"C1": 1-5, "C2": 1-5, "C3": 1-5, "C4": 1-5, "C6": 1-5}, "failures": ["specific problem naming the day", ...]}. 5 = a knowledgeable local planned it; 3 = acceptable; 1 = clearly generated. An empty failures array is a normal outcome.`;
 
   const res = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
@@ -265,7 +272,7 @@ Respond with ONLY JSON: {"scores": {"C1": 1-5, "C2": 1-5, "C3": 1-5, "C4": 1-5},
   try {
     const parsed = JSON.parse(raw);
     const scores = parsed.scores ?? {};
-    for (const c of ["C1", "C2", "C3", "C4"]) {
+    for (const c of ["C1", "C2", "C3", "C4", "C6"]) {
       const s = Number(scores[c]);
       report(`${c} (judge)`, s >= 3 ? "PASS" : "FAIL", `score ${s}/5`);
     }

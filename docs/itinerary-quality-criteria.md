@@ -1,6 +1,6 @@
 # Itinerary quality criteria
 
-Five failure modes, reported from real generated itineraries, that every change to
+Six failure modes, reported from real generated itineraries, that every change to
 `supabase/functions/generate-itinerary` must be checked against. They are encoded as
 automated checks in `scripts/eval-itinerary.mjs` — run it on a generated itinerary JSON
 before and after any prompt or pipeline change.
@@ -23,7 +23,9 @@ Consecutive days should relate geographically: a trip that covers area A on day 
 jumps to C on day 2, and returns to A on day 3 wastes travel time and reads as unplanned.
 Day-to-day sequencing is decided in the skeleton's day roster; each day clusters around
 a named area and consecutive days should be adjacent or on a sensible route. A return to
-the gateway city for departure on the final day is legitimate and not a violation.
+the gateway city for departure on the final day is legitimate and not a violation. So is
+going back through a hub once because the way to the next region runs through it (Lima
+between the coast and the Andes).
 
 ## C3 — Within-day proximity
 
@@ -55,13 +57,41 @@ listed once, in `supabase/functions/_shared/planningTalk.ts`, with the rule ever
 copy-writing prompt includes (generation, edits, single-item swaps, organizer
 revisions). The day view also trims such phrases out of trips saved before the rule.
 
+## C6 — A trip that can really be done
+
+trvln should know what the traveler does not. Someone who saves a video of Rainbow
+Mountain has no idea it is at 5,000 m, or that a few lower nights first decide whether it
+is a good day or a sick one. The order of the days has to respect:
+
+- **Altitude**: the first high night low enough, sleeping altitude raised slowly, days
+  above 4,000 m after two nights at altitude and near 5,000 m after three.
+- **Hours**: travel plus outings fit the day, and very long days do not run together.
+- **The way home**: no lodge boat or single daily flight that has to work before a long
+  flight home. A remote region goes earlier, or the last night is in the gateway.
+- **The order of the regions**: at least two different orders compared (`routeOptions`)
+  before days are filled, not the first one that works.
+- **When things run**: morning-only boats, weekday closures, seasonal roads.
+
+These are conditions to prepare for, not reasons to leave something out. The answer to
+altitude is to acclimatise: a trip that drops Rainbow Mountain because it is high fails C6
+just as one that climbs it on day 2 does. The planner first states what the trip builds up
+to and which facts decide its order (`tripLogic`), then fills the days, rather than
+slotting stops where they fit. A route fix that takes a high day out is turned down.
+
+The planner records `sleepAltitudeM`, `highestPointM` and `hoursOut` on each day.
+`supabase/functions/_shared/routeChecks.ts` measures altitude, hours and the way
+home (`journeysBeforeFlightHome`); the route pass (`emit_route_fix`) can move days or whole
+regions and covers the rest, and its answer is
+used only when the measurements get no worse. What cannot be fixed reaches the day's
+writer, and a trip that goes high always carries a note saying how high.
+
 ## Running the checks
 
 ```sh
 # Structural checks only (no network, no keys):
 node scripts/eval-itinerary.mjs path/to/itinerary.json
 
-# Add an LLM judge pass for C2/C3/C4 nuance (needs ANTHROPIC_API_KEY):
+# Add an LLM judge pass for C2/C3/C4 nuance and C6 (needs ANTHROPIC_API_KEY):
 ANTHROPIC_API_KEY=... node scripts/eval-itinerary.mjs path/to/itinerary.json --judge
 ```
 
