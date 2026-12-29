@@ -12,8 +12,8 @@ import type { DayPicture, ItineraryData, ItineraryDay, PlacePhoto, TravelMode, T
 
 const MAX_MOMENTS = 5;
 
-// Raised when the server picks photos better, so pictures made the old way are
-// looked up again. 2: a search limited to attractions no longer takes the top
+// Raised when the server picks photos better; new pictures are marked with it.
+// Older ones are kept while they are at least OLDEST_KEPT_VERSION. 2: a search limited to attractions no longer takes the top
 // attraction whatever its name, and moments and days at one place get
 // different photos of it. 3: that search again finds a sight Google names in
 // another language ("Valley of the Moon"), once the first search showed the
@@ -23,10 +23,18 @@ const MAX_MOMENTS = 5;
 // somewhere else.
 export const PICTURES_VERSION = 5;
 
-// Pictures made the current way, or nothing.
+// The oldest pictures still shown. Raising this looks up every older trip again
+// as it is opened, each of its options a paid lookup (about $0.45), so raise it
+// only when old pictures can't be used or are bad enough to pay for. Before 4,
+// moments did not say which day they are on.
+export const OLDEST_KEPT_VERSION = 4;
+
+// Pictures that can still be shown, or nothing.
 const currentPictures = (data: ItineraryData | undefined): TripPictures | undefined =>
-  data?.pictures?.version === PICTURES_VERSION ? data.pictures : undefined;
+  (data?.pictures?.version ?? 0) >= OLDEST_KEPT_VERSION ? data!.pictures : undefined;
 const MAX_STOPS = 10;
+// The most days one lookup takes. Later days show without a photo.
+const MAX_DAYS = 30;
 
 export type PicturesRequest = {
   destination: string;
@@ -45,7 +53,7 @@ const highlightsOf = (data: ItineraryData) => (data.summary?.highlights ?? []).s
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 // A day the generator could not write has nothing to picture.
-const picturable = (data: ItineraryData) => (data.days ?? []).filter(d => !d.generationFailed && d.title);
+const picturable = (data: ItineraryData) => (data.days ?? []).filter(d => !d.generationFailed && d.title).slice(0, MAX_DAYS);
 
 /** The trip's moments, if they were made for its current highlights. */
 export function momentsFor(data: ItineraryData | undefined): TripMoment[] | null {
@@ -118,7 +126,7 @@ const middle = (points: { lat: number; lng: number }[]) =>
 
 export function buildPicturesRequest(data: ItineraryData): PicturesRequest {
   const points: { lat: number; lng: number }[] = [];
-  const days = picturable(data).slice(0, 30).map(d => {
+  const days = picturable(data).map(d => {
     const stops: string[] = [];
     const meals: string[] = [];
     const dayPoints: { lat: number; lng: number }[] = [];
@@ -156,10 +164,12 @@ export function buildPicturesRequest(data: ItineraryData): PicturesRequest {
 /** The trip with the looked-up pictures attached, marked with what they were
  *  made for. */
 export function applyTripPictures(data: ItineraryData, request: PicturesRequest, found: PicturesResponse): ItineraryData {
-  const titleOf = new Map(request.days.map(d => [d.dayNumber, d.title]));
+  // Marked with the trip's own words: the request's are cut to length, and a
+  // cut one would never match, so the trip would be looked up on every visit.
+  const titleOf = new Map(picturable(data).map(d => [d.dayNumber, d.title]));
   const pictures: TripPictures = {
     version: PICTURES_VERSION,
-    forHighlights: request.highlights,
+    forHighlights: highlightsOf(data),
     moments: found.moments,
     days: found.days.flatMap(d => {
       const title = titleOf.get(d.dayNumber);
@@ -169,7 +179,7 @@ export function applyTripPictures(data: ItineraryData, request: PicturesRequest,
   // Days the answer left out still count as looked up, so they are not asked
   // about again on every visit; they show without a photo.
   for (const d of request.days) {
-    if (!pictures.days.some(p => p.dayNumber === d.dayNumber)) pictures.days.push({ dayNumber: d.dayNumber, for: d.title });
+    if (!pictures.days.some(p => p.dayNumber === d.dayNumber)) pictures.days.push({ dayNumber: d.dayNumber, for: titleOf.get(d.dayNumber) ?? d.title });
   }
   return { ...data, pictures };
 }
