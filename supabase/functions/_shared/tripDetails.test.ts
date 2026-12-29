@@ -1,5 +1,5 @@
 import { deepStrictEqual as assertEquals, strictEqual } from "node:assert/strict";
-import { completeTripDetails, settleBy } from "./tripDetails.ts";
+import { completeTripDetails, missingFields, settleBy } from "./tripDetails.ts";
 
 const FALLBACK = { destination: "Nosara, Costa Rica", dayCount: 7, noFlight: false };
 
@@ -107,4 +107,13 @@ Deno.test("completeTripDetails drops a planner note the overview copied word for
     [`  ${note.replace("Riva", "riva")} `, "Day 3 could not be generated"],
   );
   assertEquals((out.summary as Record<string, unknown>).assumptions, [note, "Smoke can close trails.", "Day 3 could not be generated"]);
+});
+
+Deno.test("missingFields names what an answer left out or wrote in the wrong shape", () => {
+  const all = ["summary", "flights", "alternatives"];
+  assertEquals(missingFields({ summary: { destination: "Peru" }, flights: { options: [] }, alternatives: [] }, all), []);
+  assertEquals(missingFields({ summary: { destination: "Lisbon" } }, all), ["flights", "alternatives"]);
+  assertEquals(missingFields({}, all), all);
+  assertEquals(missingFields({ summary: {}, flights: "TAP", alternatives: null }, all), all);
+  assertEquals(missingFields(null, ["bookingChecklist"]), ["bookingChecklist"]);
 });

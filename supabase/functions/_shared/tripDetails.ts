@@ -57,6 +57,17 @@ const uniqueNotes = (list: string[]): string[] => {
   });
 };
 
+/** Of `fields`, the ones an answer left out or wrote in a shape the page
+ *  cannot use. A details call sometimes answers with only part of what it was
+ *  asked for, and the traveler was then told their flights could not be
+ *  prepared in time. */
+export function missingFields(answer: Obj | null, fields: string[]): string[] {
+  return fields.filter(f => {
+    const v = answer?.[f];
+    return f === "bookingChecklist" || f === "alternatives" ? !Array.isArray(v) : !isObj(v) || Object.keys(v).length === 0;
+  });
+}
+
 export interface TripDetailsFallback {
   destination: string;
   dayCount: number;
