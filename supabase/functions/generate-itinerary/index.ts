@@ -24,7 +24,7 @@ import {
 import { geocodeDays, knownPlaceCoords } from "../_shared/geocode.ts";
 import { checkStaySafety, describeChanges } from "../_shared/staySafety.ts";
 import { handleCreateCheckoutSession, handleConfirmCheckout, handleStripeWebhook } from "../_shared/stripeHttp.ts";
-import { completeTripDetails, settleBy } from "../_shared/tripDetails.ts";
+import { completeTripDetails, missingFields, settleBy } from "../_shared/tripDetails.ts";
 import { applyLiveFares, fareProviderFromEnv, faresForPrompt, fareWindow, type LiveFares, liveFares } from "../_shared/flightFares.ts";
 import { activityPlanRule, activityReviewCheck } from "../_shared/activityLevel.ts";
 import { dedupeAnchors, dropOutingParts, reconcileStayNights, type PlanStay } from "../_shared/planChecks.ts";
@@ -2250,6 +2250,16 @@ Put all of this in the \`emit_trip_plan\` tool call. Do not write the itinerary 
     // and output is written serially — three thirds run in parallel.
     type DetailsPart = "overview" | "costs" | "bookings";
     const DETAILS_PARTS: DetailsPart[] = ["overview", "costs", "bookings"];
+    // What each call has to come back with; anything else missing (the extra
+    // ideas) is not worth asking twice for on its own.
+    const DETAILS_NEEDED: Record<DetailsPart, string[]> = {
+      overview: ["summary", ...(noFlight ? [] : ["flights"])], costs: ["budget"], bookings: ["bookingChecklist"],
+    };
+    // The fields each call owns. The answers are merged, so a stray empty
+    // "flights" from the budget call must not replace the real one.
+    const DETAILS_OWN: Record<DetailsPart, string[]> = {
+      overview: ["summary", "alternatives", "flights"], costs: ["budget"], bookings: ["bookingChecklist"],
+    };
     const detailsFields = (part: DetailsPart, plan: { dayCount: number; notes: string[] }) => {
       const nights = "for the nights the roster spends in each place";
       if (part === "overview") return `- **summary** — duration is ${plan.dayCount} day${plan.dayCount === 1 ? "" : "s"}. highlights are the trip's top experiences, each one an anchor (or a fixed event) that the roster above puts on a day, named as the roster names it — never a place or activity that no day in the roster includes, however well it suits the destination. weather is what to expect on the trip's dates, from the seasonal research, following the summary.weather rule. assumptions holds the constraints the traveler must accept from the research (conditions, access, conflicts the research reported), following the summary.assumptions rules; reservations and permits go in the booking checklist, which another call writes. If this destination calls for special vaccines or malaria tablets, a visa or entry form, or has a government warning about a place on this route, that is one of the entries, in one sentence; otherwise say nothing about health or entry at all.${plan.notes.length ? ` These planner's notes are already added to assumptions, so do not restate them in any wording: ${JSON.stringify(plan.notes)}.` : ""} Leave totalBudget out: it is filled in from the budget.
@@ -2642,7 +2652,7 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
           const label = `trip_details_${part}`;
           // Started on a route that has since changed: nothing reads this.
           if (current !== activePlan) return null;
-          return callAnthropicJson({
+          const write = (only: string[] = []) => callAnthropicJson({
             apiKey: ANTHROPIC_API_KEY,
             system: systemBlocks,
             // The inspiration images shape the summary's vibe and highlights,
@@ -2650,18 +2660,36 @@ Put this in the \`emit_stays\` tool call. Do not write it out as text.`;
             userContent: [
               ...researchBlocks,
               ...(part === "overview" ? mediaBlocks : []),
-              { type: "text", text: buildDetailsInstruction({ ...plan, accommodation }, part) + (faresBlock ? `\n\n${faresBlock}` : "") },
+              { type: "text", text: buildDetailsInstruction({ ...plan, accommodation }, part) + (faresBlock ? `\n\n${faresBlock}` : "") +
+                (only.length ? `\n\nThe other fields are already written. This time write only: ${only.join(", ")}.` : "") },
             ],
             toolName: TRIP_DETAILS_TOOL.name,
             maxTokens: 4000,
             label,
           }).then(result => {
-            timings[label] = Date.now() - start;
             detailsTokens += result.outputTokens;
             costs.addAnthropic(label, result.model, result.usage);
+            return result;
+          });
+          return write().then(async result => {
+            let data = result.data as Record<string, unknown>;
+            const needed = missingFields(data, DETAILS_NEEDED[part]);
+            if (needed.length) {
+              const only = [...needed, ...(part === "overview" ? missingFields(data, ["alternatives"]) : [])];
+              console.warn(`[split] ${label} left out ${only.join(", ")} (stop=${result.stopReason}, ${result.outputTokens} tokens, wrote: ${Object.keys(data).join(", ") || "nothing"})`);
+              void beacon(`${label}_incomplete`);
+              // What came back first still ships if the second ask is late.
+              const again = await settleBy(write(only), Math.min(Date.now() + 25_000, t0 + FINISH_BY_MS - 1_000));
+              if (again.ok) {
+                const extra = again.value.data as Record<string, unknown>;
+                const still = new Set(missingFields(extra, only));
+                data = { ...data, ...Object.fromEntries(only.filter(f => !still.has(f)).map(f => [f, extra[f]])) };
+              } else console.error(`[split] ${label} second ask ${again.timedOut ? "not back in time" : `failed: ${String(again.error)}`}`);
+            }
+            timings[label] = Date.now() - start;
             console.log(`[timing] ${label}: ${timings[label]}ms`);
             void beacon(label);
-            return result.data as Record<string, unknown>;
+            return Object.fromEntries(Object.entries(data).filter(([k]) => DETAILS_OWN[part].includes(k)));
           }, err => {
             console.error(`[split] ${label} failed — shipping a stand-in:`, err);
             void beacon(`${label}_failed`);
