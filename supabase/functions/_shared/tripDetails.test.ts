@@ -1,5 +1,5 @@
 import { deepStrictEqual as assertEquals, strictEqual } from "node:assert/strict";
-import { completeTripDetails, missingFields, settleBy } from "./tripDetails.ts";
+import { completeTripDetails, missingFields, settleBy, settleWithBackup } from "./tripDetails.ts";
 
 const FALLBACK = { destination: "Nosara, Costa Rica", dayCount: 7, noFlight: false };
 
@@ -29,6 +29,41 @@ Deno.test("settleBy past the deadline still takes work that already finished", a
   assertEquals(await settleBy(done, Date.now() - 1), { ok: true, value: "ready" });
   const r = await settleBy(new Promise(() => {}), Date.now() - 1);
   strictEqual(!r.ok && r.timedOut, true);
+});
+
+const after = <T>(ms: number, value: T) => new Promise<T>(r => setTimeout(() => r(value), ms));
+
+Deno.test("settleWithBackup never starts the backup when the main call is quick", async () => {
+  let started = false;
+  const now = Date.now();
+  const r = await settleWithBackup(after(5, "main"), () => { started = true; return after(5, "backup"); }, now + 200, now + 400);
+  assertEquals(r, { ok: true, value: "main", usedBackup: false });
+  strictEqual(started, false);
+});
+
+Deno.test("settleWithBackup prefers the main answer even when the backup is back first", async () => {
+  const now = Date.now();
+  const r = await settleWithBackup(after(120, "main"), () => after(5, "backup"), now + 20, now + 1000);
+  assertEquals(r, { ok: true, value: "main", usedBackup: false });
+});
+
+Deno.test("settleWithBackup uses the backup when the main call overruns or fails", async () => {
+  const slow = after(400, "main");
+  let now = Date.now();
+  assertEquals(await settleWithBackup(slow, () => after(5, "backup"), now + 20, now + 100), { ok: true, value: "backup", usedBackup: true });
+  strictEqual(Date.now() - now < 300, true);
+  await slow;
+  now = Date.now();
+  const failed = await settleWithBackup(Promise.reject(new Error("boom")), () => after(5, "backup"), now + 200, now + 400);
+  assertEquals(failed, { ok: true, value: "backup", usedBackup: true });
+});
+
+Deno.test("settleWithBackup reports the main call's failure when both are lost", async () => {
+  const slow = after(200, "main");
+  const now = Date.now();
+  const r = await settleWithBackup(slow, () => Promise.reject(new Error("boom")), now + 10, now + 60);
+  assertEquals(r, { ok: false, timedOut: true, usedBackup: false });
+  await slow;
 });
 
 Deno.test("completeTripDetails keeps a good answer and puts what must be said first", () => {

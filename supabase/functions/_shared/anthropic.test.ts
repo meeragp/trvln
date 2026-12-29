@@ -47,7 +47,8 @@ Deno.test("Sonnet 5.5 never forces a tool or sends disabled thinking or sampling
   assertEquals((p.writeFields.output_config as { effort: string }).effort, "high");
   assertEquals(p.editFields.thinking, { type: "adaptive" });
   assertEquals(p.judgeFields.thinking, { type: "adaptive" });
-  for (const f of [p.writeFields, p.judgeFields, p.editFields]) {
+  assertEquals(p.quickJudgeFields.thinking, { type: "adaptive" });
+  for (const f of [p.writeFields, p.judgeFields, p.quickJudgeFields, p.editFields]) {
     for (const k of ["temperature", "top_p", "top_k"]) assertEquals(k in f, false);
   }
   assertEquals(p.headers["anthropic-beta"], "server-side-fallback-2026-07-01");

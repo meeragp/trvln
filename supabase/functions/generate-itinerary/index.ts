@@ -24,7 +24,7 @@ import {
 import { geocodeDays, knownPlaceCoords } from "../_shared/geocode.ts";
 import { checkStaySafety, describeChanges } from "../_shared/staySafety.ts";
 import { handleCreateCheckoutSession, handleConfirmCheckout, handleStripeWebhook } from "../_shared/stripeHttp.ts";
-import { completeTripDetails, missingFields, settleBy } from "../_shared/tripDetails.ts";
+import { completeTripDetails, missingFields, settleBy, settleWithBackup } from "../_shared/tripDetails.ts";
 import { applyLiveFares, fareProviderFromEnv, faresForPrompt, fareWindow, type LiveFares, liveFares } from "../_shared/flightFares.ts";
 import { activityPlanRule, activityReviewCheck } from "../_shared/activityLevel.ts";
 import { dedupeAnchors, dropOutingParts, reconcileStayNights, type PlanStay } from "../_shared/planChecks.ts";
@@ -805,7 +805,16 @@ const REVIEW_BUDGET_CUTOFF_MS = 108_000;
 // at 77s, then hotels, days and all the details done 17s later.
 const ROUTE_START_CUTOFF_MS = 105_000;
 const ROUTE_ANSWER_BY_MS = 115_000;
-const ROUTE_MAX_WAIT_MS = 25_000;
+// The hardest plan replayed took 21 to 34s to think through (Dec 2026), and its
+// answers were the ones worth having: a missing place put back, the highest
+// day moved later. ROUTE_ANSWER_BY_MS is what protects the days; everything
+// after the route took 11 to 22s in 16 live runs.
+const ROUTE_MAX_WAIT_MS = 35_000;
+// How long the route pass thinks depends on the route, so a hard one can run
+// out of time and leave nothing. When it is still going this long before its
+// deadline, a quick check starts beside it (2 to 10s in 12 replays of live
+// Peru, Japan and Tanzania plans, Dec 2026), so there is an answer either way.
+const ROUTE_BACKUP_MS = 12_000;
 // Map pin lookups run as each day slice lands, which on a normal request is
 // past 135s (production logs: every slice of every trip): the days are
 // written last and in parallel, so they all land late. A budget counted back from the start of the request (the first
@@ -858,9 +867,11 @@ async function callAnthropicJson(params: {
   stream?: boolean;
   /** Let the model think before it answers. Slower, and it cannot read the
    *  research from the other calls' cache, so only where it changes the trip. */
-  think?: boolean;
+  think?: boolean | "quick";
+  /** Aborting gives the call up for good: no retry. */
+  signal?: AbortSignal;
 }): Promise<AnthropicJsonResult> {
-  const { apiKey, system, userContent, toolName, maxTokens, label, stream = false, think = false } = params;
+  const { apiKey, system, userContent, toolName, maxTokens, label, stream = false, think = false, signal } = params;
   // Two attempts. Splitting one call into N multiplies the failure surface, and
   // several slices firing at once is exactly what provokes a 429.
   const maxAttempts = 2;
@@ -872,12 +883,14 @@ async function callAnthropicJson(params: {
       const backoffMs = 1000 * attempt + Math.floor(Math.random() * 750);
       console.log(`[retry] ${label} attempt ${attempt} after ${backoffMs}ms (${lastError})`);
       await new Promise(r => setTimeout(r, backoffMs));
+      signal?.throwIfAborted();
     }
 
     try {
       const sentAt = Date.now();
       const response = await fetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
+        signal,
         headers: {
           "x-api-key": apiKey,
           "anthropic-version": "2023-06-01",
@@ -898,7 +911,7 @@ async function callAnthropicJson(params: {
           tools: ITINERARY_TOOLS,
           tool_choice: SONNET.canForceTool ? { type: "tool", name: toolName } : { type: "auto" },
           max_tokens: scaleTokens(SONNET, maxTokens),
-          ...(think ? SONNET.judgeFields : SONNET.writeFields),
+          ...(think === "quick" ? SONNET.quickJudgeFields : think ? SONNET.judgeFields : SONNET.writeFields),
           ...(stream ? { stream: true } : {}),
         }),
       });
@@ -972,7 +985,7 @@ async function callAnthropicJson(params: {
       return result;
     } catch (err) {
       lastError = String(err);
-      if (err instanceof FinalAnthropicError || attempt === maxAttempts) throw err;
+      if (err instanceof FinalAnthropicError || signal?.aborted || attempt === maxAttempts) throw err;
     }
   }
 
@@ -3176,28 +3189,41 @@ or
           }
           const fixedDays = [...placeCommitments(commitments, calendar).byDay.keys()].filter(d => d <= days.length);
           const bases = Array.isArray(current.stays) ? current.stays.length : 0;
-          const call = callAnthropicJson({
+          // Ends whichever call is still going once there is an answer.
+          const done = new AbortController();
+          const instruction = buildRouteInstruction(current, problems, fixedDays);
+          const check = (label: string, think: boolean | "quick") => callAnthropicJson({
             apiKey: ANTHROPIC_API_KEY,
             system: systemBlocks,
-            userContent: [...researchBlocks, { type: "text", text: buildRouteInstruction(current, problems, fixedDays) }],
+            userContent: [...researchBlocks, { type: "text", text: instruction }],
             toolName: ROUTE_TOOL.name,
             // Thinking counts towards the limit.
             maxTokens: bases >= 3 ? 7000 : 2500,
-            label: "route_fix",
-            // Three or more places to sleep is where the order is a real choice.
-            think: bases >= 3,
+            label,
+            think,
+            signal: done.signal,
           }).then(result => {
-            costs.addAnthropic("route_fix", result.model, result.usage);
+            costs.addAnthropic(label, result.model, result.usage);
             // A comment line like the plan's: whether the thinking earns its cost.
             const routeStats = {
               ms: result.timing.doneAt - result.timing.sentAt, thought: result.thought, output_tokens: result.outputTokens,
               problems: problems.length, verdict: result.data.verdict, stop: result.stopReason,
+              ...(think === "quick" ? { backup: true } : {}),
             };
             console.log("[timing] route " + JSON.stringify(routeStats));
             void forward(`: u route ${JSON.stringify(routeStats)}\n\n`);
             return result.data;
           });
-          const answer = await settleBy(call, Math.min(Date.now() + ROUTE_MAX_WAIT_MS, t0 + ROUTE_ANSWER_BY_MS));
+          const deadline = Math.min(Date.now() + ROUTE_MAX_WAIT_MS, t0 + ROUTE_ANSWER_BY_MS);
+          const answer = await settleWithBackup(
+            // Three or more places to sleep is where the order is a real choice.
+            check("route_fix", bases >= 3),
+            () => check("route_fix_backup", "quick"),
+            deadline - ROUTE_BACKUP_MS,
+            deadline,
+          );
+          done.abort();
+          if (answer.usedBackup) console.log("[route] the full check was not back in time; using the quick one");
           if (!answer.ok) {
             console.error(`[route] ${answer.timedOut ? "not back in time" : `failed (${String(answer.error)})`}; keeping the plan's route`);
             void forward(`: u route ${JSON.stringify({ kept: answer.timedOut ? "timed_out" : "failed" })}\n\n`);

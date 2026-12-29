@@ -64,6 +64,8 @@ export type SonnetProfile = {
    *  the model thinks privately first, where it can. Asking for that thinking
    *  in the answer instead gets the request declined. */
   judgeFields: Record<string, unknown>;
+  /** The same call when little time is left: a shorter look, back in seconds. */
+  quickJudgeFields: Record<string, unknown>;
   editFields: Record<string, unknown>;
   headers: Record<string, string>;
   /** Sonnet 5 and later count ~30% more tokens for the same text: every
@@ -76,7 +78,7 @@ export function sonnetProfile(model: string): SonnetProfile {
     // Exactly what production sent before the move: no thinking, forced tool.
     return {
       model, canForceTool: true, thinksOnEdit: false,
-      writeFields: {}, judgeFields: {}, editFields: {}, headers: {}, tokenScale: 1,
+      writeFields: {}, judgeFields: {}, quickJudgeFields: {}, editFields: {}, headers: {}, tokenScale: 1,
     };
   }
   if (model === "claude-sonnet-5" || /^claude-sonnet-5-\d{8}/.test(model)) {
@@ -85,6 +87,7 @@ export function sonnetProfile(model: string): SonnetProfile {
       writeFields: { thinking: { type: "disabled" }, output_config: { effort: "high" } },
       // A forced tool call has no thinking, so nothing is gained by asking.
       judgeFields: { thinking: { type: "disabled" }, output_config: { effort: "high" } },
+      quickJudgeFields: { thinking: { type: "disabled" }, output_config: { effort: "low" } },
       editFields: { thinking: { type: "adaptive" }, output_config: { effort: "low" } },
       headers: {}, tokenScale: 1.3,
     };
@@ -103,8 +106,12 @@ export function sonnetProfile(model: string): SonnetProfile {
   return {
     model, canForceTool: false, thinksOnEdit: true,
     writeFields: { thinking: { type: "between_tools" }, output_config: { effort: "high" }, fallbacks: "default" },
-    // Medium: at high, two of three live route checks ran past their 25s.
+    // Medium: at high, route checks took 7 to 43s. At medium most take 2 to
+    // 8s, and the hardest routes 20 to 34s, which is where the better orders
+    // come from, so effort is not lowered to save time. The quick one (2 to
+    // 10s) is what the route pass falls back on.
     judgeFields: { thinking: { type: "adaptive" }, output_config: { effort: "medium" }, fallbacks: "default" },
+    quickJudgeFields: { thinking: { type: "adaptive" }, output_config: { effort: "low" }, fallbacks: "default" },
     editFields: { thinking: { type: "adaptive" }, output_config: { effort: "low" }, fallbacks: "default" },
     headers: { "anthropic-beta": "server-side-fallback-2026-07-01" },
     tokenScale: 1.3,

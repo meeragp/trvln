@@ -39,6 +39,27 @@ export async function settleBy<T>(promise: Promise<T>, deadline: number): Promis
   }
 }
 
+/** Wait for `main` until `deadline`, with something to fall back on: if it is
+ *  still going (or has failed) at `backupAt`, `startBackup` runs beside it. The
+ *  main answer is used whenever it is back in time, even after the backup's.
+ *  Never rejects. */
+export async function settleWithBackup<T>(
+  main: Promise<T>,
+  startBackup: () => Promise<T>,
+  backupAt: number,
+  deadline: number,
+): Promise<Settled<T> & { usedBackup: boolean }> {
+  const early = await settleBy(main, Math.min(backupAt, deadline));
+  if (early.ok) return { ...early, usedBackup: false };
+  if (Date.now() >= deadline) return { ...early, usedBackup: false };
+  // Settled from the start, so a backup that fails first is never unhandled.
+  const backup = settleBy(startBackup(), deadline);
+  const late = await settleBy(main, deadline);
+  if (late.ok) return { ...late, usedBackup: false };
+  const instead = await backup;
+  return instead.ok ? { ...instead, usedBackup: true } : { ...late, usedBackup: false };
+}
+
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 const strings = (v: unknown): string[] =>
