@@ -28,6 +28,29 @@ const dropdowns = (tabs: SheetTab[]): Feature<FileContent> => ({
   },
 });
 
+/** Links on ordinary cells. The library only links through formulas. */
+const cellLinks = (tabs: SheetTab[]): Feature<FileContent> => ({
+  files: {
+    transform: {
+      "xl/worksheets/sheet{id}.xml": {
+        transform: (xml, _options, { sheetIndex }) => {
+          const links = tabs[sheetIndex]?.links ?? [];
+          if (!links.length) return xml;
+          const markup = links.map(({ cell }, i) => `<hyperlink ref="${cell}" r:id="rId-link-${i + 1}"/>`).join("");
+          return insertElementMarkupAccordingToOrderOfSiblings(
+            xml, "xl/worksheets/sheet{id}.xml", "worksheet", `<hyperlinks>${markup}</hyperlinks>`,
+          );
+        },
+      },
+      "xl/worksheets/_rels/sheet{id}.xml.rels": {
+        insert: (_options, { sheetIndex }) => (tabs[sheetIndex]?.links ?? []).map(({ url }, i) =>
+          `<Relationship Id="rId-link-${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"` +
+          ` Target="${sanitizeAttributeValue(url)}" TargetMode="External"/>`).join(""),
+      },
+    },
+  },
+});
+
 export async function workbookFile(workbook: TripWorkbook): Promise<Blob> {
   return writeExcelFile(
     workbook.tabs.map(tab => ({
@@ -36,9 +59,6 @@ export async function workbookFile(workbook: TripWorkbook): Promise<Blob> {
       columns: tab.widths.map(width => ({ width })),
       stickyRowsCount: tab.frozenRows,
       stickyColumnsCount: tab.frozenColumns,
-      autoFilter: tab.filter && {
-        from: { row: tab.filter.fromRow, column: 1 }, to: { row: tab.filter.toRow, column: tab.filter.columns },
-      },
       conditionalFormatting: tab.bookedRows && [{
         cellRange: { from: { row: tab.bookedRows.from, column: 1 }, to: { row: tab.bookedRows.to, column: tab.bookedRows.columns } },
         condition: { formula: `$A${tab.bookedRows.from}="${BOOKED}"` },
@@ -47,6 +67,6 @@ export async function workbookFile(workbook: TripWorkbook): Promise<Blob> {
       showGridLines: false,
       orientation: "landscape" as const,
     })),
-    { fontFamily: "Arial", fontSize: 10, features: [dropdowns(workbook.tabs)] },
+    { fontFamily: "Arial", fontSize: 10, features: [dropdowns(workbook.tabs), cellLinks(workbook.tabs)] },
   ).toBlob();
 }

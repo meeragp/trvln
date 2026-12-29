@@ -20,7 +20,7 @@ import { adultsFor, buildStayLinks, dayDates, perRoomFor, stayCardUrl, stayDates
 import { partySize } from "./party";
 import { splitStayPrice } from "./stayPrice";
 import { restaurantUrl, stopUrl } from "./stopLink";
-import { hikeUrl, isHike, isMapUrl, webUrl } from "./trailLink";
+import { hikeUrl, isHike, webUrl } from "./trailLink";
 import { dateRange } from "./tripDates";
 
 export interface TripSheetPreferences {
@@ -46,8 +46,9 @@ export interface SheetTab {
   frozenRows?: number;
   frozenColumns?: number;
   dropdowns?: Dropdown[];
-  /** Header and data of a list that can be filtered, 1-based. */
-  filter?: { fromRow: number; toRow: number; columns: number };
+  /** Cells that open a web page, by address ("B7"). Links on ordinary text,
+   *  not formulas, so the cell can still be typed over or dragged. */
+  links?: { cell: string; url: string }[];
   /** Rows whose first cell says "Booked" turn green, 1-based. */
   bookedRows?: { from: number; to: number; columns: number };
 }
@@ -125,22 +126,16 @@ const mealName = (period: string) => MEALS[period.toLowerCase()] ?? `${period} m
 
 interface Stop {
   name: string;
-  /** What the list tab calls it: "Activity", "Travel", "Lunch". */
-  kind: string;
-  about: string;
   duration?: string;
   cost?: string;
-  map?: string;
-  page?: string;
+  /** Where its card opens in the app: its own or booking page, else the map. */
+  url?: string;
 }
 
 interface Part {
   label: string;
-  mealFirst: boolean;
   activities: Stop[];
   meal?: Stop;
-  /** The other places to eat the plan offered. */
-  otherMeals: Stop[];
 }
 
 interface Day {
@@ -163,36 +158,23 @@ interface Trip {
   endDate?: Date | string;
 }
 
-const about = (description: string | undefined) => {
-  const facts = descriptionFacts(description ?? "");
-  return { price: facts.price, about: details(facts.text, facts.hoursRange && `Hours: ${facts.hoursRange}`) };
-};
-
 function activityStop(a: ItineraryActivity, where: string): Stop {
   const role = stopRole(a);
-  const facts = about(a.description);
-  const placed = !!(a.coords || a.mapQuery || role === "place");
-  const own = webUrl(a.bookingUrl);
-  const page = isHike(a) ? hikeUrl(a.bookingUrl, a.name, where) : own && !isMapUrl(own) ? own : undefined;
+  // A checkout or a train ride has no page or place of its own to open,
+  // unless the plan gave it one.
+  const opens = (role === "place" && !a.tags?.includes("transit")) || a.coords || a.mapQuery || webUrl(a.bookingUrl);
   return {
     name: a.name,
-    kind: role === "place" ? "Activity" : "Travel",
-    about: facts.about,
-    ...applicableMeta(role, a.duration, a.cost ?? facts.price),
-    map: placed ? stopUrl(undefined, a.name, where, a) : undefined,
-    page,
+    ...applicableMeta(role, a.duration, a.cost ?? descriptionFacts(a.description ?? "").price),
+    url: !opens ? undefined : isHike(a) ? hikeUrl(a.bookingUrl, a.name, where) : stopUrl(a.bookingUrl, a.name, where, a),
   };
 }
 
-function mealStop(o: DiningOption, kind: string, where: string): Stop {
-  const facts = about(o.description);
-  const page = restaurantUrl(o.url, o.name, where, o);
-  return {
-    name: o.name, kind, about: facts.about, cost: o.priceRange?.trim() || facts.price,
-    map: stopUrl(undefined, o.name, where, o),
-    page: isMapUrl(page) ? undefined : page,
-  };
-}
+const mealStop = (o: DiningOption, where: string): Stop => ({
+  name: o.name,
+  cost: o.priceRange?.trim() || descriptionFacts(o.description ?? "").price,
+  url: restaurantUrl(o.url, o.name, where, o),
+});
 
 /** Where each night is spent, when the nights add up to the days: one night
  *  fewer than the days, or as many when the last night is counted too. */
@@ -219,20 +201,14 @@ function readTrip(data: ItineraryData, prefs: TripSheetPreferences, themeTitle?:
     const dateLabel = dayDate?.toLocaleDateString("en-US", { month: "short", day: "numeric" });
     // Closed when they are planned for: left out here as on the page.
     const { closed } = organizeDayNotes(day, d, notes, { dateLabel });
-    const where = [day.location, data.summary.destination].filter(Boolean).join(", ");
     const parts = (day.periods ?? []).map((period, p): Part => {
-      const name = mealName(period.label);
-      const open = (period.dining ?? []).map((o, i) => ({ o, i })).filter(({ i }) => !closed.has(diningKey(d, p, i)));
       const main = mainDiningIdx(period.dining, i => closed.has(diningKey(d, p, i)));
-      const meal = open.find(({ i }) => i === main);
       return {
         label: period.label,
-        mealFirst: mealComesFirst(period.label),
         activities: (period.activities ?? [])
           .filter((_, i) => !closed.has(activityKey(d, p, i)))
-          .map(a => activityStop(a, where)),
-        meal: meal && mealStop(meal.o, name, where),
-        otherMeals: open.filter(({ i }) => i !== main).map(({ o }) => mealStop(o, `${name} (other option)`, where)),
+          .map(a => activityStop(a, day.location)),
+        meal: main >= 0 ? mealStop(period.dining![main], day.location) : undefined,
       };
     });
     const spend = daySpend(day, d, { skip: closed, headCount });
@@ -286,9 +262,6 @@ function mergedRow<T>(days: T[], key: (d: T) => string | number | undefined, cel
   return row;
 }
 
-const stopCell = (stop: Stop | undefined, style: Style = body): CellObject =>
-  text(stop && lines(stop.name, details(stop.duration, stop.cost)), style);
-
 function scheduleTab(data: ItineraryData, trip: Trip): SheetTab {
   const blocks = dayBlocks(trip.days.length);
   const width = 1 + Math.max(1, ...blocks.map(b => b.length));
@@ -298,6 +271,14 @@ function scheduleTab(data: ItineraryData, trip: Trip): SheetTab {
     [{ value: trip.title, type: String, fontSize: 18, fontWeight: "bold", textColor: INK } as CellObject],
     [{ value: details(data.summary.destination, trip.when, who), type: String, textColor: MUTED } as CellObject],
   ];
+
+  const urls = new Map<unknown, string>();
+  const stopCell = (stop: Stop | undefined, style: Style = body): CellObject => {
+    const cell = text(stop && lines(stop.name, details(stop.duration, stop.cost)),
+      stop?.url ? { ...style, textColor: LINK, textDecoration: { underline: true } } : style);
+    if (stop?.url) urls.set(cell, stop.url);
+    return cell;
+  };
 
   // A place keeps its colour through the trip, however often it comes back.
   const tints = new Map<string, string>();
@@ -319,12 +300,11 @@ function scheduleTab(data: ItineraryData, trip: Trip): SheetTab {
       ...days.map(({ day, date: on }) => text(lines(
         `Day ${day.dayNumber}`,
         on?.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }),
+        day.locked && "Unlock the trip to see it",
       ), { ...header, align: "center" })),
     ]);
     rows.push([text("Where", label), ...mergedRow(block, base, d =>
       text(base(d), { ...body, align: "center", alignVertical: "center", fontWeight: "bold", backgroundColor: tint(base(d)) }))]);
-    rows.push([text("The plan", label), ...days.map(({ day }) => 
-      text(lines(day.title, day.locked && "Unlock the trip to see this day"), { ...body, fontWeight: "bold" }))]);
     if (days.some(({ day }) => day.transitNote?.trim())) {
       rows.push([text("Getting around", label), ...days.map(({ day }) => text(day.transitNote, muted))]);
     }
@@ -365,43 +345,10 @@ function scheduleTab(data: ItineraryData, trip: Trip): SheetTab {
     // One block's day names stay in view; with several, each block has its own.
     frozenRows: blocks.length > 1 ? undefined : 3,
     frozenColumns: 1,
-  };
-}
-
-// ── Day by day ─────────────────────────────────────────────────────────────
-
-function listTab(trip: Trip): SheetTab {
-  const dated = trip.days.some(d => d.date);
-  const head = ["Day", ...(dated ? ["Date"] : []), "When", "What", "Type", "Details", "How long", "Cost", "Map", "Website or booking"];
-  const rows: Row[] = [head.map(h => text(h, header))];
-  trip.days.forEach(({ day, date: on, parts }, d) => {
-    const shade: Style = d % 2 ? { backgroundColor: PAPER } : {};
-    const add = (when: string, stop: Stop, style: Style = body) => {
-      const s = { ...style, ...shade };
-      rows.push([
-        number(day.dayNumber, "0", { ...s, align: "center" }),
-        ...(dated ? [date(on, s)] : []),
-        text(when, s), text(stop.name, { ...s, ...(style === body ? { fontWeight: "bold" } : {}) }),
-        text(stop.kind, s), text(stop.about, s), text(stop.duration, s), text(stop.cost, s),
-        link(stop.map, "Map", s), link(stop.page, "Open", s),
-      ]);
-    };
-    for (const part of parts) {
-      const meals = () => {
-        if (part.meal) add(part.label, part.meal);
-        part.otherMeals.forEach(m => add(part.label, m, muted));
-      };
-      if (part.mealFirst) meals();
-      part.activities.forEach(a => add(part.label, a));
-      if (!part.mealFirst) meals();
-    }
-  });
-  return {
-    name: "Day by day",
-    rows,
-    widths: [6, ...(dated ? [13] : []), 11, 30, 16, 60, 13, 16, 8, 12],
-    frozenRows: 1,
-    filter: { fromRow: 1, toRow: rows.length, columns: head.length },
+    links: rows.flatMap((row, r) => row.flatMap((cell, c) => {
+      const url = urls.get(cell);
+      return url ? [{ cell: `${columnLetter(c)}${r + 1}`, url }] : [];
+    })),
   };
 }
 
@@ -568,7 +515,7 @@ function ideasTab(data: ItineraryData): SheetTab | null {
 export function buildTripWorkbook(data: ItineraryData, prefs: TripSheetPreferences = {}, themeTitle?: string): TripWorkbook {
   const trip = readTrip(data, prefs, themeTitle);
   const tabs = [
-    scheduleTab(data, trip), listTab(trip), travelTab(data, prefs, trip), bookingTab(data), budgetTab(data, trip), ideasTab(data),
+    scheduleTab(data, trip), travelTab(data, prefs, trip), bookingTab(data), budgetTab(data, trip), ideasTab(data),
   ].filter((t): t is SheetTab => t !== null);
   const place = data.summary.destination;
   return { title: trip.title.includes(place) ? trip.title : `${trip.title} · ${place}`, tabs };

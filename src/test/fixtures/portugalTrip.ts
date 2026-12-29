@@ -80,12 +80,12 @@ export const portugalTrip: ItineraryData = {
         act("MAAT", "Contemporary art with a roof you can walk over.", "1.5 hours", "$12"),
         act("LX Factory", "Bookshops and studios in an old mill.", "1.5 hours", "Free"),
       ], [eat("Lunch at Time Out Market", "$15–$25", "Many of the city's kitchens under one roof.")]),
-      part("Evening", [act("Fado at Tasca do Chico", "Amateur fado in a tiny bar. Arrive early for a seat.", "2 hours", "$10–$20")], [eat("O Velho Eurico", "$25–$35", "Modern take on a neighbourhood tavern.")]),
+      part("Evening", [act("Fado at Tasca do Chico", "Amateur fado in a tiny bar. Arrive early for a seat.", "2 hours", "$10–$20", { mapQuery: "Tasca do Chico, Lisbon" })], [eat("O Velho Eurico", "$25–$35", "Modern take on a neighbourhood tavern.")]),
     ], "Tram 15E runs from Praça da Figueira to Belém in about 25 minutes."),
     day(3, "Sintra", "Day trip to Sintra's palaces", [
       part("Morning", [act("Pena Palace", "The painted palace on the hill. Take the first entry slot.", "2 hours", "$22", { bookingUrl: "https://www.parquesdesintra.pt/en/" })]),
       part("Afternoon", [act("Quinta da Regaleira", "Gardens, grottoes and the spiral well.", "2 hours", "$16")], [eat("Tascantiga", "$15–$25", "Small plates in the old town.")]),
-      part("Evening", [act("Train back to Lisbon", "Leaves every 20–30 minutes.", "40 min", "$3", transit)], [eat("Cervejaria Ramiro", "$40–$60", "Garlic prawns and clams; expect a wait.")]),
+      part("Evening", [act("Train back to Lisbon", "Leaves every 20–30 minutes.", "40 min", "$3", transit)], [eat("Cervejaria Ramiro", "$40–$60", "Garlic prawns and clams; expect a wait.", { coords: { lat: 38.7203, lng: -9.1356, placeName: "Cervejaria Ramiro Lisboa" } })]),
     ], "Train from Rossio station, about 40 minutes each way."),
     day(4, "Chiado, Lisbon", "Slow Lisbon and a viewpoint picnic", [
       part("Morning", [act("National Tile Museum", "Five centuries of azulejos in a convent.", "1.5 hours", "$9")]),
