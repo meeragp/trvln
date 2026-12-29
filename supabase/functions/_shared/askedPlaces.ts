@@ -63,3 +63,10 @@ export function leftOutNotes(asked: AskedPlace[], days: Day[]): string[] {
     return isPlanned(a.place, [{ title: why }]) ? why : `${a.place}: ${why}`;
   });
 }
+
+/** Other notes without the ones that say again that a place was left out. One
+ *  that names a day is about that day, and stays. */
+export function withoutLeftOutRepeats(notes: string[], asked: AskedPlace[], days: Day[]): string[] {
+  const out = missing(asked, days).filter(a => !a.inTrip);
+  return notes.filter(n => /^days?\s+\d/i.test(n.trim()) || !out.some(a => isPlanned(a.place, [{ title: n }])));
+}

@@ -84,3 +84,13 @@ Deno.test("a hike's way down is not a second activity; real stops stay", () => {
   assertEquals(names(dropOutingParts(byShuttle)), [["Shuttle", "Descent into the Grand Canyon"]]);
   assertEquals(dropOutingParts(undefined), []);
 });
+
+Deno.test("one night somewhere between two stays in the same city keeps its bed", () => {
+  const days = ["Lima", "Huacachina", "Lima", "Cusco", "Cusco", "Lima"].map((location, i) => ({ location, title: i === 5 ? "Fly home" : "" }));
+  const bases = (stays: { location: string; nights: number }[]) => reconcileStayNights(days, stays)!.map(s => [s.location, s.nights]);
+  // A night short, so the nights are recounted from the days.
+  assertEquals(bases([{ location: "Lima", nights: 1 }, { location: "Huacachina", nights: 1 }, { location: "Lima", nights: 1 }, { location: "Cusco", nights: 1 }]),
+    [["Lima", 1], ["Huacachina", 1], ["Lima", 1], ["Cusco", 2]]);
+  // Not booked as a base: a day trip, as before.
+  assertEquals(bases([{ location: "Lima", nights: 2 }, { location: "Cusco", nights: 1 }]), [["Lima", 3], ["Cusco", 2]]);
+});

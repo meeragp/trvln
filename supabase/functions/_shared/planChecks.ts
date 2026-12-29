@@ -124,9 +124,11 @@ export function reconcileStayNights(days: PlanDay[], stays: PlanStay[]): PlanSta
     else runs.push({ key, location: String(day.location ?? ""), area: day.area, days: 1 });
   }
   // A single day somewhere between two days in the same place is a day trip,
-  // not a night away (Lisbon › Sintra › Lisbon).
+  // not a night away (Lisbon › Sintra › Lisbon), unless the plan books a bed
+  // there (Lima › Huacachina › Lima).
+  const hasBed = (key: string) => stays.some(s => Number(s?.nights) > 0 && samePlace(placeKey(s?.location), key));
   for (let i = 1; i < runs.length - 1;) {
-    if (runs[i].days === 1 && samePlace(runs[i - 1].key, runs[i + 1].key)) {
+    if (runs[i].days === 1 && !hasBed(runs[i].key) && samePlace(runs[i - 1].key, runs[i + 1].key)) {
       runs[i - 1].days += 1 + runs[i + 1].days;
       runs.splice(i, 2);
     } else i++;
