@@ -94,3 +94,16 @@ Deno.test("one night somewhere between two stays in the same city keeps its bed"
   // Not booked as a base: a day trip, as before.
   assertEquals(bases([{ location: "Lima", nights: 2 }, { location: "Cusco", nights: 1 }]), [["Lima", 3], ["Cusco", 2]]);
 });
+
+Deno.test("hotels in the wrong base are put back on their nights, even when the total is right", () => {
+  const places = ["Lima", "Paracas", "Huacachina", "Lima", "Tambopata", "Tambopata", "Ollantaytambo", "Ollantaytambo", "Aguas Calientes", "Ollantaytambo", "Cusco", "Cusco", "Cusco", "Lima"];
+  const days = places.map((location, i) => ({ location, title: i === 13 ? "Fly Cusco to Lima, fly home" : "" }));
+  // A live trip, as it shipped.
+  const stays = [["Lima", 1], ["Paracas", 1], ["Huacachina", 1], ["Tambopata", 3], ["Ollantaytambo", 2], ["Aguas Calientes", 1], ["Cusco", 4], ["Lima", 1]]
+    .map(([location, nights]) => ({ location: location as string, nights: nights as number }));
+  assertEquals(reconcileStayNights(days, stays)!.map(s => [s.location, s.nights]), [
+    ["Lima", 1], ["Paracas", 1], ["Huacachina", 1], ["Lima", 1], ["Tambopata", 2], ["Ollantaytambo", 2], ["Aguas Calientes", 1], ["Ollantaytambo", 1], ["Cusco", 3],
+  ]);
+  // Day trips from one base stay day trips.
+  strictEqual(reconcileStayNights(["Lisbon", "Sintra", "Lisbon", "Cascais", "Lisbon"].map(location => ({ location })), [{ location: "Lisbon", nights: 4 }]), null);
+});

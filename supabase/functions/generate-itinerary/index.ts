@@ -3231,7 +3231,8 @@ or
           skeleton = {
             ...skeleton,
             dayPlan: fixedRoute.days as DayPlanEntry[],
-            stays: fixedRoute.stays,
+            // The nights follow the days it moved or rewrote.
+            stays: reconcileStayNights(fixedRoute.days, fixedRoute.stays) ?? fixedRoute.stays,
             routeSummary: fixedRoute.routeSummary,
             notes: renumberDays(planNotesOf(skeleton).filter(n => n !== altitudeNote((skeleton!.dayPlan ?? []) as RouteDay[])), fixedRoute),
             accommodation: undefined,

@@ -101,18 +101,32 @@ export const samePlace = (a: string, b: string) => !!a && !!b && (a === b || a.i
 
 const DEPARTURE = /\b(depart|departs|departure|fly home|flight home|head home|homeward)\b/i;
 
+// The right number of nights, booked in the wrong places: a day spent in one of
+// the trip's bases while that night's hotel is in another (a live trip slept in
+// the rainforest the night before flying there). A day somewhere that is no
+// base is a day trip and says nothing.
+function nightInWrongBase(days: PlanDay[], stays: PlanStay[]): boolean {
+  const bases = stays.map(s => placeKey(s?.location));
+  const nights = stays.flatMap((s, i) => Array.from({ length: Math.max(0, Math.round(Number(s?.nights) || 0)) }, () => bases[i]));
+  return days.slice(0, -1).some((day, i) => {
+    const key = placeKey(day?.location);
+    return !!nights[i] && !samePlace(nights[i], key) && bases.some(b => samePlace(b, key));
+  });
+}
+
 /** Make the stays cover every night the day plan spends somewhere. The plan
  *  counts the nights itself and occasionally drops a base — a return to an
  *  earlier city, most often — leaving nights with no hotel and a budget that
  *  prices too few. Left alone when the total is already right (one night per
- *  day, or one fewer when the last day goes home); otherwise rebuilt from the
+ *  day, or one fewer when the last day goes home) and no night is booked in
+ *  the wrong one of the trip's bases; otherwise rebuilt from the
  *  days' locations, keeping each base's chosen area. Returns null when nothing
  *  changed. */
 export function reconcileStayNights(days: PlanDay[], stays: PlanStay[]): PlanStay[] | null {
   const n = days.length;
   if (n === 0) return null;
   const total = stays.reduce((sum, s) => sum + (Number.isFinite(s?.nights) ? Number(s.nights) : 0), 0);
-  if (total === n || total === n - 1) return null;
+  if ((total === n || total === n - 1) && !nightInWrongBase(days, stays)) return null;
 
   // Consecutive days in one place form a base.
   type Run = { key: string; location: string; area?: string; days: number };
